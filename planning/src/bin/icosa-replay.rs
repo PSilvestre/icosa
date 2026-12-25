@@ -1,7 +1,8 @@
 //! Solve a native problem or repeat a saved solve.
 use icosa::schedule::{CycleAnalysis, DependenceWitness, explain::Explanation};
 use icosa::{
-    Case, Error, Goals, LimitReason, Name, Problem, Relation, Request, Schedule, Solver, Values,
+    Error, Goals, Name, Problem, Relation, Request, Schedule, Solver, Values, runtime::Limit,
+    schedule::Case,
 };
 use icosa_planning::objectives::RankingFile;
 use std::io::Write;
@@ -327,7 +328,7 @@ fn report(case: &Case, opts: &Options) -> icosa::Result<()> {
     if opts.explain || request.workspace_limit().is_some() {
         println!("peak_workspace_bytes = {}", request.peak_workspace_bytes());
     }
-    if let Err(Error::Limit(LimitReason::Workspace { requested, available })) = &result {
+    if let Err(Error::Limit(Limit::Workspace { requested, available })) = &result {
         println!("requested_bytes = {requested}");
         println!("available_bytes = {available}");
     }

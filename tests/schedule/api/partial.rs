@@ -1,6 +1,8 @@
 use crate::pluto;
 use icosa::schedule::Clock;
-use icosa::{AffineOptions, Edit, Error, Flow, Name, Problem, Relation, Result, Schedule};
+use icosa::{
+    Edit, Error, Name, Problem, Relation, Result, Schedule, algebra::Flow, schedule::AffineOptions,
+};
 
 fn clock(names: &[&str]) -> Clock {
     Clock { coefficients: vec![1], order: names.iter().map(|&s| (s.into(), 0)).collect() }
@@ -62,7 +64,7 @@ fn discarding_a_required_tie_is_an_unordered_violation() -> Result<()> {
     let schedule = p.check_clock(clock(&["A", "B"]))?;
     assert!(matches!(
         unordered(&schedule, 0, &[&["A".into()], &["B".into()]]),
-        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Unordered
+        Err(Error::Violation(w)) if w.reason == icosa::schedule::OrderFailure::Unordered
     ));
     Ok(())
 }
@@ -141,7 +143,7 @@ fn transformations_recheck_the_named_scoped_relation() -> Result<()> {
     assert!(matches!(
         interchange(&tree, "A"),
         Err(Error::Violation(w))
-            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("outer".into())
+            if w.reason == icosa::schedule::OrderFailure::Reversed && w.rule == Some("outer".into())
     ));
     let pipeline: Problem = "domain=[N]->{A[i]:0<=i<N;B[i]:0<=i<N}
     feed={A[i]->B[i]}"
@@ -150,7 +152,7 @@ fn transformations_recheck_the_named_scoped_relation() -> Result<()> {
     assert!(matches!(
         sequence(&order, 0, &[&["B".into()], &["A".into()]]),
         Err(Error::Violation(w))
-            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("feed".into())
+            if w.reason == icosa::schedule::OrderFailure::Reversed && w.rule == Some("feed".into())
     ));
     Ok(())
 }
@@ -183,7 +185,7 @@ fn a_pullback_breaks_ties_in_the_given_order() -> Result<()> {
     assert!(pulled.guarantees(&"{B[i]->A[i]:0<=i<4; A[i]->B[i+1]:0<=i<3}".parse()?)?);
     assert!(matches!(
         schedule.pullback(original, &contraction, &["A", "B"].map(Name::from)),
-        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+        Err(Error::Violation(w)) if w.reason == icosa::schedule::OrderFailure::Reversed
     ));
     Ok(())
 }

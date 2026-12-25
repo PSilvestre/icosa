@@ -1,8 +1,8 @@
 //! One isolated warmed sample for `tools/bench/schedule_scale.py`.
 use icosa::schedule::Entry;
 use icosa::{
-    Accesses, Affine, Edit, Level, LoopIndex, Notes, Problem, Relation, Request, Result, Schedule,
-    Space, Times,
+    Accesses, Affine, Edit, Problem, Relation, Request, Result, Schedule, Space,
+    schedule::{Level, LoopIndex, Notes, Times},
 };
 use serde_json::json;
 use std::time::Instant;

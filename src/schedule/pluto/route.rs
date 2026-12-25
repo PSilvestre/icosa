@@ -10,7 +10,7 @@ use super::{
 use crate::algebra::{Side, Space};
 use crate::name::Var;
 use crate::schedule::search::Graph;
-use crate::{Error, LimitReason, Result, Set, Work, runtime};
+use crate::{Cap, Error, Limit, Result, Set, Work, runtime};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -33,13 +33,8 @@ const SPENT: &str = "the coefficient model spent its share of the work";
 /// Whether another search can still settle the problem. Work, memory, cancellation and the
 /// budget of the solve end every search.
 pub(super) fn gives_way(error: &Error) -> bool {
-    const CAPS: &[LimitReason] = &[
-        LimitReason::SimplexPivots,
-        LimitReason::IntegerBranches,
-        LimitReason::ComponentRecursion,
-    ];
-    matches!(error, Error::Stalled | Error::Limit(LimitReason::Workspace { .. }))
-        || error.hit_cap(CAPS)
+    const CAPS: &[Cap] = &[Cap::SimplexPivots, Cap::IntegerBranches, Cap::ComponentRecursion];
+    matches!(error, Error::Stalled | Error::Limit(Limit::Workspace { .. })) || error.hit_cap(CAPS)
 }
 
 /// How a component search starts.
@@ -102,7 +97,7 @@ struct Misses {
     /// The error of the last attempt, until the report has it.
     last: Option<Error>,
     /// The first limit.
-    limit: Option<LimitReason>,
+    limit: Option<Limit>,
 }
 
 impl Misses {
@@ -124,7 +119,7 @@ impl Misses {
     fn close(self, undecided: bool) -> Error {
         let error = self.last.expect("a search of a plan solves or fails");
         explain::transition(Some(&error), Next::Done);
-        let limit = self.limit.or(undecided.then_some(LimitReason::AffineRankBranches));
+        let limit = self.limit.or(undecided.then_some(Limit::cap(Cap::AffineRankBranches)));
         limit.map_or(error, Error::Limit)
     }
 }
@@ -138,7 +133,7 @@ pub(super) fn solve(
     carry: bool,
 ) -> Result<Solved> {
     if opts.budget == 0 {
-        return Err(Error::Limit(LimitReason::AffineRows));
+        return Err(Error::cap(Cap::AffineRows));
     }
     let dims: Vec<usize> = domain.spaces().map(Space::arity).collect();
     let mut solver = Solver { opts, budget: opts.budget, carry, merged: false, undecided: 0 };
@@ -234,7 +229,7 @@ fn barrier(domain: &Set, links: &[Link]) -> Result<bool> {
 impl Solver<'_> {
     pub(super) fn trial(&mut self) -> Result<()> {
         let left = self.budget.checked_sub(1);
-        self.budget = left.ok_or(Error::Limit(LimitReason::ComponentDirections))?;
+        self.budget = left.ok_or(Error::cap(Cap::ComponentDirections))?;
         runtime::charge(Work::Direction, 1)
     }
 
@@ -301,14 +296,14 @@ impl Solver<'_> {
     /// spent its share of the work.
     fn dense(&mut self, dims: &[usize], links: &[Link], last: bool) -> Result<Option<Solved>> {
         if self.budget == 0 {
-            return Err(Error::Limit(LimitReason::AffineRows));
+            return Err(Error::cap(Cap::AffineRows));
         }
         let budget = self.budget.saturating_mul(BRANCH_WORK);
         let share = if last { budget } else { budget.min(DENSE_WORK) };
         let result = runtime::with_budget(share, || self.local(dims, links.to_vec()));
         if matches!(result, Ok(None)) {
             if last {
-                return Err(Error::Limit(LimitReason::AffineRankBranches));
+                return Err(Error::cap(Cap::AffineRankBranches));
             }
             self.undecided = self.undecided.max(dims.len());
         } else if dims.len() >= self.undecided {
@@ -371,7 +366,7 @@ impl Solver<'_> {
             explain::rows(out.rows.len());
             let row = loop {
                 if self.budget == 0 {
-                    return Err(Error::Limit(LimitReason::AffineRows));
+                    return Err(Error::cap(Cap::AffineRows));
                 }
                 if let Some(row) = self.next_row(dims, links, &out.rows)? {
                     break row;

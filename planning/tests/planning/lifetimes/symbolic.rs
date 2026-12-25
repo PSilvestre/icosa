@@ -5,7 +5,9 @@
 //! both sides, so `V[i]` is live at cut `t` iff `t - 1023 <= i <= t`.
 use crate::lifetimes::layout::Layout;
 use icosa::{
-    Error, Int, LimitReason, Name, PiecewisePolynomial, Request, Result, Set, Values, Work,
+    Error, Int, Name, Request, Result, Set, Values,
+    algebra::PiecewisePolynomial,
+    runtime::{Limit, Work},
 };
 use icosa_planning::retention::{Cut, Retention, RetentionCheck};
 use std::str::FromStr;
@@ -325,7 +327,7 @@ fn budgets_limits_and_cancellation_never_mean_fits() -> Result<()> {
     assert_eq!(full.run(query)?, Int::from(GIB8));
     for limit in [1, full.total() / 2] {
         let short = Request::new(Some(limit), None).run(query);
-        assert_eq!(short, Err(Error::Limit(LimitReason::RequestWork)), "{limit}");
+        assert_eq!(short, Err(Error::Limit(Limit::Work)), "{limit}");
     }
     let stopped = Request::default();
     stopped.cancel();

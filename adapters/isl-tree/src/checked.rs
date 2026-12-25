@@ -1,7 +1,7 @@
 //! Conditions are obligations on reachable prefixes. Occurrences need frozen effects.
 use super::{Anchor, Band, Decoder, Notes, Place, domain, encode, field, invalid, isl, quote};
 use icosa::schedule::Bound;
-use icosa::{Dependences, Edit, Error, Problem, Relation, Result, Schedule, Set};
+use icosa::{Edit, Error, Problem, Relation, Result, Schedule, Set, schedule::Dependences};
 use std::str::Lines;
 
 pub(super) struct Checks {
@@ -125,7 +125,7 @@ impl Place {
     fn rebase(&mut self, active: Set, prefix: &Relation) -> Result<()> {
         let mut levels = std::collections::BTreeMap::new();
         if self.depth > 0 {
-            for entry in icosa::Times::from_maps([prefix])?.entries() {
+            for entry in icosa::schedule::Times::from_maps([prefix])?.entries() {
                 let mut values = entry.levels().to_vec();
                 if values.len() != self.depth || !values.iter().all(super::is_form) {
                     return Err(super::NOT_A_FORM);

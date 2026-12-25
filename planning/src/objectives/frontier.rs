@@ -3,7 +3,7 @@ use super::gaps::TickGaps;
 use crate::retention::{Endpoints, PreparedStorage, check_lifetimes, storage_orders, unknown_pool};
 use crate::{invalid, region, traverse};
 use icosa::schedule::Clock;
-use icosa::{Error, Int, Name, Problem, Result, Schedule, Set, SharedOptions};
+use icosa::{Error, Int, Name, Problem, Result, Schedule, Set, schedule::SharedOptions};
 use std::collections::BTreeMap;
 
 /// A legal schedule and independent maxima over the complete context.

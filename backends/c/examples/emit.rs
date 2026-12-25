@@ -1,4 +1,7 @@
-use icosa::{Problem, SharedOptions, Solver, Split, Values};
+use icosa::{
+    Problem, Solver, Values,
+    schedule::{SharedOptions, Split},
+};
 use icosa_c::Options;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

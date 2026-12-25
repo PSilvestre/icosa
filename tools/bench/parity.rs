@@ -1,5 +1,7 @@
 //! Persistent worker for tools/bench/parity.py. Timings include parsing and printing.
-use icosa::{Closure, Error, LimitReason, RationalSet, Relation, Result, Set};
+use icosa::{
+    Error, Relation, Result, Set, algebra::Closure, optimization::RationalSet, runtime::Limit,
+};
 use std::{io::BufRead, time::Instant};
 
 fn evaluate(request: &str) -> Result<String> {
@@ -25,7 +27,7 @@ fn evaluate(request: &str) -> Result<String> {
     Ok(match op {
         "map" => map.to_string(),
         "closure" => Closure::try_exact(&map, 4096)?
-            .ok_or(Error::Limit(LimitReason::ReachabilityFrontier))?
+            .ok_or(Error::Limit(Limit::Argument("reachability frontier")))?
             .to_string(),
         "domain" => map.domain()?.to_string(),
         "range" => map.range()?.to_string(),

@@ -1,7 +1,8 @@
 //! Problems, limits and saved solves that the scheduling and planning tests share.
 use icosa::{
-    Case, Error, LimitReason, Name, Problem, Relation, Request, Result, Schedule, SharedOptions,
-    Solver,
+    Error, Name, Problem, Relation, Request, Result, Schedule, Solver,
+    runtime::Limit,
+    schedule::{Case, SharedOptions},
 };
 use serde_json::Value;
 
@@ -27,7 +28,7 @@ pub(crate) fn controlled<T: std::fmt::Debug>(
     let answer = full.run(&operation)?;
     for limit in (0..full.total()).rev().step_by(full.total().div_ceil(8).max(1)) {
         let short = Request::new(Some(limit), None).run(&operation);
-        assert!(matches!(short, Err(Error::Limit(LimitReason::RequestWork))), "{limit} {short:?}");
+        assert!(matches!(short, Err(Error::Limit(Limit::Work))), "{limit} {short:?}");
     }
     let stopped = Request::default();
     stopped.cancel();

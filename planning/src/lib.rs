@@ -23,7 +23,7 @@ mod guides {
     mod retention {}
 }
 
-use icosa::{Builder, Error, Expr, Name, Result, Set, Tuple, runtime::Traversal};
+use icosa::{Builder, Error, Expr, Name, Result, Set, algebra::Tuple, runtime::Traversal};
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())

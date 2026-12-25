@@ -1,7 +1,9 @@
 //! Tick distances of related instances without enumeration.
 use crate::variables;
 use icosa::runtime::charge;
-use icosa::{Error, Int, Kind, Relation, Result, Rule, Set, Work, tuple};
+use icosa::{
+    Error, Int, Relation, Result, Rule, Set, algebra::tuple, runtime::Work, schedule::Kind,
+};
 use num_traits::Signed;
 
 /// Distances between the ticks of related instances, over a whole context.

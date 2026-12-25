@@ -31,7 +31,7 @@ impl Times {
     /// if they give an instance two different times.
     ///
     /// ```
-    /// use icosa::{Fork, Times};
+    /// use icosa::schedule::{Fork, Times};
     /// let children = vec![vec!["A".into()], vec!["B".into()]];
     /// let fork = Fork { depth: 1, unordered: true, children };
     /// let clock = "{ A[i] -> [i,0]; B[i] -> [i,1] }".parse()?;

@@ -89,10 +89,10 @@ fn event((name, coordinates): (String, Vec<Int>)) -> PyResult<rs::Point> {
 }
 
 macro_rules! space {
-    ($(#[$doc:meta])* $class:ident, $($methods:item),* $(,)?) => {
+    ($(#[$doc:meta])* $class:ident = $inner:path, $($methods:item),* $(,)?) => {
         $(#[$doc])*
         #[pyclass(frozen, mapping, module="icosa")]
-        struct $class(rs::$class);
+        struct $class($inner);
         #[pymethods]
         impl $class {
             #[new]
@@ -126,7 +126,7 @@ macro_rules! algebra {
     ($(#[$doc:meta])* $class:ident, $prepared:ident, $($methods:item),* $(,)?) => {
         /// An input with precomputed ranges for repeated comparisons.
         #[pyclass(frozen, module="icosa")]
-        struct $prepared(rs::PreparedComparison<rs::$class>);
+        struct $prepared(rs::algebra::PreparedComparison<rs::$class>);
 
         #[pymethods]
         impl $prepared {
@@ -155,7 +155,7 @@ macro_rules! algebra {
             }
         }
 
-        space!($(#[$doc])* $class,
+        space!($(#[$doc])* $class = rs::$class,
             /// Substitute parameter values. Unbound names stay symbolic. Ignore extra bindings.
             #[pyo3(signature=(params=None, **named))]
             fn bind(&self, py: Python<'_>, params: Option<Values>, named: Option<&Bound<'_,PyDict>>) -> PyResult<Self> {
@@ -226,7 +226,7 @@ macro_rules! algebra {
 
 space!(
     /// A union of closed rational polyhedra.
-    RationalSet,
+    RationalSet = rs::optimization::RationalSet,
     /// The integer points of every piece.
     fn integer_points(&self) -> Set {
         Set(self.0.integer_points())
@@ -235,7 +235,7 @@ space!(
     /// tuple coefficients and the constant of a nonnegative expression.
     #[getter]
     fn pieces(&self) -> Vec<(String, Vec<Vec<Int>>)> {
-        let rows = |p: &rs::Polyhedron| p.rows().iter().map(|r| bigs(r)).collect();
+        let rows = |p: &rs::optimization::Polyhedron| p.rows().iter().map(|r| bigs(r)).collect();
         self.0.pieces().map(|(space, p)| (space.name().to_string(), rows(p))).collect()
     }
 );
@@ -243,8 +243,7 @@ space!(
 /// Run one operation within `budget` work units, or without a limit of its own.
 fn within<T>(budget: Option<usize>, operation: impl FnOnce() -> rs::Result<T>) -> rs::Result<T> {
     let Some(budget) = budget else { return operation() };
-    rs::runtime::with_budget(budget, operation)?
-        .ok_or(rs::Error::Limit(rs::LimitReason::RequestWork))
+    rs::runtime::with_budget(budget, operation)?.ok_or(rs::Error::Limit(rs::runtime::Limit::Work))
 }
 
 type Histogram = Vec<(Vec<Int>, Int)>;
@@ -308,7 +307,7 @@ algebra!(
     },
     /// Rational vertices of a single conjunction per space.
     fn vertices(&self, py: Python<'_>) -> PyResult<inspection::Tuple> {
-        let vertices = detached(py, || rs::ParametricVertex::enumerate(&self.0))?;
+        let vertices = detached(py, || rs::algebra::ParametricVertex::enumerate(&self.0))?;
         inspection::tuple(py, vertices.into_iter().map(|v| Ok(inspection::ParametricVertex(v))))
     },
     /// The spacing of one coordinate, as (signature, result) for each space.
@@ -361,7 +360,9 @@ algebra!(
         if self.0.spaces().any(|space| space.parts().is_some() && alike(space)) {
             return Err(PyValueError::new_err("unwrap() the pairs before testing membership"));
         }
-        detached(py, || rs::set([rs::tuple(name, point.coordinates)], [])?.is_subset(&self.0))
+        detached(py, || {
+            rs::algebra::set([rs::algebra::tuple(name, point.coordinates)], [])?.is_subset(&self.0)
+        })
     },
     /// Drop one coordinate.
     fn project(&self, py: Python<'_>, axis: usize) -> PyResult<Self> {
@@ -389,7 +390,7 @@ algebra!(
     },
     /// Symbolic bounds of one coordinate as functions of the parameters.
     fn bounds(&self, py: Python<'_>, axis: usize) -> PyResult<AxisBounds> {
-        detached(py, || rs::AxisBounds::new(&self.0, axis)).map(AxisBounds)
+        detached(py, || rs::algebra::AxisBounds::new(&self.0, axis)).map(AxisBounds)
     },
     /// Enumerate the points at a fixed binding, up to `limit`.
     #[pyo3(signature=(params=None, *, limit=10_000, **named))]
@@ -488,7 +489,7 @@ algebra!(
 /// An exact sum over a set, as a function of the parameters.
 #[pyclass(frozen, module = "icosa")]
 struct PiecewisePolynomial {
-    inner: rs::PiecewisePolynomial,
+    inner: rs::algebra::PiecewisePolynomial,
     parameters: Vec<rs::Name>,
 }
 
@@ -500,7 +501,7 @@ fn factor((numerator, divisor): &(rs::Affine, rs::Int)) -> Factor {
     (coefficients.collect(), big(numerator.intercept()), big(divisor))
 }
 
-fn term((coefficient, factors): (&rs::Rational, &[(rs::Affine, rs::Int)])) -> Term {
+fn term((coefficient, factors): (&rs::optimization::Rational, &[(rs::Affine, rs::Int)])) -> Term {
     (big(coefficient.numer()), big(coefficient.denom()), factors.iter().map(factor).collect())
 }
 
@@ -566,7 +567,7 @@ impl PiecewisePolynomial {
 
 /// Symbolic lower and upper bounds of one coordinate. Call it at a binding.
 #[pyclass(frozen, module = "icosa")]
-struct AxisBounds(rs::AxisBounds);
+struct AxisBounds(rs::algebra::AxisBounds);
 
 #[pymethods]
 impl AxisBounds {
@@ -779,7 +780,7 @@ algebra!(
     /// Reach over one or more steps. Without a proof within `budget`, a superset.
     #[pyo3(signature=(*,budget=4096))]
     fn closure(&self, py: Python<'_>, budget: usize) -> PyResult<Closure> {
-        let paths = searching(py, || rs::Closure::compute(&self.0, budget))?;
+        let paths = searching(py, || rs::algebra::Closure::compute(&self.0, budget))?;
         Closure::wrap(py, paths)
     },
     /// Pair each step count `[k]` with the wrapped pairs that `k` steps connect.
@@ -820,7 +821,7 @@ impl Closure {
 }
 
 impl Closure {
-    fn wrap(py: Python<'_>, paths: rs::Closure) -> PyResult<Self> {
+    fn wrap(py: Python<'_>, paths: rs::algebra::Closure) -> PyResult<Self> {
         let (relation, is_exact) = paths.into_parts();
         Ok(Self { is_exact, relation: Py::new(py, Relation(relation))? })
     }

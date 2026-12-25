@@ -2,7 +2,9 @@
 use super::{Lifetimes, Model, Retention, clock_depth, cut_names, select, side, unknown_pool};
 use crate::{invalid, region};
 use icosa::runtime::charge;
-use icosa::{Error, Int, Name, PiecewisePolynomial, Relation, Result, Set, Values, Work};
+use icosa::{
+    Error, Int, Name, Relation, Result, Set, Values, algebra::PiecewisePolynomial, runtime::Work,
+};
 use num_traits::Zero;
 use std::collections::BTreeMap;
 

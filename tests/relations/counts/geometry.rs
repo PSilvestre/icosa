@@ -1,6 +1,6 @@
 use super::{Error, Int, Result, Set, Values, check_moments, parameter, total};
 use crate::{grid, poly, stops};
-use icosa::{Request, Work};
+use icosa::{Request, runtime::Work};
 
 fn bounded<T>(op: impl FnOnce() -> Result<T>) -> Result<T> {
     #[cfg(icosa_diagnostics)]

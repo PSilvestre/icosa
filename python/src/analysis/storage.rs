@@ -25,7 +25,7 @@ impl StorageCheck {
     fn new(
         py: Python<'_>,
         status: &'static str,
-        witness: Option<rs::OrderWitness>,
+        witness: Option<rs::schedule::OrderWitness>,
         cleanups: Vec<usize>,
     ) -> PyResult<Self> {
         let witness = witness.map(|w| Py::new(py, OrderWitness(w))).transpose()?;
@@ -55,7 +55,7 @@ impl StorageCheck {
 
 /// An accepted order, given as a map from events to lexicographic times.
 #[pyclass(frozen, module = "icosa")]
-pub(crate) struct Times(pub(crate) rs::Times);
+pub(crate) struct Times(pub(crate) rs::schedule::Times);
 
 #[pymethods]
 impl Times {
@@ -73,13 +73,13 @@ impl Times {
         unordered: Option<Vec<(usize, Vec<Vec<String>>)>>,
     ) -> PyResult<Self> {
         let named = |group: Vec<String>| group.iter().map(|name| rs::Name::text(name)).collect();
-        let forks = unordered.into_iter().flatten().map(|(depth, groups)| rs::Fork {
+        let forks = unordered.into_iter().flatten().map(|(depth, groups)| rs::schedule::Fork {
             depth,
             unordered: true,
             children: groups.into_iter().map(named).collect(),
         });
         let forks = forks.collect::<Vec<_>>();
-        detached(py, || rs::Times::from_maps([&clock.0])?.forked(&forks)).map(Self)
+        detached(py, || rs::schedule::Times::from_maps([&clock.0])?.forked(&forks)).map(Self)
     }
 
     /// Does every source strictly precede its target for all applicable parameters?
@@ -100,10 +100,10 @@ impl Times {
     fn check_reuse(&self, py: Python<'_>, reuse: &Reuse) -> PyResult<StorageCheck> {
         let check = detached(py, || self.0.check_reuse(&reuse.layout()))?;
         let (status, witness, cleanups) = match check {
-            rs::ReuseCheck::Safe { cleanups } => ("safe", None, cleanups),
-            rs::ReuseCheck::MissingClock => ("missing_clock", None, vec![]),
-            rs::ReuseCheck::UnorderedWrites(w) => ("unordered_writes", Some(w), vec![]),
-            rs::ReuseCheck::ReadConflict(w) => ("read_conflict", Some(w), vec![]),
+            rs::schedule::ReuseCheck::Safe { cleanups } => ("safe", None, cleanups),
+            rs::schedule::ReuseCheck::MissingClock => ("missing_clock", None, vec![]),
+            rs::schedule::ReuseCheck::UnorderedWrites(w) => ("unordered_writes", Some(w), vec![]),
+            rs::schedule::ReuseCheck::ReadConflict(w) => ("read_conflict", Some(w), vec![]),
         };
         StorageCheck::new(py, status, witness, cleanups)
     }
@@ -120,8 +120,8 @@ pub(crate) struct Reuse {
 }
 
 impl Reuse {
-    fn layout(&self) -> rs::Reuse<'_> {
-        rs::Reuse {
+    fn layout(&self) -> rs::schedule::Reuse<'_> {
+        rs::schedule::Reuse {
             writes: &self.writes.get().0,
             cells: &self.cells.get().0,
             reads: &self.reads.get().0,
@@ -172,8 +172,8 @@ enum Port {
 }
 
 type Reads = BTreeMap<Port, Py<Relation>>;
-type Index<'a> = rs::StorageAnalysis<'a, &'a Port>;
-type Candidate<'a> = rs::Donation<'a>;
+type Index<'a> = rs::schedule::StorageAnalysis<'a, &'a Port>;
+type Candidate<'a> = rs::schedule::Donation<'a>;
 
 // The index borrows the frozen relations. Each proof keeps that same
 // inventory alive, even when Python drops the original mapping and index.
@@ -214,8 +214,8 @@ impl StorageAnalysis {
             let inventory = Inventory::try_new(ports, |reads| {
                 let ports = reads.iter().map(|(id, r)| (id, &r.get().0));
                 match versions {
-                    Some(v) => rs::StorageAnalysis::new(&v.0, ports),
-                    None => rs::StorageAnalysis::from_reads(ports),
+                    Some(v) => rs::schedule::StorageAnalysis::new(&v.0, ports),
+                    None => rs::schedule::StorageAnalysis::from_reads(ports),
                 }
             })?;
             Ok(Self(Arc::new(inventory)))
@@ -265,9 +265,9 @@ impl Donation {
     fn check(&self, py: Python<'_>, order: &Times) -> PyResult<StorageCheck> {
         let check = searching(py, || self.0.borrow_dependent().check(&order.0))?;
         let (status, witness) = match check {
-            rs::DonationCheck::Safe => ("safe", None),
-            rs::DonationCheck::MissingClock => ("missing_clock", None),
-            rs::DonationCheck::Conflict(w) => ("conflict", Some(w)),
+            rs::schedule::DonationCheck::Safe => ("safe", None),
+            rs::schedule::DonationCheck::MissingClock => ("missing_clock", None),
+            rs::schedule::DonationCheck::Conflict(w) => ("conflict", Some(w)),
         };
         StorageCheck::new(py, status, witness, vec![])
     }

@@ -6,8 +6,8 @@ mod traces;
 use icosa::algebra::Index;
 use icosa::schedule::{Clock, Entry, Step};
 use icosa::{
-    Affine, Edit, Error, Level, LoopNode, Name, Notes, Problem, Relation, Schedule, Split, Times,
-    Values,
+    Affine, Edit, Error, Name, Problem, Relation, Schedule, Values,
+    schedule::{Level, LoopNode, Notes, Split, Times},
 };
 use traces::check_traces;
 

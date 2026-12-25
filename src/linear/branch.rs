@@ -1,5 +1,5 @@
 //! Depth-first integer search with one incumbent and one pivot counter.
-use super::{AtomicUsize, Dictionary, Error, Int, LimitReason, Result, negate};
+use super::{AtomicUsize, Cap, Dictionary, Error, Int, Result, negate};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 
@@ -186,7 +186,7 @@ fn search(root: Node, budget: &AtomicUsize, cutoff: Option<&Int>) -> Result<Opti
         let point = node.lp.numerators();
         if let Some((i, x)) = node.fractional(&point) {
             if stack.len() >= PENDING {
-                return Err(Error::Limit(LimitReason::IntegerBranches));
+                return Err(Error::cap(Cap::IntegerBranches));
             }
             stack.push(node.split(i, &x)?);
             stack.push(node);

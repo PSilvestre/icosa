@@ -113,7 +113,7 @@ impl Drop for Open {
 
 impl Explanation {
     /// Run `operation` under `request` and observe its last solve on this thread. To use a
-    /// worker pool, call this inside [`Context::run`](crate::Context::run). As in
+    /// worker pool, call this inside [`Context::run`](crate::runtime::Context::run). As in
     /// [`Request::run`], `operation` cannot start a request itself.
     ///
     /// ```

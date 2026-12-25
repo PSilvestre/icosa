@@ -1,5 +1,5 @@
 //! Run with cargo run --locked --release --example batches
-use icosa::{Context, Relation, Result};
+use icosa::{Relation, Result, runtime::Context};
 use std::time::Instant;
 
 const MAX_WORKERS: usize = if cfg!(feature = "parallel") { 2 } else { 1 };

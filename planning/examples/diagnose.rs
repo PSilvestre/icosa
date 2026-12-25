@@ -1,6 +1,6 @@
 //! Diagnose a cycle and compare two checked schedules under a buffer limit.
 use icosa::schedule::{CheckedPlan, ConflictKind, SharedCache, Step};
-use icosa::{Goals, Name, Problem, Result, Schedule, SharedOptions, Values};
+use icosa::{Goals, Name, Problem, Result, Schedule, Values, schedule::SharedOptions};
 use icosa_planning::memory::Memory;
 use icosa_planning::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 

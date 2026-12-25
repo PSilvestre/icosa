@@ -14,8 +14,8 @@ mod workspace;
 
 use icosa::schedule::{Clock, Plan, Step};
 use icosa::{
-    AffineOptions, Error, Goals, Kind, OrderFailure, OrderWitness, Point, Problem, Relation,
-    Result, Schedule, SharedOptions, Solver, Values,
+    Error, Goals, Point, Problem, Relation, Result, Schedule, Solver, Values,
+    schedule::{AffineOptions, Kind, OrderFailure, OrderWitness, SharedOptions},
 };
 use problems::{controlled, nm, rel, shared};
 use std::fmt::Write;

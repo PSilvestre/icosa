@@ -1,7 +1,10 @@
 use super::prove_cycle;
 use crate::nm;
 use icosa::schedule::CycleProof;
-use icosa::{Case, Kind, Problem, Request, Result, Solver, Values};
+use icosa::{
+    Problem, Request, Result, Solver, Values,
+    schedule::{Case, Kind},
+};
 
 /// The problem of a proof after a round trip through a file.
 fn reproducer(proof: &CycleProof) -> Result<Problem> {

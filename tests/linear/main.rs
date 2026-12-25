@@ -5,8 +5,9 @@ mod integer_search;
 mod support;
 
 use icosa::{
-    Context, Error, Int, LimitReason, Matrix, Optimum, Point, Polyhedron, Rational, Result, Set,
-    Simplex, Values,
+    Error, Int, Point, Result, Set, Values,
+    optimization::{Matrix, Optimum, Polyhedron, Rational, Simplex},
+    runtime::Context,
 };
 use support::{same, stops};
 
@@ -229,7 +230,10 @@ fn invalid_objectives_leave_the_basis_and_allowance_intact() -> Result<()> {
     assert_eq!(lp.maximize(&v(&[1]))?, upper);
     // The single remaining pivot reaches the opposite endpoint.
     assert_eq!(lp.maximize(&v(&[-1]))?, optimum(0, &[0]));
-    assert_eq!(lp.maximize(&v(&[1])), Err(Error::Limit(LimitReason::SimplexPivots)));
+    assert_eq!(
+        lp.maximize(&v(&[1])).unwrap_err().to_string(),
+        "work limit reached: simplex pivots"
+    );
     Ok(())
 }
 
@@ -239,7 +243,7 @@ fn an_exhausted_relaxation_resumes_with_a_new_allowance() -> Result<()> {
     let sum = v(&[1, 1]);
     lp.set_budget(1);
     let error = lp.maximize(&sum).unwrap_err();
-    assert_eq!(error, Error::Limit(LimitReason::SimplexPivots));
+    assert_eq!(error.to_string(), "work limit reached: simplex pivots");
     assert_eq!(error.name(), "limit");
     assert_eq!(error.to_string(), "work limit reached: simplex pivots");
     assert_eq!(lp.maximize(&sum), Err(error));
@@ -483,8 +487,9 @@ fn integers_parse_digits_and_a_sign_only() {
 mod requests {
     use super::stops;
     use icosa::{
-        AffineOptions, Context, Error, LimitReason, Problem, Request, Result, SharedOptions,
-        Solver, Work,
+        Error, Problem, Request, Result, Solver,
+        runtime::{Context, Work},
+        schedule::{AffineOptions, SharedOptions},
     };
     use std::time::Instant;
 
@@ -533,7 +538,7 @@ mod requests {
         });
         let solver = Solver::Pluto(AffineOptions { budget: 0, ..Default::default() });
         let capped = Request::default().run(|| problem.solve(&solver));
-        assert_eq!(capped.unwrap_err(), Error::Limit(LimitReason::AffineRows));
+        assert_eq!(capped.unwrap_err().to_string(), "work limit reached: affine rows");
         Ok(())
     }
 

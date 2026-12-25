@@ -1,8 +1,10 @@
 use super::stops;
 use icosa::runtime::with_budget;
 use icosa::{
-    Closure, Context, Error, LimitReason, Optimum, Point, Polyhedron, Rational, Relation, Request,
-    Result, Set, Space, Values, Work,
+    Error, Point, Relation, Request, Result, Set, Space, Values,
+    algebra::Closure,
+    optimization::{Optimum, Polyhedron, Rational},
+    runtime::{Context, Limit, Work},
 };
 use std::cell::Cell;
 
@@ -22,7 +24,7 @@ fn enumeration_charges_holes_and_emits_overlapping_points_once() -> Result<()> {
     assert_eq!(request.count(Work::Scan), 9);
     assert_eq!(request.count(Work::Sample), 7);
     stops(request.total() - 1, || set.points(&params, 7));
-    assert_eq!(set.points(&params, 6), Err(Error::Limit(LimitReason::Points)));
+    assert_eq!(set.points(&params, 6), Err(Error::Limit(Limit::Argument("points"))));
     Ok(())
 }
 

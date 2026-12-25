@@ -1,5 +1,5 @@
 //! Compare symbolic results with executions on a single cell.
-use icosa::{Accesses, Error, Flow, Problem, Relation, Result, Solver};
+use icosa::{Accesses, Error, Problem, Relation, Result, Solver, algebra::Flow};
 use std::collections::BTreeSet;
 
 const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];

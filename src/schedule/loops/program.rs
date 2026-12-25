@@ -43,7 +43,7 @@ pub struct LoopRange {
 ///
 /// It prints as pseudocode:
 /// ```
-/// use icosa::{Problem, Solver, Split, Values};
+/// use icosa::{Problem, Solver, Values, schedule::Split};
 /// let problem: Problem = "domain = [N] -> { A[i] : 0 <= i < N }
 ///     next = { A[i] -> A[i+1] }".parse()?;
 /// let schedule = problem.solve(&Solver::default())?;

@@ -54,7 +54,7 @@ macro_rules! guarded {
     ($(#[$doc:meta])* $name:ident, $($op:item),*) => {
         $(#[$doc])*
         #[pyclass(frozen, module = "icosa")]
-        pub(crate) struct $name(rs::$name);
+        pub(crate) struct $name(rs::algebra::$name);
 
         #[pymethods]
         impl $name {
@@ -136,8 +136,8 @@ guarded!(
         if denominator == Int::from(0) {
             return Err(PyValueError::new_err("zero denominator"));
         }
-        let c = rs::Rational::new(numerator.into(), denominator.into());
-        detached(py, || rs::QuasiPolynomial::constant(&domain.0, c)).map(Self)
+        let c = rs::optimization::Rational::new(numerator.into(), denominator.into());
+        detached(py, || rs::algebra::QuasiPolynomial::constant(&domain.0, c)).map(Self)
     },
     /// floor((axes · point + params · parameters + constant) / divisor).
     #[staticmethod]
@@ -150,7 +150,7 @@ guarded!(
         constant: Int,
         divisor: Int,
     ) -> PyResult<Self> {
-        let mut f = rs::LinearForm { constant: constant.into(), terms: Vec::new() };
+        let mut f = rs::algebra::LinearForm { constant: constant.into(), terms: Vec::new() };
         for (name, k) in values(params) {
             let i = domain
                 .0
@@ -158,15 +158,18 @@ guarded!(
                 .iter()
                 .position(|p| *p == name)
                 .ok_or_else(|| PyValueError::new_err("unknown parameter"))?;
-            f.terms.push((rs::Dim::Param(i), k));
+            f.terms.push((rs::algebra::Dim::Param(i), k));
         }
-        f.terms.extend(axes.into_iter().flatten().map(|(i, k)| (rs::Dim::Input(i), k.into())));
-        detached(py, || rs::QuasiPolynomial::floor(&domain.0, &f, divisor.into())).map(Self)
+        f.terms.extend(
+            axes.into_iter().flatten().map(|(i, k)| (rs::algebra::Dim::Input(i), k.into())),
+        );
+        detached(py, || rs::algebra::QuasiPolynomial::floor(&domain.0, &f, divisor.into()))
+            .map(Self)
     },
     /// The same function of the parameters, on the point `[]`.
     #[staticmethod]
     fn from_count(py: Python<'_>, count: &PiecewisePolynomial) -> PyResult<Self> {
-        detached(py, || rs::QuasiPolynomial::from_count(&count.inner)).map(Self)
+        detached(py, || rs::algebra::QuasiPolynomial::from_count(&count.inner)).map(Self)
     },
     fn __add__(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         detached(py, || self.0.add(&other.0)).map(Self)
@@ -205,7 +208,9 @@ guarded!(
     #[staticmethod]
     fn min(py: Python<'_>, items: Vec<Py<QuasiPolynomial>>) -> PyResult<Self> {
         detached(py, || {
-            rs::QuasiFold::min(&items.iter().map(|v| v.get().0.clone()).collect::<Vec<_>>())
+            rs::algebra::QuasiFold::min(
+                &items.iter().map(|v| v.get().0.clone()).collect::<Vec<_>>(),
+            )
         })
         .map(Self)
     },
@@ -213,7 +218,9 @@ guarded!(
     #[staticmethod]
     fn max(py: Python<'_>, items: Vec<Py<QuasiPolynomial>>) -> PyResult<Self> {
         detached(py, || {
-            rs::QuasiFold::max(&items.iter().map(|v| v.get().0.clone()).collect::<Vec<_>>())
+            rs::algebra::QuasiFold::max(
+                &items.iter().map(|v| v.get().0.clone()).collect::<Vec<_>>(),
+            )
         })
         .map(Self)
     },

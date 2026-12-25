@@ -6,7 +6,7 @@ use super::{
     route::Solver,
 };
 use crate::{
-    Affine, Error, Int, LimitReason, Matrix, Name, Optimum, Rational, Result, Simplex,
+    Affine, Cap, Error, Int, Matrix, Name, Optimum, Rational, Result, Simplex,
     algebra::{Side, Sign},
     matrix::{dot, negate},
     name::{Assignment, Var},
@@ -541,7 +541,7 @@ impl Model {
         let cost = self.objectives.first().filter(|_| !self.rank.is_empty());
         let cost = cost.map(|row| negate(row));
         while let Some(mut node) = stack.pop() {
-            *budget = budget.checked_sub(1).ok_or(Error::Limit(LimitReason::AffineRankBranches))?;
+            *budget = budget.checked_sub(1).ok_or(Error::cap(Cap::AffineRankBranches))?;
             crate::runtime::charge(crate::Work::AffineNode, 1)?;
             if let Some((score, _)) = &best
                 && !self.improves(&node, score)?
@@ -626,9 +626,8 @@ impl Model {
     }
 
     fn extract(&self, dims: &[usize], point: &[Int]) -> Result<Row> {
-        let small = |x: &Int| {
-            i64::try_from(x).map_err(|_| Error::Limit(LimitReason::ScheduleCoefficientWidth))
-        };
+        let small =
+            |x: &Int| i64::try_from(x).map_err(|_| Error::cap(Cap::ScheduleCoefficientWidth));
         let mut row = Row::with_capacity(dims.len());
         for (id, &d) in dims.iter().enumerate() {
             let slope = |k| {

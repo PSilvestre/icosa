@@ -5,7 +5,7 @@ use crate::memory::{Memory, Slots};
 use crate::replay::Span;
 use crate::retention::{Cut, Peak, Retained};
 use icosa::runtime::charge;
-use icosa::{Int, Name, Relation, Result, Rule, Work};
+use icosa::{Int, Name, Relation, Result, Rule, runtime::Work};
 use num_traits::Signed;
 use std::collections::BTreeMap;
 

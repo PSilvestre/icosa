@@ -1,6 +1,9 @@
 use super::stops;
 use icosa::runtime::with_budget;
-use icosa::{Key, Relation, Request, Result, Set, Union};
+use icosa::{
+    Relation, Request, Result, Set,
+    algebra::{Key, Union},
+};
 
 /// Prepared equality and inclusion in both directions, checked against the plain answers.
 fn compare<K: Key>(left: Union<K>, right: Union<K>) -> Result<[bool; 3]> {

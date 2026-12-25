@@ -7,7 +7,7 @@ directly. See the [Rust](../examples/range_max.rs)
 and [Python](../python/tests/test_access.py) examples.
 
 ```rust
-use icosa::{Accesses, AffineOptions, Solver, Times};
+use icosa::{Accesses, Solver, schedule::{AffineOptions, Times}};
 
 let domain = "{ W[]; R[] }".parse()?;
 let original = "{ W[] -> [0]; R[] -> [1] }".parse()?;

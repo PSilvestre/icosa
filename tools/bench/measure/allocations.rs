@@ -5,7 +5,7 @@ static ALLOCATOR: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::I
 
 #[cfg(icosa_allocations)]
 pub(super) fn record<T>(op: impl FnOnce() -> icosa::Result<T>) -> icosa::Result<T> {
-    use icosa::{Request, Work};
+    use icosa::{Request, runtime::Work};
     let request = Request::default();
     let region = stats_alloc::Region::new(ALLOCATOR);
     let result = request.run(op);

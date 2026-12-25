@@ -5,7 +5,7 @@ use crate::{
     inspection::{Tuple, tuple},
     request::detached,
 };
-use engine::Rewrite as Op;
+use engine::schedule::Rewrite as Op;
 use pyo3::{prelude::*, types::PyTuple};
 
 /// One change at a path of a schedule. A path lists child numbers from the root.

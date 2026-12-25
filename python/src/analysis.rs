@@ -41,7 +41,7 @@ impl SpaceKey {
 
 /// Index the declared tuple domains once to clip both endpoints of many relations.
 #[pyclass(frozen, module = "icosa")]
-pub(super) struct Scope(rs::Scope, Spaces);
+pub(super) struct Scope(rs::algebra::Scope, Spaces);
 
 #[pymethods]
 impl Scope {
@@ -51,7 +51,9 @@ impl Scope {
 
     #[new]
     fn new(py: Python<'_>, domain: &Set) -> PyResult<Self> {
-        detached(py, || Ok(Self(rs::Scope::new(&domain.0)?, domain.0.spaces().cloned().collect())))
+        detached(py, || {
+            Ok(Self(rs::algebra::Scope::new(&domain.0)?, domain.0.spaces().cloned().collect()))
+        })
     }
 
     /// Keep pairs whose source and target both lie in the declared domains.
@@ -73,7 +75,7 @@ enum Domain {
 
 /// A graph of reads from consumers to inputs, scoped to a Set or a reusable Scope.
 #[pyclass(frozen, module = "icosa")]
-pub(super) struct Demand(rs::Demand, Spaces);
+pub(super) struct Demand(rs::algebra::Demand, Spaces);
 
 #[pymethods]
 impl Demand {
@@ -86,11 +88,11 @@ impl Demand {
         detached(py, || match domain {
             Domain::Points(set) => {
                 let set = &set.get().0;
-                Ok(Self(rs::Demand::new(set, &reads.0)?, set.spaces().cloned().collect()))
+                Ok(Self(rs::algebra::Demand::new(set, &reads.0)?, set.spaces().cloned().collect()))
             }
             Domain::Prepared(scope) => {
                 let Scope(scope, spaces) = scope.get();
-                Ok(Self(rs::Demand::from_scope(scope, &reads.0)?, spaces.clone()))
+                Ok(Self(rs::algebra::Demand::from_scope(scope, &reads.0)?, spaces.clone()))
             }
         })
     }
@@ -105,7 +107,7 @@ impl Demand {
 
 /// Required points and their precision. A conservative result can include extra points.
 #[pyclass(frozen, module = "icosa")]
-pub(super) struct DemandResult(pub(super) rs::DemandResult, Spaces, PyOnceLock<Py<Set>>);
+pub(super) struct DemandResult(pub(super) rs::algebra::DemandResult, Spaces, PyOnceLock<Py<Set>>);
 
 #[pymethods]
 impl DemandResult {
@@ -148,10 +150,10 @@ impl DemandResult {
     fn status(&self, py: Python<'_>, space: SpaceKey) -> PyResult<&'static str> {
         let space = space.resolve(&self.1)?;
         Ok(match detached(py, || self.0.status(space))? {
-            rs::DemandStatus::Exact => "exact",
-            rs::DemandStatus::Empty => "empty",
-            rs::DemandStatus::Cover => "cover",
-            rs::DemandStatus::Unknown => "unknown",
+            rs::algebra::DemandStatus::Exact => "exact",
+            rs::algebra::DemandStatus::Empty => "empty",
+            rs::algebra::DemandStatus::Cover => "cover",
+            rs::algebra::DemandStatus::Unknown => "unknown",
         })
     }
 

@@ -1,7 +1,7 @@
 //! Compare compiled loops with checked schedules.
 use super::compile::{compile, run};
 use icosa::schedule::{Step, rust};
-use icosa::{Schedule, Split, Values};
+use icosa::{Schedule, Values, schedule::Split};
 use std::error::Error;
 use std::fmt::Write;
 

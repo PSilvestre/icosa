@@ -1,6 +1,6 @@
 use crate::pluto;
 use icosa::schedule::{Clock, Step};
-use icosa::{Affine, AffineOptions, Error, Name, Point, Problem, Result, Set, Values};
+use icosa::{Affine, Error, Name, Point, Problem, Result, Set, Values, schedule::AffineOptions};
 
 #[test]
 fn select_negative_times_and_unbounded_parameter_ranges() -> Result<()> {

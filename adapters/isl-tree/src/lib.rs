@@ -4,7 +4,8 @@ use checked::{Checks, Proof};
 pub use checked::{Executable, import_checked, import_staged};
 use icosa::schedule::{Anchor, Band, Entry, Mark};
 use icosa::{
-    Affine, Error, Level, LoopIndex, Notes, Problem, Relation, Result, Schedule, Set, Space, Times,
+    Affine, Error, Problem, Relation, Result, Schedule, Set, Space,
+    schedule::{Level, LoopIndex, Notes, Times},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;

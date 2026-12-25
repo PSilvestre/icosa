@@ -4,11 +4,14 @@ mod partial;
 mod rewrite;
 mod time;
 
-use icosa::algebra::{Relation, Set};
 use icosa::optimization::{Optimum, Simplex};
 use icosa::runtime::Request;
-use icosa::schedule::{AffineOptions, ConflictKind, Kind, Problem, SharedOptions, Solver};
 use icosa::{Error, Goals, Result, Rule, Values};
+use icosa::{
+    Problem, Solver,
+    schedule::{AffineOptions, ConflictKind, Kind, SharedOptions},
+};
+use icosa::{Relation, Set};
 
 fn timestamps(domain: Set, dependencies: Relation) -> Result<Relation> {
     Problem::from_dependencies(domain, dependencies)?.solve(&Solver::default())?.map()
@@ -60,7 +63,7 @@ fn pair_limits_count_overlapping_rules_separately() -> Result<()> {
     let params = Values::new();
     let plan = problem.linearize(&params, 4)?.into_plan();
     for result in [problem.linearize(&params, 3), problem.check_plan(plan, &params, 3)] {
-        assert!(matches!(result, Err(Error::Limit(icosa::LimitReason::Points))));
+        assert!(matches!(result, Err(Error::Limit(icosa::runtime::Limit::Argument("points")))));
     }
     Ok(())
 }
@@ -81,11 +84,11 @@ fn schedule_preserves_validation_stalls_and_limits() -> Result<()> {
 
 #[test]
 fn grouped_and_flat_imports_share_types() -> Result<()> {
-    let mut lp: icosa::Simplex = Simplex::new(1);
+    let mut lp: icosa::optimization::Simplex = Simplex::new(1);
     lp.constrain(&[(-1).into(), 2.into()])?;
     let request: icosa::Request = Request::default();
     let result = request.run(|| lp.maximize(&[1.into()]))?;
-    let two = icosa::Rational::from_integer(2.into());
+    let two = icosa::optimization::Rational::from_integer(2.into());
     assert_eq!(result, Optimum::Finite { value: two.clone(), point: vec![two] });
     Ok(())
 }

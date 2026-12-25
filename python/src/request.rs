@@ -253,13 +253,13 @@ impl Request {
 
 /// A reusable worker pool. Pass it to a `Request`.
 #[pyclass(frozen, module = "icosa")]
-pub(crate) struct Context(rs::Context);
+pub(crate) struct Context(rs::runtime::Context);
 
 #[pymethods]
 impl Context {
     #[new]
     fn new(py: Python<'_>, workers: usize) -> PyResult<Self> {
-        detached(py, || rs::Context::new(workers)).map(Self)
+        detached(py, || rs::runtime::Context::new(workers)).map(Self)
     }
 
     fn __repr__(&self) -> String {

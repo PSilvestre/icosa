@@ -1,7 +1,9 @@
 use icosa::schedule::explain::Explanation;
 use icosa::{
-    AffineOptions, Error, Fusion, Goals, Hyperplane, Kind, LimitReason, MatrixLimits, Name, Point,
-    Problem, Relation, Request, Result, Rule, Schedule, SharedOptions, Solver, Values, Work,
+    Error, Goals, Name, Point, Problem, Relation, Request, Result, Rule, Schedule, Solver, Values,
+    algebra::MatrixLimits,
+    runtime::{Limit, Work},
+    schedule::{AffineOptions, Fusion, Hyperplane, Kind, SharedOptions},
 };
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -1044,7 +1046,7 @@ fn supplied_rows_are_checked_against_the_rules() -> Result<()> {
     let reversed = vec![row("A", &[-1])];
     assert!(matches!(
         Schedule::from_rows(chain, &reversed, &[0], &ranks),
-        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+        Err(Error::Violation(w)) if w.reason == icosa::schedule::OrderFailure::Reversed
     ));
     Ok(())
 }
@@ -1105,7 +1107,7 @@ fn rows_must_separate_required_instances_of_one_statement() -> Result<()> {
     let Err(Error::Violation(pair)) = check_grid_rows(mixed, &[[1, 0]]) else {
         panic!("expected a violation");
     };
-    assert_eq!(pair.reason, icosa::OrderFailure::Reversed);
+    assert_eq!(pair.reason, icosa::schedule::OrderFailure::Reversed);
     assert!(pair.before.coordinates[0] > pair.after.coordinates[0]);
     Ok(())
 }
@@ -1117,7 +1119,7 @@ fn strict_self_edges_are_violations_even_among_ties() {
         let Err(Error::Violation(pair)) = check_grid_rows(again, rows) else {
             panic!("expected a violation");
         };
-        assert_eq!(pair.reason, icosa::OrderFailure::Reversed);
+        assert_eq!(pair.reason, icosa::schedule::OrderFailure::Reversed);
         assert_eq!(pair.before, pair.after);
     }
 }
@@ -1310,7 +1312,7 @@ fn accepted_rows_export_all_parameters() -> Result<()> {
     assert_eq!(map.parameters(), &[nm("K")]);
     let copy = Relation::from_basic_spaces(
         map.parameters(),
-        map.basic_views().map(|(k, v)| (k, v.map(icosa::BasicView::into_piece))),
+        map.basic_views().map(|(k, v)| (k, v.map(icosa::algebra::BasicView::into_piece))),
     )?;
     assert!(copy.is_equal(&map)?);
     Ok(())
@@ -1389,7 +1391,7 @@ fn a_joint_stall_needs_only_one_attempt_at_the_exact_work_limit() -> Result<()> 
         let exact = Request::new(Some(attempt.work), None);
         assert_eq!(exact.run(solve).unwrap_err(), Error::Stalled);
         let short = Request::new(Some(attempt.work - 1), None);
-        assert_eq!(short.run(solve).unwrap_err(), Error::Limit(LimitReason::RequestWork));
+        assert_eq!(short.run(solve).unwrap_err(), Error::Limit(Limit::Work));
     }
     Ok(())
 }
@@ -1403,7 +1405,7 @@ fn automatic_fallback_keeps_the_dense_limit_and_the_sparse_witness() -> Result<(
         let (result, trace) = Explanation::run(&request, solve);
         let [dense, _, ..] = trace.attempts.as_slice() else { panic!("{trace:?}") };
         if workspace.is_some() {
-            assert!(matches!(result, Err(Error::Limit(LimitReason::Workspace { .. }))));
+            assert!(matches!(result, Err(Error::Limit(Limit::Workspace { .. }))));
             assert_eq!(dense.outcome, "limit");
         } else {
             assert_eq!(result.unwrap_err(), Error::Stalled);
@@ -1484,11 +1486,11 @@ fn a_report_covers_the_last_solve_of_its_request() -> Result<()> {
         .parse()?;
     let limited = || pluto(&p, &AffineOptions { budget: 0, ..Default::default() });
     let (result, report) = Explanation::run(&Request::default(), limited);
-    assert!(matches!(result, Err(Error::Limit(LimitReason::AffineRows))));
+    assert_eq!(result.unwrap_err().to_string(), "work limit reached: affine rows");
     assert_eq!(report.outcome, "limit");
     assert_eq!(report.attempts.last().unwrap().outcome, "limit");
     let (result, report) = Explanation::run(&Request::default(), || {
-        assert!(matches!(limited(), Err(Error::Limit(LimitReason::AffineRows))));
+        assert_eq!(limited().unwrap_err().to_string(), "work limit reached: affine rows");
         feautrier(&p, &AffineOptions::default())
     });
     result?;

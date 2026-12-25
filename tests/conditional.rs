@@ -1,8 +1,8 @@
 use icosa::schedule::conditional::{self, Conditional};
 use icosa::schedule::{Band, Entry};
 use icosa::{
-    Accesses, Affine, AffineOptions, Edit, Error, Level, LoopIndex, Notes, Problem, Relation,
-    Result, Reuse, ReuseCheck, Rule, Schedule, Solver, Times,
+    Accesses, Affine, Edit, Error, Problem, Relation, Result, Rule, Schedule, Solver,
+    schedule::{AffineOptions, Level, LoopIndex, Notes, Reuse, ReuseCheck, Times},
 };
 
 /// One group of levels. Instances with equal times are unordered.

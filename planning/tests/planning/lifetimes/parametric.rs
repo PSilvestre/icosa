@@ -3,7 +3,8 @@ use crate::lifetimes::layout::Layout;
 use crate::nm;
 
 use icosa::{
-    Error, Goals, Int, Name, Problem, Relation, Request, Result, SharedOptions, Values, Work,
+    Error, Goals, Int, Name, Problem, Relation, Request, Result, Values, runtime::Work,
+    schedule::SharedOptions,
 };
 use icosa_planning::objectives::{Candidate, Frontier, Machine, Metric, Objectives, Source, Tier};
 use icosa_planning::retention::{Pool, PreparedStorage, RetentionCheck, SymbolicPeak};

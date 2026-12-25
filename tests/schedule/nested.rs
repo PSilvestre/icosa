@@ -1,5 +1,8 @@
 use crate::pluto;
-use icosa::{AffineOptions, Error, Fusion, Kind, Problem, Request, Result};
+use icosa::{
+    Error, Problem, Request, Result,
+    schedule::{AffineOptions, Fusion, Kind},
+};
 use std::fmt::Write;
 
 fn readers(last: &str, width: usize) -> Result<Problem> {

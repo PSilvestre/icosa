@@ -1,7 +1,8 @@
 use super::{equal, grid, inside, poly, same, stops, v};
 use icosa::{
-    AffineOptions, Generators, Int, Kind, Matrix, Name, Optimum, Polyhedron, Problem, Rational,
-    Relation, Request, Result, Set, Solver, Values,
+    Int, Name, Problem, Relation, Request, Result, Set, Solver, Values,
+    optimization::{Generators, Matrix, Optimum, Polyhedron, Rational},
+    schedule::{AffineOptions, Kind},
 };
 
 /// Check that `hull` contains `points` and that each of its vertices is one of them.

@@ -1,8 +1,12 @@
 use super::{form, same};
 use icosa::{
-    Dim::{Input, Param},
-    Error, Int, LimitReason, Name, Point, QuasiFold, QuasiPolynomial as Q, Rational, Request,
-    Result, Set, Values,
+    Error, Int, Name, Point, Request, Result, Set, Values,
+    algebra::{
+        Dim::{Input, Param},
+        QuasiFold, QuasiPolynomial as Q,
+    },
+    optimization::Rational,
+    runtime::Limit,
 };
 
 fn integer(n: i64) -> Rational {
@@ -71,7 +75,7 @@ fn folds_keep_defined_alternatives_and_respect_scan_limits() -> Result<()> {
     }
     let right = low.restrict(&"{ T[i] : i > 0 }".parse()?)?;
     assert_eq!(right.maximum(&params, 3)?, Some(integer(3)));
-    assert_eq!(right.minimum(&params, 2), Err(Error::Limit(LimitReason::Points)));
+    assert_eq!(right.minimum(&params, 2), Err(Error::Limit(Limit::Argument("points"))));
     assert_eq!(at(&QuasiFold::max(&[])?, 2)?, None);
     Ok(())
 }
@@ -88,10 +92,7 @@ fn converted_counts_keep_zero_regions_and_parameter_scope() -> Result<()> {
     }
     let values = Values::from([("N".into(), Int::from(2).pow(32_768))]);
     let tight = Request::new(Some(16), None);
-    assert_eq!(
-        tight.run(|| count.evaluate(&scalar, &values)),
-        Err(Error::Limit(LimitReason::RequestWork))
-    );
+    assert_eq!(tight.run(|| count.evaluate(&scalar, &values)), Err(Error::Limit(Limit::Work)));
     let empty: Set = "[N] -> { T[i] : i < 0 and i >= 0 }".parse()?;
     let zero = Q::from_count(&empty.cardinality()?)?;
     assert_eq!(zero.domain().parameters(), empty.parameters());
@@ -120,6 +121,7 @@ fn thirty_binomials_and_shared_powers_need_no_term_expansion() -> Result<()> {
     let limited = Request::new(Some(128), None);
     assert_eq!(limited.run(|| shared.evaluate(&point, &params))?, Some(integer(1 << 30)));
     let huge = shared.pow(u32::MAX)?;
-    assert_eq!(huge.evaluate(&point, &params), Err(Error::Limit(LimitReason::ConstantSize)));
+    let failure = huge.evaluate(&point, &params).unwrap_err();
+    assert_eq!(failure.to_string(), "work limit reached: constant size");
     Ok(())
 }

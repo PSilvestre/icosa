@@ -3,8 +3,10 @@ mod compile;
 use compile::{compile, run};
 use icosa::schedule::{Anchor, Band, Clock, Entry, Mark, Step};
 use icosa::{
-    Accesses, Affine, Bound, Edit, Error, Level, LimitReason, LoopIndex, Name, Notes, Problem,
-    Relation, Request, Schedule, Set, Solver, Space, Times, Values, Work,
+    Accesses, Affine, Edit, Error, Name, Problem, Relation, Request, Schedule, Set, Solver, Space,
+    Values,
+    runtime::{Limit, Work},
+    schedule::{Bound, Level, LoopIndex, Notes, Times},
 };
 use std::ops::Range;
 
@@ -98,7 +100,7 @@ fn check_order_budget(
     assert_eq!(exact.run(&query)?, order);
     for limit in [0, request.total() - 1] {
         let short = Request::new(Some(limit), None);
-        assert_eq!(short.run(&query), Err(Error::Limit(LimitReason::RequestWork)));
+        assert_eq!(short.run(&query), Err(Error::Limit(Limit::Work)));
     }
     Ok(())
 }
@@ -284,7 +286,7 @@ fn an_instance_required_before_itself_is_a_violation_and_not_a_missing_order() -
     let rejected = banded(&p, "{A[i]->[i]}", vec![]);
     assert!(matches!(
         rejected,
-        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+        Err(Error::Violation(w)) if w.reason == icosa::schedule::OrderFailure::Reversed
     ));
     Ok(())
 }
@@ -434,7 +436,7 @@ fn edits_keep_the_tie_breaks_and_never_move_them() -> Result<()> {
     let separated = schedule.edit(&[split(1, halves()?, false)]);
     assert!(matches!(
         separated,
-        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+        Err(Error::Violation(w)) if w.reason == icosa::schedule::OrderFailure::Reversed
     ));
     Ok(())
 }

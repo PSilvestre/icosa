@@ -1,7 +1,7 @@
 //! JSON rules of the files. Names and integers are text, and a repeated name is an error.
 use crate::invalid;
 use icosa::runtime::charge;
-use icosa::{Name, Result, Work};
+use icosa::{Name, Result, runtime::Work};
 use serde::de::{DeserializeOwned, Deserializer, Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Serializer};
 use std::collections::BTreeMap;

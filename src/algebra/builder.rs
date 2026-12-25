@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// Construct a symbolic domain and dependencies without building text.
 ///
 /// ```
-/// use icosa::{Builder, Expr, Problem, Rule, tuple};
+/// use icosa::{Builder, Expr, Problem, Rule, algebra::tuple};
 ///
 /// let b = Builder::new(["N"])?;
 /// let [i, n] = ["i", "N"].map(Expr::var);
@@ -569,7 +569,7 @@ pub fn tuple(name: impl Into<Name>, axes: impl IntoIterator<Item = impl Into<Exp
 /// Apply the same predicates independently to each tuple and form their union.
 ///
 /// ```
-/// use icosa::{Expr, set, tuple};
+/// use icosa::{Expr, algebra::{set, tuple}};
 /// let i = Expr::var("i");
 /// let n = Expr::param("N");
 /// let domain = set([tuple("A", [&i]), tuple("C", [&i])], [i.ge(0), i.lt(n)])?;

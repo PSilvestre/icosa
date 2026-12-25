@@ -1,7 +1,8 @@
 use crate::pluto;
 use icosa::{
-    AffineOptions, Context, Error, Fusion, Goals, Kind, LimitReason, Problem, Request, Result,
-    Solver,
+    Error, Goals, Problem, Request, Result, Solver,
+    runtime::{Context, Limit},
+    schedule::{AffineOptions, Fusion, Kind},
 };
 use std::fmt::Write;
 
@@ -47,7 +48,7 @@ fn peak_is_live_across_copies_and_released_after_each_solve() -> Result<()> {
 
     let tight = Request::default().with_workspace_limit(peak - 1);
     let failure = tight.run(solve).err().unwrap();
-    let Error::Limit(LimitReason::Workspace { requested, available }) = failure else {
+    let Error::Limit(Limit::Workspace { requested, available }) = failure else {
         panic!("{failure}");
     };
     assert!(requested > available);
@@ -69,7 +70,7 @@ fn automatic_decomposition_shares_the_work_limit() -> Result<()> {
         assert_eq!(full.peak_workspace_bytes(), 0);
         request(Some(full.total())).run(solve)?;
         let short = request(Some(full.total() - 1));
-        assert!(matches!(short.run(solve), Err(Error::Limit(LimitReason::RequestWork))));
+        assert!(matches!(short.run(solve), Err(Error::Limit(Limit::Work))));
         let carry = request(None);
         assert!(
             carry

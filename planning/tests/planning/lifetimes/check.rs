@@ -5,8 +5,9 @@
 use crate::lifetimes::layout::Layout;
 use crate::{controlled, nm, rel};
 use icosa::{
-    Error, Int, LimitReason, Name, Point, Problem, Relation, Request, Result, Reuse, ReuseCheck,
-    Set, Times, Values, Work, last_reader_orders,
+    Error, Int, Name, Point, Problem, Relation, Request, Result, Set, Values,
+    runtime::{Limit, Work},
+    schedule::{Reuse, ReuseCheck, Times, last_reader_orders},
 };
 use icosa_planning::retention::{Cut, Overrun, Peak, Retention, RetentionCheck};
 
@@ -451,6 +452,6 @@ fn work_limits_and_cancellation_are_inconclusive() -> Result<()> {
     // The sweep itself charges, even with a prepared model.
     let retention = retention(&case, STREAM)?;
     let swept = Request::new(Some(0), None).run(|| retention.check(&n(8), 1, 64));
-    assert!(matches!(swept, Err(Error::Limit(LimitReason::RequestWork))), "{swept:?}");
+    assert!(matches!(swept, Err(Error::Limit(Limit::Work))), "{swept:?}");
     Ok(())
 }

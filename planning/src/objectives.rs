@@ -25,7 +25,9 @@ pub use cost::{Cost, Metric, Tier};
 pub use frontier::{Choice, Frontier};
 use gaps::TickGaps;
 pub use guided::{Optimization, Search, Stop, Trial};
-use icosa::{Int, Kind, Name, Point, Problem, Relation, Result, Rule, Set, Space, Values};
+use icosa::{
+    Int, Name, Point, Problem, Relation, Result, Rule, Set, Space, Values, schedule::Kind,
+};
 pub use moves::Transformation;
 use serial::Costs;
 use std::collections::{BTreeMap, BTreeSet};

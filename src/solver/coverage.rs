@@ -6,7 +6,7 @@ use super::{
     optional_proof, quantified, simplify,
 };
 use crate::runtime::{Meter, Traversal};
-use crate::{Error, Int, LimitReason, Result};
+use crate::{Cap, Error, Int, Result};
 use num_traits::Signed;
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
@@ -131,7 +131,7 @@ pub(super) fn indexed_intersection<T>(
             row.iter().filter(|a| a.1 == Test::Equal).map(|a| a.0.terms()).collect();
         forms.retain(|terms| keys.contains(terms));
         if forms.is_empty() {
-            return Err(Error::Limit(LimitReason::PresburgerExpansion));
+            return Err(Error::cap(Cap::PresburgerExpansion));
         }
     }
     let key = |row: &Clause| {
@@ -147,9 +147,8 @@ pub(super) fn indexed_intersection<T>(
     let mut remaining = MAX_PIECES;
     for row in left {
         let Some(matches) = index.get(&key(row)) else { continue };
-        remaining = remaining
-            .checked_sub(matches.len())
-            .ok_or(Error::Limit(LimitReason::PresburgerExpansion))?;
+        remaining =
+            remaining.checked_sub(matches.len()).ok_or(Error::cap(Cap::PresburgerExpansion))?;
         for other in matches {
             if let Some(hit) = probe(row, other)? {
                 return Ok(Some(hit));

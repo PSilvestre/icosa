@@ -6,7 +6,7 @@ use crate::retention::PreparedStorage;
 use crate::{invalid, traverse};
 use icosa::runtime::Traversal;
 use icosa::runtime::charge;
-use icosa::{Name, Point, Result, Values, Work};
+use icosa::{Name, Point, Result, Values, runtime::Work};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Demands = BTreeMap<Name, u64>;

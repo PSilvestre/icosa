@@ -65,7 +65,7 @@ impl Accesses {
 
 /// Dependences between the accesses of a program.
 #[pyclass(frozen, module = "icosa")]
-pub(crate) struct Dependences(pub(crate) rs::Dependences);
+pub(crate) struct Dependences(pub(crate) rs::schedule::Dependences);
 
 #[pymethods]
 impl Dependences {

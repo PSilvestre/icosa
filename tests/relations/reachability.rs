@@ -1,5 +1,5 @@
 use super::{grid, same, stops};
-use icosa::{Closure, Name, Point, Relation, Result, Set, Space, Values};
+use icosa::{Name, Point, Relation, Result, Set, Space, Values, algebra::Closure};
 use std::collections::BTreeSet;
 
 fn named(space: &Space, names: &[&str]) -> bool {

@@ -1,4 +1,4 @@
-use icosa::{Demand, Relation, Set, Values};
+use icosa::{Relation, Set, Values, algebra::Demand};
 use icosa_plot::{Error, Result, demand, domain, relation};
 
 #[test]

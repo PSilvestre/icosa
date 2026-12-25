@@ -5,7 +5,7 @@
 use super::{Answer, Region, ordered};
 use crate::linear::integer::IntegerProgram;
 use crate::matrix::{dot, negate, unit};
-use crate::{Error, Int, LimitReason, Optimum, Result};
+use crate::{Cap, Error, Int, Optimum, Result};
 use num_traits::{One, Signed};
 
 type Row = Vec<Int>;
@@ -77,7 +77,7 @@ pub(super) fn solve(rows: &[Row], symbols: usize, n: usize, outputs: usize) -> R
         // projecting out the witnesses their input domains are disjoint.
         for (j, v) in blocks.into_iter().rev() {
             crate::runtime::charge(crate::Work::Elimination, 1)?;
-            budget = budget.checked_sub(1).ok_or(Error::Limit(LimitReason::IntegerImprovements))?;
+            budget = budget.checked_sub(1).ok_or(Error::cap(Cap::IntegerImprovements))?;
             let mut lower = rows[j].clone();
             lower[dim] -= &v;
             let mut next = guard.clone();

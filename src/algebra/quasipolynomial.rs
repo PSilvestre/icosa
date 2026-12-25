@@ -5,7 +5,7 @@ use crate::algebra::{
 use crate::name::{Assignment, Var};
 use crate::runtime::{self, Workspace};
 use crate::solver::{Formula, check_size};
-use crate::{Affine, Error, Int, LimitReason, Rational, Result, Values, Work, invalid};
+use crate::{Affine, Cap, Error, Int, Rational, Result, Values, Work, invalid};
 use num_traits::{One, Zero};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -183,7 +183,7 @@ impl Guards {
     fn depth(&self) -> Result<usize> {
         // Arc destruction follows the longest path even though evaluation is iterative.
         if self.depth >= 1024 {
-            return Err(Error::Limit(LimitReason::PresburgerExpansion));
+            return Err(Error::cap(Cap::PresburgerExpansion));
         }
         Ok(self.depth + 1)
     }

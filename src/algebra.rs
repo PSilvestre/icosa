@@ -12,7 +12,7 @@
 //! assert!(inputs.is_equal(&"{ A[1] }".parse()?)?);
 //! # Ok::<(), icosa::Error>(())
 //! ```
-mod builder;
+pub(crate) mod builder;
 mod cardinality;
 mod closure;
 mod comparison;
@@ -21,15 +21,15 @@ mod flow;
 mod interchange;
 mod piece;
 mod quasipolynomial;
-mod shape;
+pub(crate) mod shape;
+pub use crate::int::OutOfRange;
 pub(crate) use shape::check_depth;
-pub use shape::{Key, Space, SpaceError};
-mod space;
-use crate::name::Assignment;
-pub use crate::solver::{Condition, Floor, Index, Piece};
-use crate::{Int, Name};
+pub use shape::{Key, SpaceError};
+pub(crate) use shape::{Point, Space};
+pub(crate) mod space;
+pub use crate::solver::{Condition, Floor, Index, Piece, Test};
 pub(crate) use builder::Definitions;
-pub use builder::{Builder, Expr, Predicate, Tuple, set, tuple};
+pub use builder::{Predicate, Tuple, set, tuple};
 pub use cardinality::{PiecewisePolynomial, Polynomial};
 pub use closure::{Closure, Demand, DemandResult, DemandStatus, Scope};
 pub(crate) use closure::{Walk, WalkSearch};
@@ -47,45 +47,5 @@ pub(crate) use space::{
     lex_less, lex_not_after, rename, same_coordinates, swap, where_signs, witness,
 };
 use space::{Pieces, lookup, ordered_params, outputs_from, parameter_values, scan, scan_allowance};
-pub use space::{Piecewise, Relation, Set, Union};
-use std::fmt::{self, Display};
-
-/// One integer point of a tuple space.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct Point {
-    pub space: Space,
-    pub coordinates: Vec<Int>,
-}
-
-impl Point {
-    /// A point of the flat tuple `name`. Panics past `u16::MAX` coordinates.
-    pub fn new(
-        name: impl Into<Name>,
-        coordinates: impl IntoIterator<Item = impl Into<Int>>,
-    ) -> Self {
-        let coordinates: Vec<Int> = coordinates.into_iter().map(Into::into).collect();
-        let space = Space::tuple(name, coordinates.len()).expect("too many point coordinates");
-        Self { space, coordinates }
-    }
-
-    fn from_values(space: &Space, side: Side, values: &Assignment) -> Self {
-        let coordinates =
-            side.vars(space.arity()).map(|x| values.get(&x).cloned().unwrap_or_default());
-        Self { space: space.clone(), coordinates: coordinates.collect() }
-    }
-}
-
-impl Display for Point {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.space.write(f, &mut |f, i| match self.coordinates.get(i) {
-            Some(x) => write!(f, "{x}"),
-            None => Ok(()),
-        })
-    }
-}
-
-impl serde::Serialize for Point {
-    fn serialize<S: serde::Serializer>(&self, out: S) -> std::result::Result<S::Ok, S::Error> {
-        out.collect_str(self)
-    }
-}
+pub use space::{Piecewise, Union};
+pub(crate) use space::{Relation, Set};

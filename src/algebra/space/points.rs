@@ -4,7 +4,7 @@ use crate::algebra::{Key, Point, Space};
 use crate::name::Assignment;
 use crate::runtime;
 use crate::solver::Formula;
-use crate::{Affine, Error, Int, LimitReason, Name, Result, Values, invalid};
+use crate::{Affine, Error, Int, Limit, Name, Result, Values, invalid};
 use num_traits::ToPrimitive;
 use std::borrow::Cow;
 
@@ -106,7 +106,7 @@ fn enumerate(
 ) -> Result<()> {
     fn emit(out: &mut Vec<Vec<Int>>, point: &[Int], limit: usize) -> Result<()> {
         if out.len() == limit {
-            return Err(Error::Limit(LimitReason::Points));
+            return Err(Error::Limit(Limit::Argument("points")));
         }
         out.push(point.to_vec());
         Ok(())
@@ -131,8 +131,8 @@ fn enumerate(
     let step = projected.stride(x);
     let size = ((&hi - &lo) / &step + Int::from(1))
         .to_usize()
-        .ok_or(Error::Limit(LimitReason::ScanRange))?;
-    *work = work.checked_sub(size).ok_or(Error::Limit(LimitReason::ScanRange))?;
+        .ok_or(Error::Limit(Limit::Argument("scan range")))?;
+    *work = work.checked_sub(size).ok_or(Error::Limit(Limit::Argument("scan range")))?;
     for delta in 0..size {
         crate::runtime::charge(crate::Work::Scan, 1)?;
         let value = &lo + &step * Int::from(delta);

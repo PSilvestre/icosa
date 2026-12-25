@@ -16,7 +16,7 @@ type Readers<'a, Id> = BTreeMap<(&'a Space, Identity<'a>), (Option<Id>, &'a Form
 /// asynchronous completion events before constructing the inventory.
 ///
 /// ```
-/// use icosa::{DonationCheck, StorageAnalysis, Times};
+/// use icosa::schedule::{DonationCheck, StorageAnalysis, Times};
 /// let versions = "{ Buffer[i] : 0<=i<8 }".parse()?;
 /// let update = "{ U[i] -> Buffer[i] : 0<=i<8 }".parse()?;
 /// let view = "{ V[i] -> Buffer[i] : 0<=i<8 }".parse()?;
@@ -56,7 +56,7 @@ pub enum DonationCheck {
 
 impl<'a, Id: Copy + Ord> StorageAnalysis<'a, Id> {
     /// Check every access against the declared versions. A donation may
-    /// consume a subset of this inventory. Use [`crate::last_reader_orders`]
+    /// consume a subset of this inventory. Use [`last_reader_orders`](crate::schedule::last_reader_orders)
     /// to require coverage of a specific, independently supplied set.
     pub fn new(
         versions: &Set,

@@ -1,6 +1,9 @@
 use super::{form, names, points, same, stops};
-use icosa::Dim::{Input, Local};
-use icosa::{BasicPiece, Point, Request, Result, Set, Space, Test, Values};
+use icosa::algebra::Dim::{Input, Local};
+use icosa::{
+    Point, Request, Result, Set, Space, Values,
+    algebra::{BasicPiece, Test},
+};
 
 #[test]
 fn parallel_bounds_respect_signs_holes_and_large_intercepts() -> Result<()> {

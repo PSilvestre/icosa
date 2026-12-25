@@ -298,7 +298,11 @@ fn cube_with_many_witnesses_counts_distinct_sums() -> Result<()> {
 
 #[test]
 fn finite_reference_falls_back_on_hidden_and_visible_lines() -> Result<()> {
-    use icosa::{BasicPiece, Dim::Input, Dim::Local, LinearForm, Test};
+    use icosa::algebra::{
+        BasicPiece,
+        Dim::{Input, Local},
+        LinearForm, Test,
+    };
 
     let key = LinearForm { constant: (-7).into(), terms: vec![(Input(0), 1.into())] };
     let line = LinearForm {
@@ -340,7 +344,7 @@ fn infinite_witnesses_are_distinct_from_an_infinite_image() -> Result<()> {
 
 #[test]
 fn translations_can_escape_an_excluded_residue() -> Result<()> {
-    use icosa::{BasicPiece, Dim, LinearForm, Test};
+    use icosa::algebra::{BasicPiece, Dim, LinearForm, Test};
     // Keep x and y as independent locals. At a fixed difference x-y,
     // shifting both by one changes x+y by two, so the forbidden residue
     // never eliminates a visible point.

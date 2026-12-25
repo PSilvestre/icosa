@@ -3,7 +3,7 @@ use crate::replay::{Change, Events, Occupancy, Span, busiest};
 use crate::{invalid, traverse};
 use icosa::runtime::charge;
 use icosa::schedule::{CheckedPlan, Plan, Step};
-use icosa::{Error, Expr, Name, Point, Problem, Result, Values, Work};
+use icosa::{Error, Expr, Name, Point, Problem, Result, Values, runtime::Work};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -109,7 +109,7 @@ checked plan skips enumeration and validation.
 ```rust
 use icosa_planning::memory::Memory;
 use icosa_planning::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
-use icosa::{Problem, SharedOptions};
+use icosa::{Problem, schedule::SharedOptions};
 
 let problem: Problem = "domain=[N]->{P[i]:0<=i<N; R[i]:0<=i<N}
     read={P[i]->R[i]}

@@ -1,8 +1,9 @@
 use super::{form, names, plain, points, rebuild, same};
-use icosa::Dim::{Input, Local, Output, Param};
+use icosa::algebra::Dim::{Input, Local, Output, Param};
 use icosa::{
-    BasicPiece, Error, Int, LinearForm, MatrixLimits, Name, Point, RationalSet, Relation, Result,
-    Set, Space, SpaceError, Test, Values, Wrapped,
+    Error, Int, Name, Point, Relation, Result, Set, Space, Values,
+    algebra::{BasicPiece, LinearForm, MatrixLimits, SpaceError, Test, Wrapped},
+    optimization::RationalSet,
 };
 
 fn rebind(set: &Set, shape: &Space, order: &[Name]) -> Result<Set> {

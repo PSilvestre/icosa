@@ -2,7 +2,10 @@ mod reduction;
 mod symbolic;
 use crate::{nm, shared};
 use icosa::schedule::{Conflict, ConflictKind, CycleAnalysis, CycleProof};
-use icosa::{Error, Goals, Kind, Point, Problem, Request, Result, SharedOptions, Values};
+use icosa::{
+    Error, Goals, Point, Problem, Request, Result, Values,
+    schedule::{Kind, SharedOptions},
+};
 
 const BUDGET: usize = CycleAnalysis::DEFAULT_BUDGET;
 

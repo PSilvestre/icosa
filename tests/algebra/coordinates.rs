@@ -1,9 +1,10 @@
 use super::rebuild;
 use super::{form, plain, same};
-use icosa::Dim::{Input, Output, Param};
+use icosa::algebra::Dim::{Input, Output, Param};
 use icosa::{
-    Affine, AxisBounds, Dim, Error, Int, LimitReason, Name, Relation, Result, Set, Space, Test,
-    Values,
+    Affine, Error, Int, Name, Relation, Result, Set, Space, Values,
+    algebra::{AxisBounds, Dim, Test},
+    runtime::Limit,
 };
 use std::cmp::Ordering;
 
@@ -82,7 +83,7 @@ fn pairs_and_points_share_one_scan_limit_across_spaces() -> Result<()> {
     let map: Relation = format!("{{ {} }}", rows.join("; ")).parse()?;
     let values = Values::new();
     assert_eq!(map.pairs(&values, 64)?.len(), 6);
-    let limit = Some(Error::Limit(LimitReason::ScanRange));
+    let limit = Some(Error::Limit(Limit::Argument("scan range")));
     assert_eq!(map.wrap()?.points(&values, 6).err(), limit);
     assert_eq!(map.pairs(&values, 6).err(), limit);
     Ok(())

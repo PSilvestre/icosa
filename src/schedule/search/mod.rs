@@ -6,7 +6,7 @@ use super::loops::{Clock, dot};
 use super::{Goals, Kind, Problem, Schedule, SoftGoal, Times, explain, goals};
 use crate::algebra::{Side, Sign, Space, lex_not_after, where_signs};
 use crate::solver::{Formula, Network};
-use crate::{Affine, Error, Int, LimitReason, Name, Result, invalid};
+use crate::{Affine, Cap, Error, Int, Name, Result, invalid};
 use cache::Projections;
 pub use cache::SharedCache;
 pub use change::ClockChange;
@@ -188,7 +188,7 @@ impl Search {
         limits: &[Int],
         budget: &mut usize,
     ) -> Result<Option<Vec<i64>>> {
-        *budget = budget.checked_sub(1).ok_or(Error::Limit(LimitReason::ClockFeasibilityChecks))?;
+        *budget = budget.checked_sub(1).ok_or(Error::cap(Cap::ClockFeasibilityChecks))?;
         graph.network.clear();
         for Edge(a, b, d) in &self.hard {
             graph.add(*a, *b, d);
@@ -320,7 +320,7 @@ impl Problem {
     /// [`Error::Limit`] when it runs out. An error of `visit` ends the walk.
     ///
     /// ```
-    /// use icosa::{Problem, SharedOptions};
+    /// use icosa::{Problem, schedule::SharedOptions};
     ///
     /// let problem: Problem = "domain={A[i]; B[i]}\nread={A[i]->B[i]}".parse()?;
     /// let family = SharedOptions { max_offset: 1, ..SharedOptions::default() };
@@ -362,7 +362,7 @@ impl Problem {
     /// [`Error::Invalid`] if a goal does not fit the rules.
     ///
     /// ```
-    /// use icosa::{Problem, SharedOptions};
+    /// use icosa::{Problem, schedule::SharedOptions};
     /// let problem: Problem = "domain={A[]; B[]}\nflow={A[]->B[]}\nnear={A[]~B[]}".parse()?;
     /// let weights = vec![("near".into(), 1, 3)];
     /// let family = SharedOptions { weights, ..SharedOptions::default() };

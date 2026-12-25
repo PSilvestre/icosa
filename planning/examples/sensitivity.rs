@@ -1,7 +1,10 @@
 //! Run with `cargo run --locked -p icosa-planning --example sensitivity`.
 //! Each edit starts from Base.
 use icosa::schedule::{CheckedPlan, Clock, Observation, SharedCache, Step};
-use icosa::{Error, Goals, Name, Problem, Request, Result, SharedOptions, Solver, Values, Work};
+use icosa::{
+    Error, Goals, Name, Problem, Request, Result, Solver, Values, runtime::Work,
+    schedule::SharedOptions,
+};
 use icosa_planning::memory::{Memory, MemoryPlan};
 
 const BASE: &str = "domain={P[i]:0<=i<5; R[i]:0<=i<5}

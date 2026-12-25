@@ -205,3 +205,11 @@ pub(crate) fn lex_not_after(n: usize) -> Formula {
     bad.union(&same_coordinates(n));
     bad
 }
+
+impl Point {
+    pub(in crate::algebra) fn from_values(space: &Space, side: Side, values: &Assignment) -> Self {
+        let coordinates =
+            side.vars(space.arity()).map(|x| values.get(&x).cloned().unwrap_or_default());
+        Self { space: space.clone(), coordinates: coordinates.collect() }
+    }
+}

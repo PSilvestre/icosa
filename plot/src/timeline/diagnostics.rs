@@ -2,7 +2,10 @@ use super::{panel, plan};
 use crate::draw::{Link, PURPLE, Panel, SLATE, TEAL, px, short, short_point};
 use crate::{Error, Figure, Result, check_limit};
 use icosa::schedule::{Conflict, ConflictKind};
-use icosa::{Error as Failure, Kind, Name, OrderFailure, OrderWitness, Point, Problem, Values};
+use icosa::{
+    Error as Failure, Name, Point, Problem, Values,
+    schedule::{Kind, OrderFailure, OrderWitness},
+};
 
 struct Pair<'a> {
     rule: Name,

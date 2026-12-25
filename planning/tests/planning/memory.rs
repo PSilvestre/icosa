@@ -1,6 +1,8 @@
 use icosa::schedule::{Plan, Step};
 use icosa::{
-    Error, Expr, LimitReason, OrderFailure, Point, Problem, Request, Result, Values, Work,
+    Error, Expr, Point, Problem, Request, Result, Values,
+    runtime::{Limit, Work},
+    schedule::OrderFailure,
 };
 use icosa_planning::memory::Memory;
 
@@ -44,7 +46,7 @@ fn memory_planning_respects_both_limits() -> Result<()> {
     let req = Request::new(Some(req.total() - 1), None);
     assert!(matches!(
         req.run(|| memory.schedule(&problem, &params, 16)),
-        Err(Error::Limit(LimitReason::RequestWork))
+        Err(Error::Limit(Limit::Work))
     ));
     Ok(())
 }

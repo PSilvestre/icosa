@@ -29,7 +29,7 @@ pub(crate) fn signature(py: Python<'_>, s: &rs::Space) -> PyResult<Tuple> {
     Ok(("tuple", name, s.arity()).into_pyobject(py)?.unbind())
 }
 
-pub(crate) trait Snapshot: rs::Key {
+pub(crate) trait Snapshot: rs::algebra::Key {
     fn key(&self, py: Python<'_>) -> PyResult<Tuple>;
 }
 
@@ -44,22 +44,22 @@ impl Snapshot for (rs::Space, rs::Space) {
     }
 }
 
-fn term((column, k): (rs::Dim, &rs::Int)) -> (&'static str, usize, Int) {
+fn term((column, k): (rs::algebra::Dim, &rs::Int)) -> (&'static str, usize, Int) {
     let (kind, i) = match column {
-        rs::Dim::Param(i) => ("param", i),
-        rs::Dim::Input(i) => ("input", i),
-        rs::Dim::Output(i) => ("output", i),
-        rs::Dim::Local(i) => ("local", i),
+        rs::algebra::Dim::Param(i) => ("param", i),
+        rs::algebra::Dim::Input(i) => ("input", i),
+        rs::algebra::Dim::Output(i) => ("output", i),
+        rs::algebra::Dim::Local(i) => ("local", i),
     };
     (kind, i, big(k))
 }
 
-fn linear(py: Python<'_>, f: &rs::LinearForm) -> PyResult<(Int, Tuple)> {
+fn linear(py: Python<'_>, f: &rs::algebra::LinearForm) -> PyResult<(Int, Tuple)> {
     Ok((big(&f.constant), PyTuple::new(py, f.terms.iter().map(|(d, k)| term((*d, k))))?.unbind()))
 }
 
-pub(crate) fn predicate(test: &rs::Test) -> (&'static str, Option<Int>) {
-    use rs::Test::*;
+pub(crate) fn predicate(test: &rs::algebra::Test) -> (&'static str, Option<Int>) {
+    use rs::algebra::Test::*;
     match test {
         Nonnegative => ("ge", None),
         Equal => ("eq", None),
@@ -68,12 +68,17 @@ pub(crate) fn predicate(test: &rs::Test) -> (&'static str, Option<Int>) {
     }
 }
 
-pub(crate) fn pieces<K: Snapshot>(py: Python<'_>, domain: &rs::Union<K>) -> PyResult<Tuple> {
+pub(crate) fn pieces<K: Snapshot>(
+    py: Python<'_>,
+    domain: &rs::algebra::Union<K>,
+) -> PyResult<Tuple> {
     let params = PyTuple::new(py, domain.parameters().iter().map(ToString::to_string))?;
     let snapshot = detached(py, || {
         let views = domain.basic_views();
         Ok(views
-            .map(|(key, views)| (key, views.map(rs::BasicView::into_piece).collect::<Vec<_>>()))
+            .map(|(key, views)| {
+                (key, views.map(rs::algebra::BasicView::into_piece).collect::<Vec<_>>())
+            })
             .collect::<Vec<_>>())
     })?;
     tuple(
@@ -103,7 +108,7 @@ pub(crate) fn pieces<K: Snapshot>(py: Python<'_>, domain: &rs::Union<K>) -> PyRe
     )
 }
 
-pub(crate) fn fraction(py: Python<'_>, q: &rs::Rational) -> PyResult<Py<PyAny>> {
+pub(crate) fn fraction(py: Python<'_>, q: &rs::optimization::Rational) -> PyResult<Py<PyAny>> {
     py.import("fractions")?
         .getattr("Fraction")?
         .call1((big(q.numer()), big(q.denom())))
@@ -112,7 +117,7 @@ pub(crate) fn fraction(py: Python<'_>, q: &rs::Rational) -> PyResult<Py<PyAny>> 
 
 /// A vertex of a rational relaxation, as a function of the parameters.
 #[pyclass(frozen, module = "icosa")]
-pub(crate) struct ParametricVertex(pub(crate) rs::ParametricVertex);
+pub(crate) struct ParametricVertex(pub(crate) rs::algebra::ParametricVertex);
 
 #[pymethods]
 impl ParametricVertex {
@@ -172,9 +177,9 @@ pub(crate) fn strides(py: Python<'_>, domain: &rs::Set, axis: usize) -> PyResult
         py,
         result.iter().map(|(space, value)| {
             let result = match value {
-                rs::Stride::Empty => py.None(),
-                rs::Stride::Fixed(x) => ("fixed", big(x)).into_py_any(py)?,
-                rs::Stride::Periodic { step, offset } => {
+                rs::algebra::Stride::Empty => py.None(),
+                rs::algebra::Stride::Fixed(x) => ("fixed", big(x)).into_py_any(py)?,
+                rs::algebra::Stride::Periodic { step, offset } => {
                     ("periodic", big(step), big(offset)).into_py_any(py)?
                 }
             };

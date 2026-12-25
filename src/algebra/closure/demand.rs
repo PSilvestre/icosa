@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// graph for repeated queries with different seeds.
 ///
 /// ```
-/// use icosa::Demand;
+/// use icosa::algebra::Demand;
 /// let domain = "{ Y[i] : 0<=i<8; X[i] : 0<=i<8 }".parse()?;
 /// let reads = "{ Y[i] -> X[i]; X[i] -> X[i-1] }".parse()?;
 /// let graph = Demand::new(&domain, &reads)?;

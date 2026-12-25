@@ -1,5 +1,8 @@
 //! Infer interval dependences from the original row scan. Emit a wavefront.
-use icosa::{Accesses, AffineOptions, Relation, Result, Rule, Solver, Times};
+use icosa::{
+    Accesses, Relation, Result, Rule, Solver,
+    schedule::{AffineOptions, Times},
+};
 
 fn generate() -> Result<String> {
     let domain = "[N] -> { S[i,j] : 0 <= i <= j < N }".parse()?;

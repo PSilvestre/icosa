@@ -1,5 +1,5 @@
 use crate::nm;
-use icosa::{Error, OrderFailure, Point, Problem, Relation, Request, Result, Set};
+use icosa::{Error, Point, Problem, Relation, Request, Result, Set, schedule::OrderFailure};
 
 #[test]
 fn publication_must_precede_each_decision_even_when_bodies_may_be_skipped() -> Result<()> {

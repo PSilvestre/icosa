@@ -1,6 +1,10 @@
 //! Time one operation. Check its result after the timed samples.
 mod allocations;
-use icosa::{AffineOptions, Int, Polyhedron, Problem, Set, SharedOptions, Solver, Split, Values};
+use icosa::{
+    Int, Problem, Set, Solver, Values,
+    optimization::Polyhedron,
+    schedule::{AffineOptions, SharedOptions, Split},
+};
 use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::io::{self, Read};
@@ -95,7 +99,7 @@ fn scheduling(op: &str, input: [&str; 3], timing: (usize, usize)) -> Result<()> 
         return Ok(());
     }
     let problem = construct()?;
-    let required = problem.channel(icosa::Kind::Before);
+    let required = problem.channel(icosa::schedule::Kind::Before);
     let solver = match op {
         "pluto" => Solver::default(),
         "feautrier" => Solver::Feautrier(AffineOptions::default()),
@@ -120,7 +124,10 @@ fn scheduling(op: &str, input: [&str; 3], timing: (usize, usize)) -> Result<()> 
 }
 
 fn prepare(n: usize, timing: (usize, usize)) -> Result<()> {
-    use icosa::{Fork, Name, OrderFailure, Relation, Times};
+    use icosa::{
+        Name, Relation,
+        schedule::{Fork, OrderFailure, Times},
+    };
     let names: Vec<_> = (0..n).map(|i| Name::text(&format!("S{i}"))).collect();
     let entries: Vec<_> =
         names.iter().enumerate().map(|(i, s)| format!("{s}[t]->[t,{i}]")).collect();

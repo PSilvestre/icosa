@@ -10,7 +10,7 @@ mod parametric;
 mod search;
 mod symbolic;
 
-use icosa::{Int, Name, PiecewisePolynomial, Point, Relation, Result, Set, Values};
+use icosa::{Int, Name, Point, Relation, Result, Set, Values, algebra::PiecewisePolynomial};
 use icosa_planning::retention::{Cut, Peak, Retention, RetentionCheck};
 use layout::Layout;
 use oracle::{Case, Summary};

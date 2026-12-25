@@ -1,8 +1,11 @@
 //! Text that reads back, errors that say where they are, and typed expressions of any length.
 use super::support::same;
 use icosa::{
-    Builder, Case, Error, Expr, Int, Name, Problem, RationalSet, Relation, Request, Result, Rule,
-    Schedule, Set, Solver, Space, Values, set, tuple,
+    Builder, Error, Expr, Int, Name, Problem, Relation, Request, Result, Rule, Schedule, Set,
+    Solver, Space, Values,
+    algebra::{set, tuple},
+    optimization::RationalSet,
+    schedule::Case,
 };
 
 const NAMES: [&str; 14] = [

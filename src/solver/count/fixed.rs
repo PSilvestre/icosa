@@ -1,5 +1,5 @@
 //! Sums over a closed formula, where each variable is counted or hidden.
-use super::{Affine, Atom, Clause, Error, Formula, Int, LimitReason, MAX_SCAN, Result, Test};
+use super::{Affine, Atom, Cap, Clause, Error, Formula, Int, MAX_SCAN, Result, Test};
 use super::{Output, Proof, intervals, project, race, specialize};
 use crate::name::{Values, Var};
 use crate::runtime::region;
@@ -133,7 +133,7 @@ pub(super) fn slice(f: &Formula, axes: &[Var], powers: &[Var], inner: Sum) -> Re
     let (Some(lo), Some(hi)) = (bounds.min, bounds.max) else { return Err(Error::Unbounded) };
     let step = projected.stride(x);
     let size = ((hi - &lo) / &step + Int::one()).to_usize();
-    let size = size.ok_or(Error::Limit(LimitReason::ScanRange))?;
+    let size = size.ok_or(Error::cap(Cap::ScanRange))?;
     // Reject a scan beyond the allowance before starting it.
     crate::runtime::charge(crate::Work::Region, size)?;
     let others: Vec<_> = powers.iter().copied().filter(|&y| y != x).collect();

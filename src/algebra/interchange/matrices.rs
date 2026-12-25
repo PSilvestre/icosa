@@ -2,7 +2,7 @@
 use super::{Key, Union, param_column};
 use crate::name::Var;
 use crate::solver::{Atom, Clause, locals};
-use crate::{Error, Int, LimitReason, Name, Result, Test};
+use crate::{Error, Int, Limit, Name, Result, Test};
 use std::ops::Range;
 
 /// Limits over all spaces in a single export, including disequality splits.
@@ -93,14 +93,16 @@ impl<'a> Columns<'a> {
 
 impl MatrixLimits {
     fn charge(&mut self, count: usize, width: usize, rows: usize) -> Result<()> {
-        self.max_pieces =
-            self.max_pieces.checked_sub(count).ok_or(Error::Limit(LimitReason::MatrixPieces))?;
+        self.max_pieces = self
+            .max_pieces
+            .checked_sub(count)
+            .ok_or(Error::Limit(Limit::Argument("matrix pieces")))?;
         self.max_cells = width
             .checked_mul(rows)
             .and_then(|n| n.checked_mul(count))
             .filter(|&n| n <= isize::MAX as usize / size_of::<Int>())
             .and_then(|n| self.max_cells.checked_sub(n))
-            .ok_or(Error::Limit(LimitReason::MatrixCells))?;
+            .ok_or(Error::Limit(Limit::Argument("matrix cells")))?;
         Ok(())
     }
 
@@ -111,7 +113,7 @@ impl MatrixLimits {
         pieces: &[Clause],
     ) -> Result<Vec<SparseConstraintMatrices>> {
         if pieces.len() > self.max_pieces {
-            return Err(Error::Limit(LimitReason::MatrixPieces));
+            return Err(Error::Limit(Limit::Argument("matrix pieces")));
         }
         let mut out = Vec::with_capacity(pieces.len());
         for clause in pieces {
@@ -126,8 +128,9 @@ impl MatrixLimits {
                     Test::Nonnegative => inequalities += 1,
                     Test::Unequal => {
                         inequalities += 1;
-                        count =
-                            count.checked_mul(2).ok_or(Error::Limit(LimitReason::MatrixPieces))?;
+                        count = count
+                            .checked_mul(2)
+                            .ok_or(Error::Limit(Limit::Argument("matrix pieces")))?;
                     }
                 }
             }

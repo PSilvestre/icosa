@@ -1,6 +1,8 @@
 use crate::shared;
 use icosa::schedule::ClockChange;
-use icosa::{Edit, Error, Goals, Point, Problem, Request, Result, Schedule, SharedOptions, Solver};
+use icosa::{
+    Edit, Error, Goals, Point, Problem, Request, Result, Schedule, Solver, schedule::SharedOptions,
+};
 
 #[test]
 fn equal_cost_retains_the_previous_clock_unless_ties_are_explicit() -> Result<()> {

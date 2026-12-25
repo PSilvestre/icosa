@@ -1,7 +1,10 @@
 //! Questions about dynamic execution, stated with set and relation operations.
 //! `docs/dynamic-execution.md` explains the formulations.
 use super::{same, stops};
-use icosa::{Affine, Closure, Error, Flow, Name, Point, Relation, Result, Set};
+use icosa::{
+    Affine, Error, Name, Point, Relation, Result, Set,
+    algebra::{Closure, Flow},
+};
 
 /// The first matching step of each required key, the keys without a match and
 /// the last of the first steps where every key has one.

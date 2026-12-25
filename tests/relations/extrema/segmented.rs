@@ -1,4 +1,4 @@
-use icosa::{Builder, Expr, Relation, Request, Result, Set, tuple};
+use icosa::{Builder, Expr, Relation, Request, Result, Set, algebra::tuple};
 
 #[test]
 fn successors_within_a_clipped_block_have_no_global_upper_bound() -> Result<()> {

@@ -1,10 +1,10 @@
 //! Existential variables, their floors and the executable pieces of sets and relations.
 use super::{form, points, stops};
-use icosa::Dim::{Input, Local};
+use icosa::algebra::Dim::{Input, Local};
 use icosa::algebra::Index;
 use icosa::{
-    Affine, BasicPiece, Error, Int, Name, Piece, Point, Relation, Request, Result, Set, Space,
-    Test, Values,
+    Affine, Error, Int, Name, Point, Relation, Request, Result, Set, Space, Values,
+    algebra::{BasicPiece, Piece, Test},
 };
 
 /// Evaluate a form from its public terms alone. A numerator that reads its own slot or a later

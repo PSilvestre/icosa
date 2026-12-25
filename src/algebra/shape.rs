@@ -1,7 +1,7 @@
 //! Tuple spaces: a named tuple, a named pair of spaces, or the parameter-only space.
-use crate::Name;
 use crate::name::tuple_word;
-use std::fmt;
+use crate::{Int, Name};
+use std::fmt::{self, Display};
 
 /// Invalid structure of a tuple space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -176,5 +176,39 @@ impl Space {
             }
         }
         out.write_char(']')
+    }
+}
+
+/// One integer point of a tuple space.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct Point {
+    pub space: Space,
+    pub coordinates: Vec<Int>,
+}
+
+impl Point {
+    /// A point of the flat tuple `name`. Panics past `u16::MAX` coordinates.
+    pub fn new(
+        name: impl Into<Name>,
+        coordinates: impl IntoIterator<Item = impl Into<Int>>,
+    ) -> Self {
+        let coordinates: Vec<Int> = coordinates.into_iter().map(Into::into).collect();
+        let space = Space::tuple(name, coordinates.len()).expect("too many point coordinates");
+        Self { space, coordinates }
+    }
+}
+
+impl Display for Point {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.space.write(f, &mut |f, i| match self.coordinates.get(i) {
+            Some(x) => write!(f, "{x}"),
+            None => Ok(()),
+        })
+    }
+}
+
+impl serde::Serialize for Point {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> std::result::Result<S::Ok, S::Error> {
+        out.collect_str(self)
     }
 }

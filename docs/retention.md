@@ -306,7 +306,7 @@ assert_eq!(peaks[0].cut, Some(Cut::Time(vec![1.into(), 0.into()])));
 
 // Search for a clock
 use icosa_planning::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
-use icosa::{Problem, SharedOptions};
+use icosa::{Problem, schedule::SharedOptions};
 
 let problem: Problem = "domain=[N]->{P[i]:0<=i<N; R[i]:0<=i<N}
     read={P[i]->R[i]}".parse()?;

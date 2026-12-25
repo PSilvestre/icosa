@@ -37,7 +37,7 @@ use super::{
 };
 use crate::name::Var;
 use crate::runtime::{region, with_budget};
-use crate::{Error, Int, LimitReason, Result};
+use crate::{Cap, Error, Int, Result};
 use num_integer::Integer;
 use num_traits::{One, Zero};
 pub(crate) use partition::partition;
@@ -120,8 +120,7 @@ fn race<T>(mut allowance: usize, mut proofs: Vec<Proof<'_, T>>) -> Result<T> {
 }
 
 /// The fixed caps of a sum besides those of any proof.
-const SUM_CAPS: &[LimitReason] =
-    &[LimitReason::ConstantSize, LimitReason::CountingResidues, LimitReason::ScanRange];
+const SUM_CAPS: &[Cap] = &[Cap::ConstantSize, Cap::CountingResidues, Cap::ScanRange];
 
 /// Whether another proof may still succeed.
 fn inconclusive(error: &Error) -> bool {

@@ -1,6 +1,9 @@
 use icosa::schedule::Step;
 use icosa::schedule::reduction::{Law, Partials, Reduction};
-use icosa::{Error, Notes, Problem, Relation, Result, Schedule, Times, Values};
+use icosa::{
+    Error, Problem, Relation, Result, Schedule, Values,
+    schedule::{Notes, Times},
+};
 
 const ORDERED: &str = "{ Seed[] -> [0,0,0]; Update[p,i] -> [1,p,i] : 0<=p<3 and 0<=i<2;
     Read[] -> [2,0,0] }";

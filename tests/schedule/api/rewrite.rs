@@ -1,5 +1,8 @@
 use icosa::schedule::Bound;
-use icosa::{Accesses, Edit, Problem, Relation, Result, Rewrite, Schedule, Split, Values};
+use icosa::{
+    Accesses, Edit, Problem, Relation, Result, Schedule, Values,
+    schedule::{Rewrite, Split},
+};
 
 fn schedule(problem: &str, map: &str) -> Result<Schedule> {
     let p: Problem = problem.parse()?;

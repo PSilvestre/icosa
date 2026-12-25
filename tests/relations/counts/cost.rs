@@ -1,6 +1,6 @@
 //! Ceilings on counting regions. Other tests check the answers.
 use super::{Result, Set, Values};
-use icosa::{Request, Work};
+use icosa::{Request, runtime::Work};
 
 const BLOCKS: &str = "[N]->{T[x,u,y,v]:0<=x<=y<=N and 0<=u<=v<=N and N<=12}";
 const INTERVALS: &str = "[N]->{T[a,x,b,y,c,d]:0<=x and 0<=y and 1000003*x+618031*y<=N

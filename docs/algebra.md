@@ -35,7 +35,7 @@ or [build the same query without strings](#build-the-same-query-without-strings)
 ## Build the same query without strings
 
 ```rust
-use icosa::{Expr, set, tuple};
+use icosa::{Expr, algebra::{set, tuple}};
 
 fn main() -> icosa::Result<()> {
     let i = Expr::var("i");
@@ -202,7 +202,7 @@ shape of the constraints, and rarely on the size of the answer. See
 [what to expect](counting.md#what-to-expect).
 
 ```rust
-use icosa::{AxisBounds, Set, Values};
+use icosa::{Set, Values, algebra::AxisBounds};
 
 fn main() -> icosa::Result<()> {
     let rows: Set = "[N] -> { A[i] : 0 <= i < N }".parse()?;
@@ -328,7 +328,7 @@ Within declared spaces it clips both endpoints to their domains. For
 example, `X[0] -> X[-1]` drops out of both read graphs below.
 
 ```rust
-use icosa::{Demand, Scope};
+use icosa::algebra::{Demand, Scope};
 
 fn main() -> icosa::Result<()> {
     let domains = "{ Y[i]: 0<=i<8; X[i]: 0<=i<8 }".parse()?;

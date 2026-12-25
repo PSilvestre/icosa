@@ -3,7 +3,7 @@ use super::{
     Binding, Focus, Measurement, Metric, Prepared, Readings, Resources, TimedRun, Timeline,
 };
 use crate::{invalid, traverse};
-use icosa::{Int, Kind, Name, Relation, Result};
+use icosa::{Int, Name, Relation, Result, schedule::Kind};
 use num_traits::Signed;
 use std::collections::BTreeSet;
 

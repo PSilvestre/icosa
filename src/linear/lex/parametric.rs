@@ -4,7 +4,7 @@
 use super::{Answer, Region, Row, Tableau, ordered};
 use crate::linear::integer::IntegerProgram;
 use crate::matrix::{negate, unit};
-use crate::{Error, Int, LimitReason, Optimum, Result, Simplex};
+use crate::{Cap, Error, Int, Optimum, Result, Simplex};
 use num_traits::{Signed, Zero};
 
 #[derive(Clone)]
@@ -162,8 +162,7 @@ pub(crate) fn parametric_minimum(
     keep_prefix: bool,
 ) -> Result<Vec<Region>> {
     // The caps of the region search and of its rational sign tests.
-    const CAPS: &[LimitReason] =
-        &[LimitReason::ParametricSimplex, LimitReason::ParametricCuts, LimitReason::SimplexPivots];
+    const CAPS: &[Cap] = &[Cap::ParametricSimplex, Cap::ParametricCuts, Cap::SimplexPivots];
     let bounded = bounded(rows, symbols, n, outputs)?;
     if bounded < outputs && (!keep_prefix || bounded == 0) {
         return Ok(vec![Region { guard: rows.to_vec(), values: vec![] }]);
@@ -186,7 +185,7 @@ fn solve(rows: &[Row], symbols: usize, n: usize, outputs: usize) -> Result<Vec<R
     let mut budget = 4096usize;
     while let Some(mut state) = stack.pop() {
         loop {
-            budget = budget.checked_sub(1).ok_or(Error::Limit(LimitReason::ParametricSimplex))?;
+            budget = budget.checked_sub(1).ok_or(Error::cap(Cap::ParametricSimplex))?;
             if let Some((i, mixed)) = state.violation()? {
                 if mixed {
                     let mut positive = state.clone();
@@ -205,7 +204,7 @@ fn solve(rows: &[Row], symbols: usize, n: usize, outputs: usize) -> Result<Vec<R
                 // Restart in slack space before nested floors dominate.
                 let floors = state.tab.width() - (n + symbols + 3);
                 if floors > 8 || i >= rows.len() + 32 {
-                    return Err(Error::Limit(LimitReason::ParametricCuts));
+                    return Err(Error::cap(Cap::ParametricCuts));
                 }
                 if !state.pivot(i)? {
                     // No fractional decision coefficient. The cut is

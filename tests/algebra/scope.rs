@@ -1,5 +1,8 @@
 use super::{form, names, points, same, stops};
-use icosa::{BasicPiece, Demand, Dim, Name, Relation, Result, Scope, Set, Test, Values};
+use icosa::{
+    Name, Relation, Result, Set, Values,
+    algebra::{BasicPiece, Demand, Dim, Scope, Test},
+};
 
 #[test]
 fn scoped_read_images_respect_both_endpoints_and_preserve_parameters() -> Result<()> {

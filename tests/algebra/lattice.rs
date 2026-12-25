@@ -1,5 +1,9 @@
 use super::same;
-use icosa::{Dim, Error, Int, LimitReason, Relation, Request, Result, Set, Space, Stride};
+use icosa::{
+    Error, Int, Relation, Request, Result, Set, Space,
+    algebra::{Dim, Stride},
+    runtime::Limit,
+};
 
 #[test]
 fn hull_uses_joint_integer_points_and_preserves_spaces() -> Result<()> {
@@ -26,7 +30,7 @@ fn aggregate_stride_is_the_tightest_progression_even_with_holes() -> Result<()> 
     assert!(points.stride(1).is_err());
     assert!(points.fiber_stride(0, &[0]).is_err());
     let request = Request::new(Some(0), None);
-    assert_eq!(request.run(|| points.affine_hull()), Err(Error::Limit(LimitReason::RequestWork)));
+    assert_eq!(request.run(|| points.affine_hull()), Err(Error::Limit(Limit::Work)));
     Ok(())
 }
 

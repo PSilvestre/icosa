@@ -8,7 +8,7 @@ lowering call. Sets, relations and schedules carry no settings.
 A `Request` bounds one operation, including everything nested in it.
 
 ```rust
-use icosa::{Request, Set, Values, Work};
+use icosa::{Request, Set, Values, runtime::Work};
 use std::time::{Duration, Instant};
 
 fn main() -> icosa::Result<()> {
@@ -56,7 +56,7 @@ reports print the same words.
 | `unsupported` | Icosa has no method for this input |
 | `invalid_input` | The input is malformed or lacks a parameter value |
 
-`Error::Limit` holds a `LimitReason` that names the exhausted resource.
+`Error::Limit` holds a `Limit` that names the exhausted resource.
 
 ## Solver workspace
 
@@ -67,7 +67,7 @@ Read `request.peak_workspace_bytes()` afterwards.
 Measure process memory separately.
 
 `Fusion::Auto` splits a problem that does not fit. `Fusion::Joint` reports
-`LimitReason::Workspace` with the bytes requested and available. Neither
+`Limit::Workspace` with the bytes requested and available. Neither
 outcome proves that no schedule exists. `Error::MemoryBudget` is unrelated.
 It concerns the storage of the scheduled program.
 

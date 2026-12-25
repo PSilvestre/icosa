@@ -1,5 +1,9 @@
 //! Self-contained notebook views. Only small finite objects get a diagram.
-use engine::{Key, Result, Union, Values, runtime};
+use engine::{
+    Result, Values,
+    algebra::{Key, Union},
+    runtime,
+};
 use std::fmt::Write;
 
 fn escape(text: &str) -> String {

@@ -4,7 +4,7 @@ use super::links::{Link, required, restrict};
 use super::route::{CLUSTER, DEPTH, Pass, Solver, Start, fits, gives_way};
 use super::{Candidate, Kind, Next, Row, Solved, explain, groups, place, stalled, width};
 use crate::{
-    Error, Int, LimitReason, Result,
+    Cap, Error, Int, Result,
     schedule::search::{Score, Search},
     solver::Bounds,
 };
@@ -49,7 +49,7 @@ impl Solver<'_> {
     ) -> Result<Solved> {
         explain::rows(depth);
         if depth > DEPTH {
-            return Err(Error::Limit(LimitReason::ComponentRecursion));
+            return Err(Error::cap(Cap::ComponentRecursion));
         }
         // A new dense model would search all iterator dimensions again
         // when a sparse prefix has already carried some dependences.
@@ -147,11 +147,10 @@ impl Solver<'_> {
         }
         restrict(&mut links, &[])?;
         for row in &mut solved.rows {
+            const CAPS: &[Cap] = &[Cap::ComponentDirections, Cap::ClockFeasibilityChecks];
             let fitted = match self.priced(dims, &links, Direction::Proposal(&*row)) {
                 // The orders are met, so a spent budget only leaves offsets as they are.
-                Err(Error::Limit(
-                    LimitReason::ComponentDirections | LimitReason::ClockFeasibilityChecks,
-                )) => None,
+                Err(error) if error.hit_cap(CAPS) => None,
                 fitted => fitted?,
             };
             if let Some((_, fitted)) = fitted {

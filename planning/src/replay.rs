@@ -13,7 +13,7 @@
 use crate::retention::{Cut, Model, Overrun, Peak, Retained, Retention, RetentionCheck};
 use crate::{invalid, traverse};
 use icosa::runtime::{Traversal, charge};
-use icosa::{Error, Name, Point, Relation, Result, Values, Work};
+use icosa::{Error, Name, Point, Relation, Result, Values, runtime::Work};
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 

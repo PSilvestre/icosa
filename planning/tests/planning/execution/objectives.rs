@@ -1,6 +1,10 @@
 use super::{PIPELINE, problem, rank, run};
 use crate::shared;
-use icosa::{Context, Error, Int, LimitReason, Problem, Request, Result, SharedOptions, Solver};
+use icosa::{
+    Error, Int, Problem, Request, Result, Solver,
+    runtime::{Context, Limit},
+    schedule::SharedOptions,
+};
 use icosa_planning::objectives::{
     Candidate, Cost, Machine, Metric, Objectives, RankingFile, Rejection, Source, Tier,
 };
@@ -362,7 +366,7 @@ fn replay_limits(input: &Value) -> Result<Value> {
     file["request_limit"] = json!(work);
     assert_eq!(rank(&file)?, report);
     file["request_limit"] = json!(work - 1);
-    assert!(matches!(rank(&file), Err(Error::Limit(LimitReason::RequestWork))));
+    assert!(matches!(rank(&file), Err(Error::Limit(Limit::Work))));
     Ok(report)
 }
 
@@ -383,7 +387,7 @@ fn a_file_runs_under_the_request_of_its_caller() -> Result<()> {
     assert!(caller.total() > 0);
     let file = RankingFile::from_json(PIPELINE)?;
     let limited = file.run(&Request::new(Some(1), None));
-    assert_eq!(limited, Err(Error::Limit(LimitReason::RequestWork)));
+    assert_eq!(limited, Err(Error::Limit(Limit::Work)));
     // The rules also meet the domain under this request.
     let mut file: Value = serde_json::from_str(PIPELINE).unwrap();
     file["problem"]["rules"][0]["pairs"] = json!("{ Unknown[] -> Unknown[] }");

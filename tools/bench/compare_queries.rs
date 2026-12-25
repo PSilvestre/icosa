@@ -2,7 +2,10 @@
 //! `cargo run --release --locked --example compare_queries -- 256`.
 //! The budget applies once per operand. The median run includes preparation
 //! and the ordered scan. Parsing, composition and input copies precede timing.
-use icosa::{Key, PreparedComparison, Relation, Request, Result, Set, Union};
+use icosa::{
+    Relation, Request, Result, Set,
+    algebra::{Key, PreparedComparison, Union},
+};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]

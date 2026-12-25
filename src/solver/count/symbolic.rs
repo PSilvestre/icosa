@@ -1,8 +1,8 @@
 //! Eliminate one lattice coordinate at a time, partitioning parameter
 //! space where the active lower or upper bound changes.
 use super::{
-    Affine, Clause, Error, Formula, Int, LimitReason, Output, Polynomial, Proof, Result, Test,
-    partition, polynomial::Factor, progression, race, region,
+    Affine, Cap, Clause, Error, Formula, Int, Output, Polynomial, Proof, Result, Test, partition,
+    polynomial::Factor, progression, race, region,
 };
 use crate::name::Var;
 use crate::solver::{Atom, difference, envelope::sides, implies};
@@ -64,8 +64,7 @@ impl Slice<'_> {
         let cones =
             width > Int::from(width.bits()) * 2 && self.weight.simple_floors(self.x, &stride);
         let step = if cones { &stride } else { &step };
-        let width =
-            (step / &stride).to_usize().ok_or(Error::Limit(LimitReason::CountingResidues))?;
+        let width = (step / &stride).to_usize().ok_or(Error::cap(Cap::CountingResidues))?;
         for i in 0..width {
             region()?;
             let origin = start.clone() + Affine::constant(&stride * i);

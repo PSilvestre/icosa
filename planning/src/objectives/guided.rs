@@ -6,7 +6,7 @@ use super::{
 };
 use crate::invalid;
 use icosa::runtime::{charge, with_budget};
-use icosa::{Kind, Name, Problem, Relation, Result, Schedule, Set, Space, Work};
+use icosa::{Name, Problem, Relation, Result, Schedule, Set, Space, runtime::Work, schedule::Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

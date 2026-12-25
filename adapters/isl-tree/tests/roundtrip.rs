@@ -1,5 +1,7 @@
 use icosa::schedule::{Bound, Clock, Mark};
-use icosa::{Accesses, Edit, Error, Flow, Problem, Relation, Schedule, Split, Values};
+use icosa::{
+    Accesses, Edit, Error, Problem, Relation, Schedule, Values, algebra::Flow, schedule::Split,
+};
 use icosa_isl_tree::{canonical, export, import, import_checked, import_staged};
 use std::io::Write;
 use std::process::{Command, Stdio};

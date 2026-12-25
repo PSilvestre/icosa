@@ -3,7 +3,9 @@ use crate::invalid;
 use crate::retention::check_lifetimes;
 use icosa::runtime::charge;
 use icosa::{
-    Error, Int, OrderWitness, Relation, Result, Schedule, SharedOptions, Solver, Times, Work,
+    Error, Int, Relation, Result, Schedule, Solver,
+    runtime::Work,
+    schedule::{OrderWitness, SharedOptions, Times},
 };
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};

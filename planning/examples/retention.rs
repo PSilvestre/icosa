@@ -5,7 +5,7 @@
 //! derives the peak from the formulas and replays no events. Replay sweeps
 //! every event at one size and stops at `REPLAY_MAX`. Both peaks must equal
 //! `min(n, 1024) * 8 MiB`. The output is tab-separated.
-use icosa::{Error, Int, Request, Result, Values, Work};
+use icosa::{Error, Int, Request, Result, Values, runtime::Work};
 use icosa_planning::retention::{Pool, Retention, RetentionCheck, Storage};
 
 const REPLAY_MAX: u64 = 1 << 16;

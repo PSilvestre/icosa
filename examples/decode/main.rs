@@ -1,6 +1,6 @@
 //! Each independent lane stops on its own first end token.
 mod lane;
-use icosa::{Problem, Result, SharedOptions, Solver, Values};
+use icosa::{Problem, Result, Solver, Values, schedule::SharedOptions};
 
 fn main() -> Result<()> {
     let problem: Problem = "

@@ -14,7 +14,7 @@
 //! println!("{} work units", request.total());
 //! # Ok::<(), icosa::Error>(())
 //! ```
-use crate::{Error, Int, LimitReason, Result, invalid};
+use crate::{Error, Int, Result, invalid};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::{
@@ -109,7 +109,7 @@ impl Request {
         } else if self.state.exhausted.load(Relaxed)
             || self.local.as_ref().is_some_and(|local| local.exhausted.load(Relaxed))
         {
-            Err(Error::Limit(LimitReason::RequestWork))
+            Err(Error::Limit(Limit::Work))
         } else {
             Ok(())
         }
@@ -127,7 +127,7 @@ impl Request {
         self.state.counts[work as usize].fetch_add(used, Relaxed);
         if used < units {
             exhausted.store(true, Relaxed);
-            return Err(Error::Limit(LimitReason::RequestWork));
+            return Err(Error::Limit(Limit::Work));
         }
         Ok(())
     }
@@ -150,7 +150,7 @@ impl Request {
     ///   floors and the values of an evaluation.
     ///
     /// Nothing else counts toward the limit or reports
-    /// [`LimitReason::Workspace`]: not the other set and relation operations,
+    /// [`Limit::Workspace`]: not the other set and relation operations,
     /// [`crate::Simplex::new`], [`crate::Polyhedron::simplex`] or the heap digits
     /// of large integers. Bound those with a work allowance or a deadline.
     #[must_use]
@@ -228,11 +228,11 @@ pub(crate) fn region() -> Result<()> {
 /// request is cancelled, late or out of work. Zero units only check that.
 ///
 /// ```
-/// use icosa::{Error, LimitReason, Request, Work, runtime::charge};
+/// use icosa::{Error, Request, runtime::{Limit, Work, charge}};
 ///
 /// let request = Request::new(Some(10), None);
 /// let result = request.run(|| (0..4).try_for_each(|_| charge(Work::MemoryEvent, 3)));
-/// assert_eq!(result, Err(Error::Limit(LimitReason::RequestWork)));
+/// assert_eq!(result, Err(Error::Limit(Limit::Work)));
 /// assert_eq!(request.count(Work::MemoryEvent), 10);
 /// ```
 pub fn charge(work: Work, units: usize) -> Result<()> {
@@ -279,9 +279,7 @@ pub fn with_budget<T>(budget: usize, operation: impl FnOnce() -> Result<T>) -> R
     let result = scope(Some(request), operation);
     check()?;
     match result {
-        Ok(_) | Err(Error::Limit(LimitReason::RequestWork)) if local.exhausted.load(Relaxed) => {
-            Ok(None)
-        }
+        Ok(_) | Err(Error::Limit(Limit::Work)) if local.exhausted.load(Relaxed) => Ok(None),
         other => other.map(Some),
     }
 }
@@ -315,7 +313,7 @@ impl Usage {
     fn grown(live: usize, limit: usize, requested: usize) -> Result<usize> {
         let available = limit.saturating_sub(live);
         if requested > available {
-            Err(Error::Limit(LimitReason::Workspace { requested, available }))
+            Err(Error::Limit(Limit::Workspace { requested, available }))
         } else {
             Ok(live + requested)
         }
@@ -477,7 +475,7 @@ fn scope<T>(request: Option<Request>, operation: impl FnOnce() -> T) -> T {
 /// can be used outside the context, including in another pool.
 ///
 /// ```
-/// use icosa::{Context, Set};
+/// use icosa::{Set, runtime::Context};
 /// let ctx = Context::new(1)?;
 /// let points: Set = "{ A[i] : 0 <= i < 10 }".parse()?;
 /// let simplified = ctx.run(|| points.simplify())?;
@@ -607,4 +605,81 @@ pub(crate) fn first<T: Send, U: Send>(
             .transpose();
     }
     items.find_map(probe).transpose()
+}
+
+/// What stopped an operation before it could decide the result. A request shares its work
+/// allowance across all solver retries.
+///
+/// [`Work`](Self::Work), [`Workspace`](Self::Workspace) and [`Allocation`](Self::Allocation) are
+/// resources of the whole request. No set or relation operation absorbs them. Every fusion mode
+/// but [`Fusion::Joint`](crate::schedule::Fusion::Joint) can answer a workspace limit with
+/// components. An operation can absorb a cap that it expects and try another proof, so a cap
+/// reaches the caller only when no alternative remains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[non_exhaustive]
+pub enum Limit {
+    #[error("request work")]
+    Work,
+    /// Additional dense solver storage would exceed the available bytes.
+    #[error("solver workspace (requested {requested} bytes, {available} available)")]
+    Workspace { requested: usize, available: usize },
+    #[error("solver allocation")]
+    Allocation,
+    /// A limit that the caller passed as an argument.
+    #[error("{0}")]
+    Argument(&'static str),
+    /// A fixed cap of one algorithm.
+    #[error("{0}")]
+    Cap(FixedCap),
+}
+
+impl Limit {
+    pub(crate) const fn cap(cap: Cap) -> Self {
+        Self::Cap(FixedCap(cap))
+    }
+}
+
+/// Names a cap for people. The set of caps changes with the algorithms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("{0}")]
+pub struct FixedCap(pub(crate) Cap);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+pub(crate) enum Cap {
+    #[error("constant size")]
+    ConstantSize,
+    #[error("scan range")]
+    ScanRange,
+    #[error("Presburger expansion")]
+    PresburgerExpansion,
+    #[error("simplex pivots")]
+    SimplexPivots,
+    #[error("integer branches")]
+    IntegerBranches,
+    #[error("integer improvements")]
+    IntegerImprovements,
+    #[error("parametric simplex")]
+    ParametricSimplex,
+    #[error("parametric cuts")]
+    ParametricCuts,
+    #[error("extreme rays")]
+    ExtremeRays,
+    #[error("counting residues")]
+    CountingResidues,
+    #[error("clock feasibility checks")]
+    ClockFeasibilityChecks,
+    #[error("execution clocks")]
+    ExecutionClocks,
+    #[error("component directions")]
+    ComponentDirections,
+    #[error("component recursion")]
+    ComponentRecursion,
+    #[error("affine rows")]
+    AffineRows,
+    #[error("affine rank branches")]
+    AffineRankBranches,
+    #[error("schedule coefficient width")]
+    ScheduleCoefficientWidth,
+    #[error("generated i128 constant")]
+    GeneratedI128Constant,
 }

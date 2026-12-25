@@ -1,7 +1,7 @@
 use super::panel;
 use crate::draw::{BLUE, Link, ORANGE, PURPLE, RED, px, short_point};
 use crate::{Figure, Result, check_limit};
-use icosa::{Dependences, Point, Values};
+use icosa::{Point, Values, schedule::Dependences};
 
 /// Draw one row per dependence kind and instance pair. Each unordered
 /// conflict appears once, without an arrow. All rows share one limit.

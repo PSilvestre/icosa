@@ -1,5 +1,5 @@
 use icosa::schedule::{Plan, Step};
-use icosa::{Error, LimitReason, Point, Problem, SharedOptions, Values};
+use icosa::{Error, Point, Problem, Values, runtime::Limit, schedule::SharedOptions};
 use icosa_planning::memory::{LiveRange, Memory};
 use icosa_plot::{Result, conflict, diagnostic, memory, plan, problem};
 
@@ -76,7 +76,7 @@ fn failed_order_check_and_work_limits_do_not_imply_cycles() -> Result<()> {
         let svg = diagnostic(&failure, 2)?.svg();
         assert!(svg.contains(title) && svg.contains("read"));
     }
-    let failure = Error::Limit(LimitReason::RequestWork);
+    let failure = Error::Limit(Limit::Work);
     assert!(diagnostic(&failure, 1)?.svg().contains("Undecided"));
     Ok(())
 }

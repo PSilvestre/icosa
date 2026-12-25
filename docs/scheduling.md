@@ -72,7 +72,7 @@ For code that runs these steps, [generate loops](#generate-rust-loops).
 ## Build dependencies without text
 
 ```rust
-use icosa::{Expr, Problem, Rule, Solver, set, tuple};
+use icosa::{Expr, Problem, Rule, Solver, algebra::{set, tuple}};
 
 fn main() -> icosa::Result<()> {
     let n = Expr::param("N");
@@ -129,7 +129,7 @@ default options. Every solver returns the same `Schedule` type.
 This example keeps the chain fixed and asks to place `B[]` close to `A[3]`.
 
 ```rust
-use icosa::{AffineOptions, Goals, Problem, Solver, Values};
+use icosa::{Goals, Problem, Solver, Values, schedule::AffineOptions};
 
 fn main() -> icosa::Result<()> {
     let domain = "{ A[i] : 0 <= i < 4; B[] }".parse()?;
@@ -207,7 +207,7 @@ The next three examples load [pipeline.poly](../examples/pipeline.poly).
 If you use your own project, copy that file into its `examples/` directory.
 
 ```rust
-use icosa::{Problem, SharedOptions, Solver, Values};
+use icosa::{Problem, Solver, Values, schedule::SharedOptions};
 
 fn main() -> icosa::Result<()> {
     let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/pipeline.poly"));
@@ -248,7 +248,7 @@ the locality gap. Assign competing rules to the same tier to trade them
 off by weight.
 
 ```rust
-use icosa::{AffineOptions, Goals, Problem, SharedOptions, Solver};
+use icosa::{Goals, Problem, Solver, schedule::{AffineOptions, SharedOptions}};
 
 fn main() -> icosa::Result<()> {
     let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/pipeline.poly"));
@@ -276,7 +276,7 @@ objective model depend on problem size and fusion settings. See
 ## Shape the schedule
 
 ```rust
-use icosa::{AffineOptions, Goals, Problem, Solver};
+use icosa::{Goals, Problem, Solver, schedule::AffineOptions};
 
 fn main() -> icosa::Result<()> {
     let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/pipeline.poly"));
@@ -423,7 +423,7 @@ separately. A missing cycle leaves affine feasibility open.
 
 ```rust
 use icosa::schedule::CycleAnalysis;
-use icosa::{Case, Problem, Request, Solver, Values};
+use icosa::{Problem, Request, Solver, Values, schedule::Case};
 
 let p: Problem = "domain=[N]->{A[]}\nback=[N]->{A[]->A[]:N=1}".parse()?;
 let result = p.analyze_cycle(&Values::new(), CycleAnalysis::DEFAULT_BUDGET)?;
@@ -495,7 +495,7 @@ The first three return a `Schedule` that you can query, edit and lower.
 `Problem` is a cheap handle, so clone it freely.
 
 ```rust
-use icosa::{Error, OrderFailure, Problem, Relation, Schedule};
+use icosa::{Error, Problem, Relation, Schedule, schedule::OrderFailure};
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = "domain = { A[]; B[] }
@@ -541,7 +541,7 @@ of levels. The empty path is the root.
 A split keeps groups unordered. Here A and B each precede C. Either can run first.
 
 ```rust
-use icosa::{Edit, Problem, SharedOptions, Solver};
+use icosa::{Edit, Problem, Solver, schedule::SharedOptions};
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = "domain={ A[i]:0<=i<4; B[i]:0<=i<4; C[i]:0<=i<4 }".parse()?;
@@ -591,7 +591,7 @@ candidate and its access facts. Every change checks the orders of those facts.
 ## Generate Rust loops
 
 ```rust
-use icosa::{Edit, Problem, Solver, Split, Values};
+use icosa::{Edit, Problem, Solver, Values, schedule::Split};
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<N}
@@ -674,7 +674,7 @@ Small problems stay serial, and more workers can be slower. Measure your own.
 ## Limit one request
 
 ```rust
-use icosa::{AffineOptions, Context, Problem, Request, Solver, Work};
+use icosa::{Problem, Request, Solver, runtime::{Context, Work}, schedule::AffineOptions};
 use std::time::{Duration, Instant};
 
 fn main() -> icosa::Result<()> {

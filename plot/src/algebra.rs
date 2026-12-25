@@ -2,7 +2,10 @@ mod lattice;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use icosa::{DemandResult, DemandStatus, Point, Relation, Set, Space, Values};
+use icosa::{
+    Point, Relation, Set, Space, Values,
+    algebra::{DemandResult, DemandStatus},
+};
 
 use self::lattice::Lattice;
 use crate::draw::{BLUE, Link, ORANGE, Panel, SLATE, TEAL, px, short, short_point};

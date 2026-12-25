@@ -84,7 +84,7 @@ and its counters unchanged.
 ## Save from Rust
 
 ```rust
-use icosa::{Case, Problem, Request, Solver};
+use icosa::{Problem, Request, Solver, schedule::Case};
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = "domain={ A[]; B[] }\nread={ A[] -> B[] }".parse()?;

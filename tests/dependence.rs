@@ -1,6 +1,7 @@
 use icosa::schedule::Clock;
 use icosa::{
-    Accesses, Error, Flow, Problem, Relation, Request, Result, Rule, Schedule, Set, Times,
+    Accesses, Error, Problem, Relation, Request, Result, Rule, Schedule, Set, algebra::Flow,
+    schedule::Times,
 };
 
 fn accesses(reads: &str, must_writes: &str) -> Result<Accesses> {
@@ -36,7 +37,7 @@ fn caller_rules_extend_only_the_requested_problem() -> Result<()> {
         Err(Error::Violation(w))
             if w.rule == Some("next".into())
                 && (w.before.to_string(), w.after.to_string()) == ("R[0]".into(), "W[1]".into())
-                && w.reason == icosa::OrderFailure::Reversed
+                && w.reason == icosa::schedule::OrderFailure::Reversed
     ));
     Ok(())
 }
@@ -96,7 +97,7 @@ fn sources_survive_by_location_at_reads_and_exit() -> Result<()> {
     assert!(matches!(
         facts.problem()?.check_order(&reversed),
         Err(Error::Violation(w))
-            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("WAW".into())
+            if w.reason == icosa::schedule::OrderFailure::Reversed && w.rule == Some("WAW".into())
     ));
     Ok(())
 }
@@ -115,7 +116,7 @@ fn anti_dependence_prevents_clobbering_a_live_value() -> Result<()> {
     assert!(matches!(
         facts.problem()?.check_order(&candidate),
         Err(Error::Violation(w))
-            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("WAR".into())
+            if w.reason == icosa::schedule::OrderFailure::Reversed && w.rule == Some("WAR".into())
     ));
     Ok(())
 }
@@ -159,7 +160,7 @@ fn ambiguous_writers_cannot_be_resolved_by_a_solver_tie_break() -> Result<()> {
     assert!(facts.ambiguous().is_equal(&"{ A[] -> B[]; B[] -> A[] }".parse()?)?);
     assert!(matches!(
         facts.problem(),
-        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Unordered
+        Err(Error::Violation(w)) if w.reason == icosa::schedule::OrderFailure::Unordered
     ));
     Ok(())
 }

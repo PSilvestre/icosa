@@ -1,5 +1,9 @@
 //! Pseudocode for the same integer scans that drive source emission.
-use engine::{self as rs, Affine, Condition, Floor, LoopIndex};
+use engine::{
+    self as rs, Affine,
+    algebra::{Condition, Floor},
+    schedule::LoopIndex,
+};
 
 fn index(axis: LoopIndex) -> String {
     match axis {
@@ -10,7 +14,7 @@ fn index(axis: LoopIndex) -> String {
     }
 }
 
-pub(super) fn describe(nodes: &[rs::LoopNode]) -> String {
+pub(super) fn describe(nodes: &[rs::schedule::LoopNode]) -> String {
     if nodes.is_empty() {
         return "pass".to_owned();
     }
@@ -72,7 +76,7 @@ impl LoopNode {
     }
 }
 
-pub(crate) fn tree(py: Python<'_>, nodes: &[rs::LoopNode]) -> PyResult<Tuple> {
+pub(crate) fn tree(py: Python<'_>, nodes: &[rs::schedule::LoopNode]) -> PyResult<Tuple> {
     tuple(
         py,
         nodes.iter().map(|node| {
@@ -87,22 +91,22 @@ pub(crate) fn tree(py: Python<'_>, nodes: &[rs::LoopNode]) -> PyResult<Tuple> {
                 body: PyTuple::empty(py).unbind(),
             };
             match node {
-                rs::LoopNode::Call { name, arity } => {
+                rs::schedule::LoopNode::Call { name, arity } => {
                     view.name = Some(name.to_string());
                     view.arity = Some(*arity);
                 }
-                rs::LoopNode::Let { index: axis, value, body } => {
+                rs::schedule::LoopNode::Let { index: axis, value, body } => {
                     view.kind = "let";
                     view.index = Some(index(*axis));
                     view.value = Some(floor(py, value)?.into_pyobject(py)?.unbind());
                     view.body = tree(py, body)?;
                 }
-                rs::LoopNode::If { any, body } => {
+                rs::schedule::LoopNode::If { any, body } => {
                     view.kind = "if";
                     view.guards = Some(tuple(py, any.iter().map(|all| conditions(py, all)))?);
                     view.body = tree(py, body)?;
                 }
-                rs::LoopNode::Scan { index: axis, ranges, body, .. } => {
+                rs::schedule::LoopNode::Scan { index: axis, ranges, body, .. } => {
                     view.kind = "scan";
                     view.index = Some(index(*axis));
                     view.ranges = Some(tuple(

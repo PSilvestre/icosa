@@ -1,6 +1,10 @@
 //! Emit a C11 scan from Icosa's structured loops.
 mod helpers;
-use icosa::{Affine, Condition, Floor, Int, LoopIndex, LoopNode, LoopRange, Name, Test};
+use icosa::{
+    Affine, Int, Name,
+    algebra::{Condition, Floor, Test},
+    schedule::{LoopIndex, LoopNode, LoopRange},
+};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 

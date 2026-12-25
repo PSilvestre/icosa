@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// only the listed preferences. Every required order still applies.
 ///
 /// ```
-/// use icosa::{AffineOptions, Goals, Problem, Solver};
+/// use icosa::{Goals, Problem, Solver, schedule::AffineOptions};
 /// let p: Problem = "domain={A[i]:0<=i<=3;B[0]}
 ///     order={A[i]->A[i+1]}
 ///     early={A[0]~B[0]}

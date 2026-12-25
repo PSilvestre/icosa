@@ -113,7 +113,7 @@ For reads, take the access pairs `reads.wrap()?` as the domain. A reader `Last[]
 For opaque conditions, map each guarded instance to the one Boolean key that decides it, with one relation per polarity. For example, `when_true` holds `A[i,j] -> P[i]` and `when_false` holds `B[k] -> P[k]`. The pair is impossible when i = k. It can remain possible when i differs from k. A predicate that can change over time needs a version or time coordinate in its key.
 
 ```rust
-# use icosa::{Flow, Relation};
+# use icosa::{Relation, algebra::Flow};
 # let when_true: Relation = "{ A[0] -> P[0] }".parse()?;
 # let when_false: Relation = "{ B[0] -> P[0] }".parse()?;
 # let edges = "{ A[0] -> B[0] }".parse::<Relation>()?;
@@ -131,7 +131,7 @@ For additional caller-proved facts replace `when_true` in the first line by `whe
 Both polarities need to read the predicate before deciding whether to run. Keep these reads even when pruning impossible pairs of body operations. For finite event sets per parameter assignment, use the partial-order flow analysis.
 
 ```rust
-# use icosa::{Flow, Relation};
+# use icosa::{Relation, algebra::Flow};
 # let when_true: Relation = "{ A[0] -> P[0] }".parse()?;
 # let when_false: Relation = "{ B[0] -> P[0] }".parse()?;
 # let definite = "{ Publish[] -> P[0] }".parse()?;
@@ -186,7 +186,7 @@ coordinates in the node identities. A path may cross lanes or pass through
 a live node.
 
 ```rust
-# use icosa::{Closure, Relation, Set};
+# use icosa::{Relation, Set, algebra::Closure};
 # fn check(flow: Relation, budget: usize, extra: Set, seen: Set) -> icosa::Result<Option<Relation>> {
 let Some(paths) = Closure::try_exact(&flow, budget)? else { return Ok(None) };
 let reached = extra.identity()?.union(&paths.restrict_domain(&extra)?);

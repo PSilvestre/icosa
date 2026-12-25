@@ -16,7 +16,7 @@ pub(super) struct Expr(rs::Expr);
 /// A symbolic condition. Combine conditions with `&`, `|` and `~`.
 #[pyclass(frozen, from_py_object, module = "icosa")]
 #[derive(Clone)]
-pub(super) struct Predicate(rs::Predicate);
+pub(super) struct Predicate(rs::algebra::Predicate);
 
 #[derive(FromPyObject)]
 pub(super) enum Operand {
@@ -196,13 +196,13 @@ impl Space {
             Axes::One(x) => vec![x],
             Axes::Many(xs) => xs,
         };
-        Tuples(vec![rs::tuple(self.0, axes.into_iter().map(Operand::expr))])
+        Tuples(vec![rs::algebra::tuple(self.0, axes.into_iter().map(Operand::expr))])
     }
 }
 
 /// Tuple expressions pending shared predicates.
 #[pyclass(frozen, name = "_Tuples", module = "icosa")]
-pub(super) struct Tuples(Vec<rs::Tuple>);
+pub(super) struct Tuples(Vec<rs::algebra::Tuple>);
 
 impl Tuples {
     /// The one point without symbols.
@@ -218,7 +218,7 @@ impl Tuples {
         })
     }
 
-    fn endpoint(&self) -> PyResult<rs::Tuple> {
+    fn endpoint(&self) -> PyResult<rs::algebra::Tuple> {
         let [point] = self.0.as_slice() else {
             return Err(PyValueError::new_err(
                 "use one tuple per endpoint and union the relations",
@@ -241,7 +241,8 @@ impl Tuples {
     /// Build a set, applying the predicates independently to every tuple.
     #[pyo3(name = "where", signature=(*guards))]
     fn filter(&self, py: Python<'_>, guards: Vec<Predicate>) -> PyResult<Set> {
-        detached(py, || rs::set(self.0.iter().cloned(), guards.into_iter().map(|g| g.0))).map(Set)
+        detached(py, || rs::algebra::set(self.0.iter().cloned(), guards.into_iter().map(|g| g.0)))
+            .map(Set)
     }
 
     /// Build a relation with shared coordinate names and optional predicates.
@@ -254,8 +255,8 @@ impl Tuples {
 }
 
 type Endpoint = (String, Vec<Operand>);
-fn tuple((name, axes): Endpoint) -> rs::Tuple {
-    rs::tuple(name.as_str(), axes.into_iter().map(Operand::expr))
+fn tuple((name, axes): Endpoint) -> rs::algebra::Tuple {
+    rs::algebra::tuple(name.as_str(), axes.into_iter().map(Operand::expr))
 }
 
 /// Builds sets and relations from (name, coordinates) tuples with declared parameters.

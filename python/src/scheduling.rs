@@ -73,9 +73,9 @@ impl Rule {
     #[getter]
     fn kind(&self) -> &'static str {
         match self.0.kind() {
-            rs::Kind::Before => "before",
-            rs::Kind::Align => "align",
-            rs::Kind::Near => "near",
+            rs::schedule::Kind::Before => "before",
+            rs::schedule::Kind::Align => "align",
+            rs::schedule::Kind::Near => "near",
         }
     }
 
@@ -349,7 +349,7 @@ impl Problem {
     }
 
     /// Explain why no clock of a shared solver works for all parameter values.
-    #[pyo3(signature=(solver=rs::Solver::Shared(rs::SharedOptions::default())), text_signature="($self, solver='shared')")]
+    #[pyo3(signature=(solver=rs::Solver::Shared(rs::schedule::SharedOptions::default())), text_signature="($self, solver='shared')")]
     fn diagnose_family(
         &self,
         py: Python<'_>,

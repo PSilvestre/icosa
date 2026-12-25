@@ -7,32 +7,36 @@
 //!   loops and [`Schedule::rust`] prints them.
 //! - To investigate a stall, use [`Problem::analyze_cycle`] to look for an
 //!   instance cycle. [`Case`] saves a solve for replay in Rust, Python or the CLI.
-mod dependence;
-pub use dependence::{Accesses, Bound, Dependences, conditional, reduction};
+pub(crate) mod dependence;
+pub use dependence::{Bound, Dependences, conditional, reduction};
 mod diagnostics;
 pub use diagnostics::{Conflict, ConflictKind, CycleAnalysis, CycleProof};
 pub mod explain;
-mod goals;
+pub(crate) mod goals;
+pub(crate) use goals::Goals;
+pub use goals::SoftGoal;
 use goals::order;
-pub use goals::{Goals, SoftGoal};
-mod loops;
+pub(crate) mod loops;
 pub use loops::{
-    Anchor, Band, Clock, Edit, Entry, Fork, Level, LoopIndex, LoopNode, LoopRange, Mark, Notes,
-    Rewrite, Schedule, Split, Times, rust,
+    Anchor, Band, Clock, Entry, Fork, Level, LoopIndex, LoopNode, LoopRange, Mark, Notes, Rewrite,
+    Split, Times, rust,
 };
+pub(crate) use loops::{Edit, Schedule};
 mod pluto;
 pub use pluto::{AffineOptions, Fusion, Hyperplane};
 mod prepared;
 pub use prepared::{
     Donation, DonationCheck, Reuse, ReuseCheck, StorageAnalysis, last_reader_orders,
 };
-mod problem;
-pub use problem::{DependenceWitness, Kind, OrderFailure, OrderWitness, Problem, Rule};
+pub(crate) mod problem;
+pub use problem::{DependenceWitness, Kind, OrderFailure, OrderWitness};
+pub(crate) use problem::{Problem, Rule};
 use problem::{inside, required, scoped};
 mod search;
 pub use search::{ClockChange, SharedCache, SharedOptions};
-mod solve;
-pub use solve::{Case, Solver};
+pub(crate) mod solve;
+pub use solve::Case;
+pub(crate) use solve::Solver;
 mod text;
 mod trace;
 pub use trace::{CheckedPlan, Observation, Plan, Step};

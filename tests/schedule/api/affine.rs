@@ -1,7 +1,9 @@
 use crate::pluto;
 use icosa::schedule::explain::Explanation;
 use icosa::{
-    AffineOptions, Error, Fusion, Goals, Kind, LimitReason, Problem, Request, Result, Solver,
+    Error, Goals, Problem, Request, Result, Solver,
+    runtime::Limit,
+    schedule::{AffineOptions, Fusion, Kind},
 };
 
 const RETRY: &str = include_str!("../../data/affine_retry.poly");
@@ -48,7 +50,7 @@ fn retry_and_output_share_the_request() -> Result<()> {
         trace.attempts.iter().filter(|a| a.solver == "pluto").map(|a| a.work).sum::<usize>();
     assert_eq!(pluto_work, first.total());
     let short = Request::new(Some(total - 1), None);
-    assert!(matches!(short.run(solve), Err(Error::Limit(LimitReason::RequestWork))));
+    assert!(matches!(short.run(solve), Err(Error::Limit(Limit::Work))));
     Ok(())
 }
 

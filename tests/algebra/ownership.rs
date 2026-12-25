@@ -1,5 +1,8 @@
 use super::{names, rebuild};
-use icosa::{Closure, Error, Key, Name, Relation, Result, Set, Space, Union};
+use icosa::{
+    Error, Name, Relation, Result, Set, Space,
+    algebra::{Closure, Key, Union},
+};
 
 /// Every shared operation must give one answer for `whole` and its subset `part`.
 fn check_split<K: Key>(whole: &Union<K>, part: &Union<K>) -> Result<()> {

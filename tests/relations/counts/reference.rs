@@ -2,8 +2,11 @@
 use super::{Error, Int, Result, Set, Space, Values};
 use crate::grid;
 use icosa::{
-    BasicPiece, Dim, LinearForm, Request, Test,
-    Test::{Equal, Nonnegative, Unequal},
+    Request,
+    algebra::{
+        BasicPiece, Dim, LinearForm, Test,
+        Test::{Equal, Nonnegative, Unequal},
+    },
     projection_reference::measure,
 };
 use std::collections::BTreeSet;

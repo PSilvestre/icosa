@@ -2,8 +2,9 @@ mod segmented;
 
 use super::{at, grid, poly, same, stops};
 use icosa::{
-    AxisBounds, Error, Int, LimitReason, Name, ParametricVertex, Piecewise, Point, Relation,
-    Request, Result, Set, Values,
+    Error, Int, Name, Point, Relation, Request, Result, Set, Values,
+    algebra::{AxisBounds, ParametricVertex, Piecewise},
+    runtime::Limit,
 };
 
 /// Check both extrema of a map from S to T at one input against its enumerated targets.
@@ -207,7 +208,7 @@ fn per_axis_bounds_keep_the_domain_and_each_infinite_side() -> Result<()> {
 
 #[test]
 fn owned_bound_graphs_preserve_sparse_export_after_bounds_drop() -> Result<()> {
-    use icosa::MatrixLimits;
+    use icosa::algebra::MatrixLimits;
     let set: Set = "[N] -> { A[i] : -N <= i <= N and i % 3 = 1; B[i] : i >= N }".parse()?;
     let limits = MatrixLimits { max_pieces: 64, max_cells: 4096 };
     let owned = {
@@ -425,10 +426,10 @@ fn symbolic_minimum_reports_an_interrupted_request_inside_the_query() -> Result<
         let short = Request::new(Some(limit), None);
         let result = short.run(|| {
             let error = relation.lex_min().unwrap_err();
-            assert_eq!(error, Error::Limit(LimitReason::RequestWork), "{limit}");
+            assert_eq!(error, Error::Limit(Limit::Work), "{limit}");
             Ok(())
         });
-        assert_eq!(result, Err(Error::Limit(LimitReason::RequestWork)));
+        assert_eq!(result, Err(Error::Limit(Limit::Work)));
         assert_eq!(short.total(), limit);
     }
     Ok(())

@@ -4,7 +4,7 @@ use super::explain::{self, Next};
 use super::goals::Resolved;
 use super::pluto::{self, AffineOptions, Rows};
 use super::{Goals, Problem, Schedule, SharedOptions};
-use crate::{Error, Result, invalid, runtime};
+use crate::{Error, Limit, Result, invalid, runtime};
 pub use file::Case;
 
 /// A solver with its goals, limits and options.
@@ -118,7 +118,7 @@ impl Problem {
     /// [`Self::analyze_cycle`]. A limit leaves the question undecided.
     ///
     /// ```
-    /// use icosa::{AffineOptions, Goals, Problem, Solver};
+    /// use icosa::{Goals, Problem, Solver, schedule::AffineOptions};
     /// let domain = "{ A[i] : 0 <= i < 4; B[] }".parse()?;
     /// let edges = "{ A[i] -> A[i+1] }".parse()?;
     /// let problem = Problem::from_dependencies(domain, edges)?;
@@ -159,9 +159,5 @@ impl Problem {
 
 /// Whether another search under the same request can still find a schedule.
 fn open(error: &Error) -> bool {
-    match error {
-        Error::Stalled => true,
-        Error::Limit(reason) => !reason.is_request_resource(),
-        _ => false,
-    }
+    matches!(error, Error::Stalled | Error::Limit(Limit::Argument(_) | Limit::Cap(_)))
 }

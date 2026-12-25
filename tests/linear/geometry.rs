@@ -1,6 +1,9 @@
 use super::{equal, grid, inside, poly, same};
 use icosa::runtime::with_budget;
-use icosa::{Error, Int, Matrix, Name, Polyhedron, Rational, RationalSet, Result, Set, Values};
+use icosa::{
+    Error, Int, Name, Result, Set, Values,
+    optimization::{Matrix, Polyhedron, Rational, RationalSet},
+};
 
 #[test]
 fn homogeneous_image_retries_products_and_sums_before_cancellation() -> Result<()> {

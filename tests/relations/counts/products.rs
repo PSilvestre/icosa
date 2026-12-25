@@ -2,7 +2,7 @@ use super::{
     Error, Int, PiecewisePolynomial, Result, Set, Values, check_moments, parameter, total,
 };
 use crate::{at, grid, stops};
-use icosa::{Rational, Request};
+use icosa::{Request, optimization::Rational};
 use num_integer::Integer;
 
 fn check_terms(mixed: &PiecewisePolynomial, p: &Values, sum: &Int) -> Result<()> {

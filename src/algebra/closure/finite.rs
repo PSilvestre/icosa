@@ -4,7 +4,7 @@ use super::Relation;
 use crate::algebra::{Pieces, Side, coordinates};
 use crate::runtime::Traversal;
 use crate::solver::Formula;
-use crate::{Error, LimitReason, Result, Values};
+use crate::{Error, Limit, Result, Values};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Only attempt a small enumeration. Large or unbounded inputs can still
@@ -18,7 +18,7 @@ pub(super) fn small(edges: &Relation, budget: &mut usize) -> Result<Option<Relat
     let limit = (*budget).min(64);
     let pairs = match edges.pairs(&Values::new(), limit) {
         Ok(pairs) => pairs,
-        Err(Error::Limit(LimitReason::Points | LimitReason::ScanRange) | Error::Unbounded) => {
+        Err(Error::Limit(Limit::Argument(_)) | Error::Unbounded) => {
             return Ok(None);
         }
         Err(e) => return Err(e),

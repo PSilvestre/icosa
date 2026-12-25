@@ -35,7 +35,7 @@ pub struct LinearForm {
 /// This map sends each integer to its block of four, including negative inputs.
 ///
 /// ```
-/// use icosa::{BasicPiece, BasicView, Dim::*, LinearForm, Relation, Space, Test};
+/// use icosa::{Relation, Space, algebra::{BasicPiece, BasicView, Dim::*, LinearForm, Test}};
 ///
 /// let numerator = LinearForm { constant: 0.into(), terms: vec![(Input(0), 1.into())] };
 /// let difference = LinearForm {

@@ -1,10 +1,11 @@
 use crate::{controlled, nm, shared};
-use icosa::OrderFailure::{self, MissingClock, Reversed, Unordered};
 use icosa::algebra::Index;
 use icosa::schedule::Entry;
+use icosa::schedule::OrderFailure::{self, MissingClock, Reversed, Unordered};
 use icosa::{
-    Affine, Error, Fork, Int, Level, LimitReason, OrderWitness, Point, Problem, Relation, Request,
-    Result, Set, SharedOptions, Times, Values,
+    Affine, Error, Int, Point, Problem, Relation, Request, Result, Set, Values,
+    runtime::Limit,
+    schedule::{Fork, Level, OrderWitness, SharedOptions, Times},
 };
 use std::cmp::Ordering;
 
@@ -349,7 +350,7 @@ fn wide_guarded_clocks_reuse_the_domain_of_each_branch() -> Result<()> {
     expect(&order, "[N] -> { A[6] -> A[7] : N=3 }", Some(MissingClock))?;
     assert!(matches!(
         Request::new(Some(0), None).run(|| Times::from_maps(&clocks)),
-        Err(Error::Limit(LimitReason::RequestWork))
+        Err(Error::Limit(Limit::Work))
     ));
     Ok(())
 }

@@ -2,7 +2,7 @@
 use super::program::{LoopIndex, LoopNode, LoopRange, Split, grouped};
 use crate::algebra::{Condition, Floor};
 use crate::schedule::Schedule;
-use crate::{Affine, Error, Int, LimitReason, Name, Result, Test, Values};
+use crate::{Affine, Cap, Error, Int, Name, Result, Test, Values};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +58,7 @@ const CEIL: &str = "
 ";
 
 fn value(x: &Int) -> Result<i128> {
-    i128::try_from(x).map_err(|_| Error::Limit(LimitReason::GeneratedI128Constant))
+    i128::try_from(x).map_err(|_| Error::cap(Cap::GeneratedI128Constant))
 }
 
 /// Prints the scan in `i64` with plain operators, or in `i128` with checked ones.

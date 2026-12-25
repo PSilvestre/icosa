@@ -127,7 +127,7 @@ impl Polynomial {
     /// Preflight a rational operation using an upper bound on intermediate bit lengths.
     pub(crate) fn check_bits(bits: u64) -> Result<()> {
         if bits > 1_048_576 {
-            return Err(crate::Error::Limit(crate::LimitReason::ConstantSize));
+            return Err(crate::Error::cap(crate::Cap::ConstantSize));
         }
         crate::runtime::charge(
             crate::Work::Region,

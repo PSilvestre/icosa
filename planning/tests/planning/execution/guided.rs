@@ -1,5 +1,5 @@
 use super::{PIPELINE, problem, rank};
-use icosa::{Error, LimitReason, Problem, Relation, Request, Result, Schedule};
+use icosa::{Error, Problem, Relation, Request, Result, Schedule, runtime::Limit};
 use icosa_planning::objectives::{
     Candidate, Cost, Machine, Metric, Objectives, Search, Source, Stop, Tier, Transformation,
     Verdict,
@@ -167,7 +167,7 @@ fn anytime_prefixes_return_only_completed_improvements() -> Result<()> {
         assert_eq!(&limited["best"], best);
     }
     input["request_limit"] = json!(initial["work"]);
-    assert_eq!(rank(&input), Err(Error::Limit(LimitReason::RequestWork)));
+    assert_eq!(rank(&input), Err(Error::Limit(Limit::Work)));
     Ok(())
 }
 

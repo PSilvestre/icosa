@@ -9,7 +9,9 @@ mod weighted;
 
 use super::{at, grid, stops};
 use icosa::runtime::with_budget;
-use icosa::{Error, Int, LimitReason, PiecewisePolynomial, Relation, Result, Set, Space, Values};
+use icosa::{
+    Error, Int, Relation, Result, Set, Space, Values, algebra::PiecewisePolynomial, runtime::Limit,
+};
 use std::collections::BTreeMap;
 
 /// Sum a product of coordinates over enumerated points.
@@ -81,7 +83,7 @@ fn shared_nested_floors_preserve_each_residue_guard() -> Result<()> {
 
 #[test]
 fn interval_counts_merge_witnesses_and_pieces_on_each_visible_line() -> Result<()> {
-    use icosa::{BasicPiece, Dim, LinearForm, Test};
+    use icosa::algebra::{BasicPiece, Dim, LinearForm, Test};
     let width = Int::from(1) << 100usize;
     let line = |sign: i32| {
         let k = Int::from(sign);
@@ -183,7 +185,7 @@ fn histogram_unions_prefixes_and_keeps_suffix_order() -> Result<()> {
     let expected = [(0, 6), (1, 3), (2, 2), (3, 1)].map(|(key, n)| (vec![key.into()], n.into()));
     assert_eq!(set.histogram(1, &p, 50)?, BTreeMap::from(expected));
     assert_eq!(set.histogram(0, &p, 50)?, BTreeMap::from([(vec![], 12.into())]));
-    assert!(matches!(set.histogram(1, &p, 3), Err(Error::Limit(LimitReason::Points))));
+    assert!(matches!(set.histogram(1, &p, 3), Err(Error::Limit(Limit::Argument("points")))));
     assert!(matches!(set.histogram(3, &p, 50), Err(Error::Invalid(_))));
     Ok(())
 }

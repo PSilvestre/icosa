@@ -39,15 +39,15 @@
 //!
 //! | Task | Entry points |
 //! |---|---|
-//! | Build [sets and relations](mod@algebra) without strings | [`Builder`], [`Expr`], [`tuple`](fn@tuple) |
-//! | Fix parameters, count or bound points | [`Set::bind`], [`Set::count`], [`Set::cardinality`], [`AxisBounds`] |
-//! | Compare many sets or relations | [`PreparedComparison`], [`Union`] |
-//! | Propagate required points along reads | [`Scope`], [`Demand`], [`DemandResult`] |
-//! | Choose a [scheduling algorithm](mod@schedule) or check an external order | [`Problem::solve`], [`Schedule::from_map`], [`Times`] |
-//! | Transform a schedule, generate loops or save it | [`Schedule::edit`], [`Schedule::lower`], [`Schedule::to_json`], [`Case`] |
-//! | Prove buffer donations and reuse | [`StorageAnalysis`], [`Donation::check`], [`Times::check_reuse`] |
-//! | Limit work or handle a failure | [`Request`], [`runtime::with_budget`], [`Error::name`], [`LimitReason`] |
-//! | Exchange constraints or solve [linear programs](mod@optimization) | [`BasicView`], [`SparseConstraintMatrices`], [`Polyhedron`], [`Simplex`] |
+//! | Build [sets and relations](mod@algebra) without strings | [`Builder`], [`Expr`], [`tuple`](fn@algebra::tuple) |
+//! | Fix parameters, count or bound points | [`Set::bind`], [`Set::count`], [`Set::cardinality`], [`AxisBounds`](algebra::AxisBounds) |
+//! | Compare many sets or relations | [`PreparedComparison`](algebra::PreparedComparison), [`Union`] |
+//! | Propagate required points along reads | [`Scope`](algebra::Scope), [`Demand`](algebra::Demand), [`DemandResult`](algebra::DemandResult) |
+//! | Choose a [scheduling algorithm](mod@schedule) or check an external order | [`Problem::solve`], [`Schedule::from_map`], [`Times`](schedule::Times) |
+//! | Transform a schedule, generate loops or save it | [`Schedule::edit`], [`Schedule::lower`], [`Schedule::to_json`], [`Case`](schedule::Case) |
+//! | Prove buffer donations and reuse | [`StorageAnalysis`](schedule::StorageAnalysis), [`Donation::check`](schedule::Donation::check), [`Times::check_reuse`](schedule::Times::check_reuse) |
+//! | Limit work or handle a failure | [`Request`], [`runtime::with_budget`], [`Error::name`], [`Limit`] |
+//! | Exchange constraints or solve [linear programs](mod@optimization) | [`BasicView`](algebra::BasicView), [`SparseConstraintMatrices`](algebra::SparseConstraintMatrices), [`Polyhedron`], [`Simplex`] |
 
 #[cfg(doctest)]
 mod guides {
@@ -69,7 +69,7 @@ mod guides {
     mod dynamic_execution {}
 }
 
-/// Integer sets, relations, expressions, interchange and symbolic analysis.
+/// Interchange, expressions, counting and symbolic analysis of integer sets and relations.
 pub mod algebra;
 mod int;
 mod linear;
@@ -80,114 +80,40 @@ mod polyhedron;
 #[cfg(icosa_diagnostics)]
 #[doc(hidden)]
 pub mod projection_reference;
-pub use runtime::{Context, Request, Work};
 pub mod runtime;
 pub mod schedule;
 mod solver;
 
 /// Exact linear optimization and the underlying matrix and polyhedron types.
 pub mod optimization {
-    pub use crate::{Generators, Matrix, Optimum, Polyhedron, RationalSet, Simplex};
+    pub use crate::linear::{Optimum, Simplex};
+    pub use crate::matrix::Matrix;
+    pub use crate::parser::RationalSet;
+    pub use crate::polyhedron::{Generators, Polyhedron};
+    /// An exact fraction of two [`Int`](crate::Int) values, as linear programs report them.
+    pub type Rational = num_rational::Ratio<crate::Int>;
 }
 
-pub use algebra::{
-    AxisBounds, BasicPiece, BasicView, Builder, Closure, Condition, Demand, DemandResult,
-    DemandStatus, Dim, Expr, FiberStride, Floor, Flow, Key, LinearForm, MatrixLimits,
-    ParametricVertex, Piece, Piecewise, PiecewisePolynomial, Point, Polynomial, Predicate,
-    PreparedComparison, QuasiFold, QuasiPolynomial, Relation, Scope, Set, Space, SpaceError,
-    SparseConstraintMatrices, Stride, Tuple, Union, Wrapped, set, tuple,
-};
-pub use int::{Int, OutOfRange};
-pub use linear::{Optimum, Simplex};
-pub use matrix::Matrix;
+pub use algebra::builder::{Builder, Expr};
+pub use algebra::shape::{Point, Space};
+pub use algebra::space::{Relation, Set};
+pub use int::Int;
 pub use name::{Name, Values};
-pub use parser::RationalSet;
-pub use polyhedron::{Generators, Polyhedron};
-pub use schedule::{
-    Accesses, AffineOptions, Bound, Case, Dependences, Donation, DonationCheck, Edit, Fork, Fusion,
-    Goals, Hyperplane, Kind, Level, LoopIndex, LoopNode, LoopRange, Notes, OrderFailure,
-    OrderWitness, Problem, Reuse, ReuseCheck, Rewrite, Rule, Schedule, SharedOptions, Solver,
-    Split, StorageAnalysis, Times, last_reader_orders,
-};
-pub use solver::{Affine, Test};
-/// An exact fraction of two [`Int`] values, as linear programs report them.
-pub type Rational = num_rational::Ratio<Int>;
+pub use runtime::Request;
+pub use schedule::dependence::Accesses;
+pub use schedule::goals::Goals;
+pub use schedule::loops::{Edit, Schedule};
+pub use schedule::problem::{Problem, Rule};
+pub use schedule::solve::Solver;
+pub use solver::Affine;
+
+use algebra::{Closure, Flow, Key, SpaceError, Test, Union};
+use optimization::{Matrix, Optimum, Polyhedron, Rational, Simplex};
+use runtime::{Cap, FixedCap, Limit, Work};
+use schedule::{AffineOptions, Fusion, Kind, OrderFailure, OrderWitness};
+
 /// The result of every fallible operation of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
-
-/// The resource that stopped an operation before it could decide the result.
-/// A request shares its work allowance across all solver retries.
-///
-/// [`RequestWork`](Self::RequestWork), [`Workspace`](Self::Workspace) and
-/// [`Allocation`](Self::Allocation) are resources of the whole request. No
-/// set or relation operation absorbs them. Every fusion mode but
-/// [`Fusion::Joint`] can answer a workspace limit with components.
-/// Every other reason names a fixed cap of one algorithm or a limit passed as
-/// an argument. An operation may absorb the caps it expects and try another
-/// proof, so such a reason reaches the caller only when no alternative remains.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-#[non_exhaustive]
-pub enum LimitReason {
-    #[error("request work")]
-    RequestWork,
-    #[error("constant size")]
-    ConstantSize,
-    #[error("points")]
-    Points,
-    #[error("scan range")]
-    ScanRange,
-    #[error("matrix pieces")]
-    MatrixPieces,
-    #[error("matrix cells")]
-    MatrixCells,
-    #[error("Presburger expansion")]
-    PresburgerExpansion,
-    #[error("simplex pivots")]
-    SimplexPivots,
-    #[error("integer branches")]
-    IntegerBranches,
-    #[error("integer improvements")]
-    IntegerImprovements,
-    #[error("parametric simplex")]
-    ParametricSimplex,
-    #[error("parametric cuts")]
-    ParametricCuts,
-    #[error("extreme rays")]
-    ExtremeRays,
-    #[error("counting residues")]
-    CountingResidues,
-    #[error("reachability frontier")]
-    ReachabilityFrontier,
-    #[error("clock feasibility checks")]
-    ClockFeasibilityChecks,
-    #[error("execution clocks")]
-    ExecutionClocks,
-    #[error("component directions")]
-    ComponentDirections,
-    #[error("component recursion")]
-    ComponentRecursion,
-    #[error("affine rows")]
-    AffineRows,
-    #[error("affine rank branches")]
-    AffineRankBranches,
-    /// Additional dense solver storage would exceed the available bytes.
-    #[error("solver workspace (requested {requested} bytes, {available} available)")]
-    Workspace { requested: usize, available: usize },
-    #[error("solver allocation")]
-    Allocation,
-    #[error("schedule coefficient width")]
-    ScheduleCoefficientWidth,
-    #[error("generated i128 constant")]
-    GeneratedI128Constant,
-}
-
-impl LimitReason {
-    /// Whether the whole request ran out of work, workspace or memory. No proof
-    /// or fallback of the algebra may turn such a limit into another answer.
-    pub(crate) const fn is_request_resource(self) -> bool {
-        matches!(self, Self::RequestWork | Self::Workspace { .. } | Self::Allocation)
-    }
-}
 
 /// Why an operation returned no result. [`Error::name`] gives the category.
 /// [`Limit`](Self::Limit), [`Cancelled`](Self::Cancelled) and
@@ -209,7 +135,7 @@ pub enum Error {
     #[error("internal error: {0}")]
     Internal(&'static str),
     #[error("work limit reached: {0}")]
-    Limit(#[source] LimitReason),
+    Limit(#[source] Limit),
     #[error("smallest pool considered reserves {reserved} bytes, exceeding budget of {budget}")]
     MemoryBudget { budget: u128, reserved: u128 },
     #[error("unbounded integer range")]
@@ -227,14 +153,16 @@ pub enum Error {
 }
 
 impl Error {
-    pub(crate) const ALLOCATION: Self = Self::Limit(LimitReason::Allocation);
+    pub(crate) const ALLOCATION: Self = Self::Limit(Limit::Allocation);
 
-    /// Whether one of the fixed caps that an operation expects stopped it.
-    /// Each fallback names its own caps. Cancellation, deadlines, invalid
-    /// input and the resources of the request never match, even when listed.
-    pub(crate) fn hit_cap(&self, expected: &[LimitReason]) -> bool {
-        matches!(self, Self::Limit(reason)
-            if !reason.is_request_resource() && expected.contains(reason))
+    pub(crate) const fn cap(cap: Cap) -> Self {
+        Self::Limit(Limit::cap(cap))
+    }
+
+    /// Whether one of the fixed caps that an operation expects stopped it. Each fallback names
+    /// its own caps.
+    pub(crate) fn hit_cap(&self, expected: &[Cap]) -> bool {
+        matches!(self, Self::Limit(Limit::Cap(FixedCap(cap))) if expected.contains(cap))
     }
 
     /// The stable name of the category: `stalled`, `limit`, `cycle`, `exhausted`, `unordered`,

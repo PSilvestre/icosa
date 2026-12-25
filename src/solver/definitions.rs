@@ -7,7 +7,7 @@ use super::{
     implies, locals, next_index, quantified, rename, simplify, substitute, temporary_index,
 };
 use crate::name::Var;
-use crate::{Error, Int, LimitReason, Result};
+use crate::{Cap, Error, Int, Result};
 use num_integer::Integer;
 use num_traits::{One, Signed};
 use std::borrow::Cow;
@@ -415,7 +415,7 @@ fn piece(
                 floors.push(floor);
             }
             let slot = u16::try_from(k);
-            let slot = slot.map_err(|_| Error::Limit(LimitReason::PresburgerExpansion))?;
+            let slot = slot.map_err(|_| Error::cap(Cap::PresburgerExpansion))?;
             value = Affine::variable(Var::Output(slot));
         }
         values.insert(x, value);

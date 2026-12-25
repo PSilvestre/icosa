@@ -63,10 +63,10 @@ impl Band {
     }
 }
 
-fn split(input: &Bound<'_, PyAny>) -> PyResult<rs::Split> {
+fn split(input: &Bound<'_, PyAny>) -> PyResult<rs::schedule::Split> {
     match input.extract::<String>()?.as_str() {
-        "ordered" => Ok(rs::Split::Ordered),
-        "whole" => Ok(rs::Split::Whole),
+        "ordered" => Ok(rs::schedule::Split::Ordered),
+        "whole" => Ok(rs::schedule::Split::Whole),
         _ => Err(PyValueError::new_err("split must be \"ordered\" or \"whole\"")),
     }
 }
@@ -103,8 +103,9 @@ impl Schedule {
     }
 
     fn _repr_html_(&self, py: Python<'_>) -> String {
-        let nodes = py
-            .detach(|| notebook::attempt(|| self.0.lower(&rs::Values::new(), rs::Split::Ordered)));
+        let nodes = py.detach(|| {
+            notebook::attempt(|| self.0.lower(&rs::Values::new(), rs::schedule::Split::Ordered))
+        });
         let body = nodes.map_or_else(
             || "Loop preview unavailable. Call loops() for details.".to_owned(),
             |nodes| loops::describe(&nodes),
@@ -223,24 +224,24 @@ impl Schedule {
     /// t indexes time, x indexes a statement, q denotes a floor and $ marks a parameter.
     /// split="ordered" cuts the outer loop where the active statements change. split="whole"
     /// keeps one loop per level.
-    #[pyo3(signature=(*, known=None, split=rs::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
+    #[pyo3(signature=(*, known=None, split=rs::schedule::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
     fn loops(
         &self,
         py: Python<'_>,
         known: Option<Values>,
-        #[pyo3(from_py_with = split)] split: rs::Split,
+        #[pyo3(from_py_with = split)] split: rs::schedule::Split,
     ) -> PyResult<String> {
         let known = values(known);
         searching(py, || self.0.lower(&known, split)).map(|nodes| loops::describe(&nodes))
     }
 
     /// The same loops as `loops` in immutable instructions.
-    #[pyo3(signature=(*, known=None, split=rs::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
+    #[pyo3(signature=(*, known=None, split=rs::schedule::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
     fn loop_tree(
         &self,
         py: Python<'_>,
         known: Option<Values>,
-        #[pyo3(from_py_with = split)] split: rs::Split,
+        #[pyo3(from_py_with = split)] split: rs::schedule::Split,
     ) -> PyResult<crate::inspection::Tuple> {
         let known = values(known);
         let nodes = searching(py, || self.0.lower(&known, split))?;
@@ -248,12 +249,12 @@ impl Schedule {
     }
 
     /// Generate Rust source from the same loops.
-    #[pyo3(signature=(*, known=None, split=rs::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
+    #[pyo3(signature=(*, known=None, split=rs::schedule::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
     fn rust(
         &self,
         py: Python<'_>,
         known: Option<Values>,
-        #[pyo3(from_py_with = split)] split: rs::Split,
+        #[pyo3(from_py_with = split)] split: rs::schedule::Split,
     ) -> PyResult<String> {
         let known = values(known);
         searching(py, || rs::schedule::rust(&self.0.lower(&known, split)?))

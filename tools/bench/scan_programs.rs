@@ -1,7 +1,10 @@
 //! Write each scan as a Rust program and its schedule as ISL text into the given directory.
 //! `tools/bench/{scans,lowering,footprint}.py` measure these programs.
 use icosa::schedule::{Clock, rust};
-use icosa::{Edit, Problem, Schedule, SharedOptions, Solver, Split, Values};
+use icosa::{
+    Edit, Problem, Schedule, Solver, Values,
+    schedule::{SharedOptions, Split},
+};
 use std::path::Path;
 use std::{env, fs};
 

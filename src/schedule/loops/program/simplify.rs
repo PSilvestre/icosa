@@ -3,7 +3,7 @@ use super::{LoopIndex, LoopNode, LoopRange, atom, condition};
 use crate::algebra::{Condition, Floor, Side};
 use crate::name::Var;
 use crate::solver::{Atom, Clause, Formula, known};
-use crate::{Affine, Error, LimitReason, Result};
+use crate::{Affine, Cap, Error, Result};
 use std::collections::BTreeMap;
 
 /// What holds inside the enclosing nodes: all tests of `facts`, which have a common point, and
@@ -255,8 +255,7 @@ impl Slots {
             if slot == self.0.len() {
                 self.0.push(floor);
             }
-            let slot =
-                u16::try_from(slot).map_err(|_| Error::Limit(LimitReason::PresburgerExpansion))?;
+            let slot = u16::try_from(slot).map_err(|_| Error::cap(Cap::PresburgerExpansion))?;
             names.insert(x, Var::Output(slot));
         }
         Ok(form.rename(|x| names.get(&x).copied().unwrap_or(x)))

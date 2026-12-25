@@ -7,7 +7,7 @@ pub use rational::RationalSet;
 mod tuple;
 use crate::algebra::{Definitions, Side, Space};
 use crate::solver::{Atom, Formula};
-use crate::{Affine, Error, Int, Key, LimitReason, Name, Relation, Result, Set, Union, invalid};
+use crate::{Affine, Cap, Error, Int, Key, Name, Relation, Result, Set, Union, invalid};
 use lexer::is_name;
 pub(crate) use lexer::{Tokens, definition, spelling, tokens};
 use std::borrow::Cow;
@@ -416,7 +416,7 @@ impl<'a> Parser<'a> {
         }
         let power = u32::try_from(self.integer()?).map_err(|_| invalid("invalid exponent"))?;
         if n.bits().saturating_mul(u64::from(power)) > 1_048_576 {
-            return Err(Error::Limit(LimitReason::ConstantSize));
+            return Err(Error::cap(Cap::ConstantSize));
         }
         Ok(n.pow(power))
     }

@@ -5,8 +5,8 @@ mod traces;
 use compile::{compile, run};
 use icosa::schedule::{Clock, Step, rust};
 use icosa::{
-    AffineOptions, Edit, Error, LoopNode, LoopRange, Name, Problem, Schedule, SharedOptions,
-    Solver, Split, Times, Values,
+    Edit, Error, Name, Problem, Schedule, Solver, Values,
+    schedule::{AffineOptions, LoopNode, LoopRange, SharedOptions, Split, Times},
 };
 use traces::{check_known, check_traces};
 
@@ -110,7 +110,7 @@ fn generated_loops_merge_overlaps_and_guard_holes() -> Result<()> {
     data={A[i]->B[i]}"
         .parse()?;
     let schedule = shared(&p)?;
-    assert!(p.channel(icosa::Kind::Before).is_subset(&schedule.order(None)?)?);
+    assert!(p.channel(icosa::schedule::Kind::Before).is_subset(&schedule.order(None)?)?);
     let known = Values::new();
     let whole = schedule.lower(&known, Split::Whole)?;
     assert_eq!(whole.len(), 1);
@@ -180,7 +180,7 @@ fn tile_skew_and_compile_partial_tiles() -> Result<()> {
     deps={S[i,j]->S[i,j+1]; S[i,j]->S[i+1,j-1]}"
         .parse()?;
     let schedule = p.solve(&Solver::default())?.edit(&[tile(&[3, 2])])?;
-    let required = p.channel(icosa::Kind::Before);
+    let required = p.channel(icosa::schedule::Kind::Before);
     assert!(schedule.guarantees(&required)?);
     assert!(!schedule.guarantees(&required.reverse())?);
     // Two tile loops and two point loops. The coordinates need no search of their own.
@@ -559,7 +559,7 @@ fn partial_strips_use_zero_before_statement_rank() -> Result<()> {
     let schedule = shared(&good)?.edit(&[strip("A", 0, 4)])?;
     good.check_order(&schedule.order(None)?)?;
     let imported = Times::from_maps([&schedule.map()?])?;
-    assert!(imported.guarantees(&good.channel(icosa::Kind::Before))?);
+    assert!(imported.guarantees(&good.channel(icosa::schedule::Kind::Before))?);
     compare(&schedule, "partial-strip")
 }
 
@@ -632,7 +632,7 @@ fn a_level_without_a_floor_form_can_reverse_a_pair() -> Result<()> {
     let rejected = Schedule::from_map(chain, &map);
     assert!(matches!(
         rejected,
-        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+        Err(Error::Violation(w)) if w.reason == icosa::schedule::OrderFailure::Reversed
     ));
     Ok(())
 }

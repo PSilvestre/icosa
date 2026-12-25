@@ -2,7 +2,7 @@
 mod lane;
 use crate::shared;
 use icosa::schedule::{Plan, Step};
-use icosa::{Point, Problem, Result, SharedOptions, Values};
+use icosa::{Point, Problem, Result, Values, schedule::SharedOptions};
 
 const DECODE: &str = "
 domain = [T,b] -> { Token[t,b] : 0<=t<T; Done[T,b] : T>=1 }

@@ -4,7 +4,9 @@ mod objectives;
 mod symbolic_goals;
 mod timed;
 use crate::{nm, shared};
-use icosa::{Error, Expr, Goals, Int, Point, Problem, Result, Schedule, SharedOptions, Values};
+use icosa::{
+    Error, Expr, Goals, Int, Point, Problem, Result, Schedule, Values, schedule::SharedOptions,
+};
 use icosa_planning::memory::Memory;
 use icosa_planning::objectives::{
     Assessment, Candidate, Cost, Machine, Metric, Objectives, Ranking, RankingFile, Source, Tier,

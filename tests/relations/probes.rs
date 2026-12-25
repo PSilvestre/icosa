@@ -1,4 +1,4 @@
-use icosa::{Point, Request, Result, Set, Values, Work};
+use icosa::{Point, Request, Result, Set, Values, runtime::Work};
 
 type Member = fn(i64, i64) -> bool;
 

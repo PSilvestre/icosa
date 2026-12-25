@@ -4,7 +4,7 @@ mod branch;
 pub(crate) mod integer;
 mod lex;
 use crate::matrix::negate;
-use crate::{Error, Int, LimitReason, Matrix, Rational as Q, Result, invalid, runtime::Workspace};
+use crate::{Cap, Error, Int, Matrix, Rational as Q, Result, invalid, runtime::Workspace};
 pub(crate) use lex::{Answer, coordinate_minimum, parametric_minimum};
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -185,7 +185,7 @@ impl Dictionary {
         crate::runtime::charge(crate::Work::Pivot, 1)?;
         budget
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .map_err(|_| Error::Limit(LimitReason::SimplexPivots))?;
+            .map_err(|_| Error::cap(Cap::SimplexPivots))?;
         std::mem::swap(&mut self.basic[r], &mut self.free[c]);
         let pivot = &mut self.rows[r];
         let zero = Int::ZERO;

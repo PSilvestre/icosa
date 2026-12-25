@@ -7,8 +7,8 @@
 use crate::nm;
 use icosa::schedule::{Plan, Step};
 use icosa::{
-    Error, Int, Point, Problem, Relation, Request, Result, Schedule, Set, SharedOptions, Values,
-    Work,
+    Error, Int, Point, Problem, Relation, Request, Result, Schedule, Set, Values, runtime::Work,
+    schedule::SharedOptions,
 };
 use icosa_planning::objectives::{
     Assessment, Candidate, Cost, Machine, Metric, Objectives, Source, Tier,

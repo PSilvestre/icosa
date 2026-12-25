@@ -1,5 +1,8 @@
 use icosa::schedule::{Clock, Step};
-use icosa::{Edit, LoopNode, Problem, Schedule, SharedOptions, Solver, Split, Values};
+use icosa::{
+    Edit, Problem, Schedule, Solver, Values,
+    schedule::{LoopNode, SharedOptions, Split},
+};
 use icosa_c::{Options, emit};
 use std::path::{Path, PathBuf};
 use std::{fs, process::Command};

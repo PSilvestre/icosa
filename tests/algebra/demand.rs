@@ -1,5 +1,8 @@
 use super::{same, stops};
-use icosa::{Demand, DemandStatus, Error, Name, Relation, Request, Result, Set, Space, Values};
+use icosa::{
+    Error, Name, Relation, Request, Result, Set, Space, Values,
+    algebra::{Demand, DemandStatus},
+};
 use std::collections::BTreeSet;
 
 #[test]

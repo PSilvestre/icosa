@@ -2,7 +2,7 @@
 //! unbounded sets need their recession cone, and a disequality splits the search
 //! only where a point lies on it.
 use super::{grid, stops, v};
-use icosa::{Error, Int, Matrix, Request, Result, Set, Values};
+use icosa::{Error, Int, Request, Result, Set, Values, optimization::Matrix};
 
 /// Large normals that are pairwise coprime.
 const NORMAL: [i64; 5] = [1009, -997, 1013, -1019, 1021];

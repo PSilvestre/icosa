@@ -9,7 +9,7 @@ pub(crate) mod width;
 use crate::linear::integer::{self, IntegerProgram};
 use crate::matrix::{dot, negate, unit};
 use crate::runtime::{Traversal, Workspace};
-use crate::{Error, Int, LimitReason, Matrix, Optimum, Rational, Result, Simplex, invalid};
+use crate::{Cap, Error, Int, Matrix, Optimum, Rational, Result, Simplex, invalid};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use smallvec::SmallVec;
@@ -201,7 +201,7 @@ impl Cone {
                 face.insert(row);
                 faces.push(face);
                 if matches!(self.limit, RayLimit::Ordinary) && next.len() > MAX_RAYS {
-                    return Err(Error::Limit(LimitReason::ExtremeRays));
+                    return Err(Error::cap(Cap::ExtremeRays));
                 }
             }
         }
@@ -291,7 +291,7 @@ impl Polyhedron {
     /// [`Request`](crate::Request) can leave the question undecided.
     ///
     /// ```
-    /// use icosa::{Optimum, Polyhedron};
+    /// use icosa::optimization::{Optimum, Polyhedron};
     /// // 2x + 2y >= 7 with x, y >= 0.
     /// let rows = [[1, 0, 0], [0, 1, 0], [2, 2, -7]].map(|row| row.map(Into::into).to_vec());
     /// let region = Polyhedron::new(2, rows.to_vec())?;

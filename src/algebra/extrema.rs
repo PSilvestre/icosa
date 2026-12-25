@@ -13,7 +13,7 @@ pub use vertices::ParametricVertex;
 /// The two scalar endpoints and the domain are computed together.
 ///
 /// ```compile_fail
-/// # use icosa::{AxisBounds, Piecewise};
+/// # use icosa::algebra::{AxisBounds, Piecewise};
 /// fn replace_endpoint(bounds: &mut AxisBounds, arbitrary: Piecewise) {
 ///     bounds.lower = arbitrary;
 /// }

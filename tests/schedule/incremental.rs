@@ -1,7 +1,9 @@
 use crate::{pluto, shared};
 use icosa::schedule::{Clock, SharedCache};
 use icosa::{
-    AffineOptions, Error, Goals, LimitReason, Problem, Request, Result, SharedOptions, Solver, Work,
+    Error, Goals, Problem, Request, Result, Solver,
+    runtime::{Limit, Work},
+    schedule::{AffineOptions, SharedOptions},
 };
 
 /// The clock of a solve that can reuse `cache`, equal to a fresh one, and its projections.
@@ -91,7 +93,7 @@ fn interrupted_edit_preserves_the_last_checked_working_set() -> Result<()> {
     let request = Request::new(Some(1), None);
     assert_eq!(
         request.run(|| edited.shared_clock_cached(&s, &mut cache)).unwrap_err(),
-        Error::Limit(LimitReason::RequestWork)
+        Error::Limit(Limit::Work)
     );
     assert!(solve(&mut cache, &original, &s)?.1 < cold);
     solve(&mut cache, &edited, &s)?;

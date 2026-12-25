@@ -1,4 +1,4 @@
-use icosa::{Problem, SharedOptions, Solver, Values};
+use icosa::{Problem, Solver, Values, schedule::SharedOptions};
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = include_str!("pipeline.poly").parse()?;

@@ -185,7 +185,7 @@ impl Times {
 /// satisfies. Malformed input is an [`Error::Invalid`](crate::Error::Invalid).
 ///
 /// ```
-/// use icosa::{Relation, last_reader_orders};
+/// use icosa::{Relation, schedule::last_reader_orders};
 /// let orders = last_reader_orders(
 ///     &"{ Update[0] -> Block[0] }".parse()?,
 ///     &"{ ViewRead[1] -> Block[0]; SendDone[2] -> Block[0] }".parse()?,

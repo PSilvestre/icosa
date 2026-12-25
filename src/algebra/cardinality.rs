@@ -4,7 +4,7 @@ use super::{Pieces, Relation, Set, Side, Space, Union, bind, scan};
 use crate::name::Var;
 use crate::solver::Test;
 pub use crate::solver::count::Polynomial;
-use crate::{Affine, Error, Int, LimitReason, Name, Result, Values, invalid, solver::Formula};
+use crate::{Affine, Error, Int, Limit, Name, Result, Values, invalid, solver::Formula};
 use num_traits::Signed;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -100,7 +100,7 @@ impl Set {
                 let count = crate::solver::count::total(&slice, &prefix, None)?;
                 *groups.entry(key).or_default() += count;
                 if groups.len() > limit {
-                    return Err(Error::Limit(LimitReason::Points));
+                    return Err(Error::Limit(Limit::Argument("points")));
                 }
             }
         }

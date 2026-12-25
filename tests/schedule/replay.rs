@@ -1,7 +1,8 @@
 use crate::problems::{SPLIT, nm, save, value};
 use icosa::{
-    AffineOptions, Case, Edit, Error, Fusion, Goals, Kind, LimitReason, Problem, Relation, Request,
-    Schedule, SharedOptions, Solver, Values,
+    Edit, Error, Goals, Problem, Relation, Request, Schedule, Solver, Values,
+    runtime::Limit,
+    schedule::{AffineOptions, Case, Fusion, Kind, SharedOptions},
 };
 use serde_json::{Value, json};
 
@@ -171,7 +172,7 @@ fn workspace_limit_is_part_of_the_saved_solve() -> icosa::Result<()> {
     let case = Case::from_json(&text)?;
     let after = case.request();
     let expected = before.run(|| problem.solve(&solver)).unwrap_err();
-    assert!(matches!(expected, Error::Limit(LimitReason::Workspace { available: 0, .. })));
+    assert!(matches!(expected, Error::Limit(Limit::Workspace { available: 0, .. })));
     assert_eq!(case.solve().unwrap_err(), expected);
     assert_eq!(after.run(|| case.problem.solve(&case.solver)).unwrap_err(), expected);
     assert_eq!(before.total(), after.total());

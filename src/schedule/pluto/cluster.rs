@@ -5,7 +5,7 @@ use super::groups::{Group, Incidence, components, count, direction, join, partit
 use super::links::{Link, required, restrict};
 use super::route::{DEPTH, FUSION, Pass, Solver, Start, fits};
 use super::{Kind, Next, Row, Solved, explain, place, sinks, stalled, width};
-use crate::{Error, LimitReason, Result, algebra::Side, name::Var, runtime};
+use crate::{Cap, Error, Result, algebra::Side, name::Var, runtime};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -211,7 +211,7 @@ impl Solver<'_> {
     ) -> Result<Solved> {
         explain::rows(0);
         if depth > DEPTH {
-            return Err(Error::Limit(LimitReason::ComponentRecursion));
+            return Err(Error::cap(Cap::ComponentRecursion));
         }
         let next = Level { fusion: FUSION, depth: depth + 1, pass };
         let ids = self.groups(dims, &links, fusion)?;

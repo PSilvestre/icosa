@@ -1,8 +1,9 @@
 use super::{form, names, plain, points, stops};
-use icosa::Dim::{Input, Local, Output, Param};
+use icosa::algebra::Dim::{Input, Local, Output, Param};
 use icosa::{
-    BasicPiece, Error, Int, Key, LimitReason, MatrixLimits, Name, Relation, Request, Result, Set,
-    Space, SparseConstraintMatrices, Test, Union, Work,
+    Error, Int, Name, Relation, Request, Result, Set, Space,
+    algebra::{BasicPiece, Key, MatrixLimits, SparseConstraintMatrices, Test, Union},
+    runtime::{Limit, Work},
 };
 
 const LIMITS: MatrixLimits = MatrixLimits { max_pieces: 64, max_cells: 4096 };
@@ -88,7 +89,10 @@ fn grouped_rows_share_one_parameter_order_and_keep_empty_pairs() -> Result<()> {
     let limits = MatrixLimits { max_pieces: 2, max_cells: 17 };
     let rows = export(&map, limits)?;
     let short = MatrixLimits { max_cells: 16, ..limits };
-    assert_eq!(map.sparse_constraint_matrices(short), Err(Error::Limit(LimitReason::MatrixCells)));
+    assert_eq!(
+        map.sparse_constraint_matrices(short),
+        Err(Error::Limit(Limit::Argument("matrix cells")))
+    );
     assert_eq!(rows.len(), 5);
     for &(a, b) in &[(0, 0), (0, 1), (1, 0)] {
         assert!(rows.contains(&(&(tuple("A", a), tuple("B", b)), vec![])));
@@ -208,7 +212,7 @@ fn disequalities_split_disjointly_and_limits_span_all_spaces() -> Result<()> {
 fn export_rejects_width_and_split_overflow_before_allocating_rows() -> Result<()> {
     let huge = MatrixLimits { max_pieces: usize::MAX, max_cells: usize::MAX };
     let error = Space::tuple("", usize::MAX).unwrap_err();
-    assert_eq!(error, icosa::SpaceError::Arity);
+    assert_eq!(error, icosa::algebra::SpaceError::Arity);
     assert!(matches!(Error::from(error), Error::Invalid(_)));
     let constraints = (0..128).map(|i| (form(i, &[(Input(0), 1)]), Test::Unequal)).collect();
     let set = points(1, [plain(constraints)])?;
@@ -230,6 +234,6 @@ fn matrix_requests_cover_splits_and_the_full_width_of_sparse_output() -> Result<
     let cells = MatrixLimits { max_cells: 0, ..LIMITS };
     let none = Request::new(Some(0), None);
     let refused = none.run(|| set.sparse_constraint_matrices(cells));
-    assert_eq!(refused, Err(Error::Limit(LimitReason::MatrixCells)));
+    assert_eq!(refused, Err(Error::Limit(Limit::Argument("matrix cells"))));
     Ok(())
 }

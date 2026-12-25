@@ -6,8 +6,8 @@ use crate::retention::Storage;
 use crate::text::{named, read_format};
 use crate::timeline::Task;
 use icosa::{
-    Error, Int, Name, OrderFailure, Point, Problem, Request, Result, Rule, Set, SharedOptions,
-    Space,
+    Error, Int, Name, Point, Problem, Request, Result, Rule, Set, Space,
+    schedule::{OrderFailure, SharedOptions},
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};

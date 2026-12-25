@@ -18,7 +18,7 @@ mod piece;
 pub use piece::{Condition, Floor, Index, Piece};
 mod reduce;
 use crate::name::{Assignment, Var};
-use crate::{Error, Int, LimitReason, Result};
+use crate::{Cap, Error, Int, Result};
 pub use affine::Affine;
 pub(crate) use difference::Network;
 use num_integer::Integer;
@@ -589,7 +589,7 @@ pub(crate) fn charge_product(left: &[Clause], right: &[Clause]) -> Result<()> {
 
 pub(crate) fn check_size(a: usize, b: usize) -> Result<()> {
     if a.saturating_mul(b) > MAX_PIECES {
-        return Err(Error::Limit(LimitReason::PresburgerExpansion));
+        return Err(Error::cap(Cap::PresburgerExpansion));
     }
     Ok(())
 }
@@ -604,14 +604,14 @@ fn joint_feasible(left: &Clause, right: &[Atom]) -> Result<bool> {
 }
 
 /// The fixed caps of products and searches that leave a proof undecided.
-const PROOF_CAPS: &[LimitReason] = &[
-    LimitReason::PresburgerExpansion,
-    LimitReason::ParametricSimplex,
-    LimitReason::ParametricCuts,
-    LimitReason::SimplexPivots,
-    LimitReason::IntegerBranches,
-    LimitReason::IntegerImprovements,
-    LimitReason::ExtremeRays,
+const PROOF_CAPS: &[Cap] = &[
+    Cap::PresburgerExpansion,
+    Cap::ParametricSimplex,
+    Cap::ParametricCuts,
+    Cap::SimplexPivots,
+    Cap::IntegerBranches,
+    Cap::IntegerImprovements,
+    Cap::ExtremeRays,
 ];
 
 // An optional proof may be inconclusive. Resource limits imposed by the

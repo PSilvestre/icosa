@@ -18,14 +18,14 @@ Establish the [data and lifecycle assumptions](#assumed-semantics).
 A proof covers the supplied accesses. Missing a reader can make an
 unsafe overwrite appear safe.
 
-All items on this page are exported from the crate root. Every check returns
+The types on this page live in `icosa::schedule`. Every check returns
 `Result`. `Error::Invalid` reports malformed input. Solver errors such as
 `Error::Limit` propagate unchanged and never become a proof.
 
 ## Guaranteed order
 
 ```rust
-use icosa::{Fork, OrderFailure, Times};
+use icosa::schedule::{Fork, OrderFailure, Times};
 
 fn main() -> icosa::Result<()> {
     let clock = "{ A[i] -> [i,0]; B[i] -> [i,1] }".parse()?;
@@ -82,7 +82,7 @@ its write and the cleanup releases the value one tick later. One cell
 is overwritten too early. Two cells move the next overwrite to tick 6.
 
 ```rust
-use icosa::{Relation, Reuse, ReuseCheck, Set, Times};
+use icosa::{Relation, Set, schedule::{Reuse, ReuseCheck, Times}};
 
 fn main() -> icosa::Result<()> {
     let clock = "{ W[t] -> [3t] : 0 <= t < 4;
@@ -149,7 +149,7 @@ hard rules.
 ## Last use and donation
 
 ```rust
-use icosa::last_reader_orders;
+use icosa::schedule::last_reader_orders;
 
 fn main() -> icosa::Result<()> {
     let candidate = "{ Update[0] -> Block[0] }".parse()?;
@@ -183,7 +183,7 @@ Name a version by backing storage and generation. A reusable cell number
 alone cannot distinguish successive values in a circular buffer.
 
 ```rust
-use icosa::{DonationCheck, StorageAnalysis, Times};
+use icosa::schedule::{DonationCheck, StorageAnalysis, Times};
 
 fn main() -> icosa::Result<()> {
     let update = "{ Update[0] -> Block[0] }".parse()?;

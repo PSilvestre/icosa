@@ -13,8 +13,10 @@ pub use profile::{StorageProfile, SymbolicPeak};
 use crate::{invalid, traverse};
 use icosa::runtime::charge;
 use icosa::{
-    BasicPiece, Builder, Dim, Error, Expr, Int, LinearForm, Name, PiecewisePolynomial, Point,
-    Problem, Relation, Result, Set, Space, Test, Times, Values, Work, tuple,
+    Builder, Error, Expr, Int, Name, Point, Problem, Relation, Result, Set, Space, Values,
+    algebra::{BasicPiece, Dim, LinearForm, PiecewisePolynomial, Test, tuple},
+    runtime::Work,
+    schedule::Times,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;

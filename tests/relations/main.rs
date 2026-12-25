@@ -8,9 +8,12 @@ mod reachability;
 mod support;
 
 use icosa::{
-    Affine, Builder, Error, Expr, Int, Kind, LimitReason, LoopIndex, Name, Point, Polyhedron,
-    Problem, Relation, Request, Result, Rule, Set, Solver, Space, Tuple, Values, Work, Wrapped,
-    set, tuple,
+    Affine, Builder, Error, Expr, Int, Name, Point, Problem, Relation, Request, Result, Rule, Set,
+    Solver, Space, Values,
+    algebra::{Tuple, Wrapped, set, tuple},
+    optimization::Polyhedron,
+    runtime::{Limit, Work},
+    schedule::{Kind, LoopIndex},
 };
 use std::ops::RangeInclusive;
 use support::{same, stops};
@@ -128,7 +131,7 @@ fn fixed_points_require_matching_tuple_spaces_and_coordinates() -> Result<()> {
 fn fixed_points_test_only_supplied_pairs_and_propagate_errors() -> Result<()> {
     let edges: Relation = "{ A[0] -> A[1]; A[1] -> A[0] }".parse()?;
     assert!(!edges.has_fixed_point()?);
-    let paths = icosa::Closure::try_exact(&edges, 64)?.unwrap();
+    let paths = icosa::algebra::Closure::try_exact(&edges, 64)?.unwrap();
     assert!(paths.has_fixed_point()?);
     stops(0, || paths.has_fixed_point());
     Ok(())
@@ -147,7 +150,7 @@ fn composition_keeps_competing_output_definitions_and_guards() -> Result<()> {
 
 #[test]
 fn guarded_translations_preserve_wide_coefficients_and_matrix_limits() -> Result<()> {
-    use icosa::MatrixLimits;
+    use icosa::algebra::MatrixLimits;
     let shift: Relation = "[P] -> { A[i,j] -> B[i+18446744073709551616,j-2] : i>=P }".parse()?;
     let use_site: Relation = "[Q,P] -> { B[x,y] -> C[3x-y+P] : y!=5 and x>=Q;
                                           B[x,y] -> D[] : false }"
@@ -164,11 +167,11 @@ fn guarded_translations_preserve_wide_coefficients_and_matrix_limits() -> Result
     );
     assert_eq!(
         result.sparse_constraint_matrices(MatrixLimits { max_pieces: 1, ..limits }),
-        Err(Error::Limit(LimitReason::MatrixPieces))
+        Err(Error::Limit(Limit::Argument("matrix pieces")))
     );
     assert_eq!(
         result.sparse_constraint_matrices(MatrixLimits { max_cells: 1, ..limits }),
-        Err(Error::Limit(LimitReason::MatrixCells))
+        Err(Error::Limit(Limit::Argument("matrix cells")))
     );
     Ok(())
 }
@@ -307,7 +310,7 @@ fn optional_intervening_write_only_affects_its_own_location() -> Result<()> {
     let writes = "{W[0]->M[0];W[1]->M[1];W[2]->M[0]}".parse()?;
     let optional = "{W[3]->M[0]}".parse()?;
     let order = "{W[i]->W[j]:i<j;W[i]->R[]}".parse()?;
-    let flow = icosa::Flow::compute(&reads, &writes, &optional, &order)?;
+    let flow = icosa::algebra::Flow::compute(&reads, &writes, &optional, &order)?;
     let (must, may) = flow.projected()?;
     same(&must, "{W[1]->R[]}")?;
     same(&may, "{W[i]->R[]:1<=i<=3}")?;

@@ -1,8 +1,11 @@
 use crate::{nm, rel};
 use OrderFailure::{MissingClock, Reversed, Unordered};
 use icosa::{
-    DonationCheck, Error, Fork, OrderFailure, Relation, Result, Reuse, ReuseCheck, Set,
-    StorageAnalysis, Times, last_reader_orders,
+    Error, Relation, Result, Set,
+    schedule::{
+        DonationCheck, Fork, OrderFailure, Reuse, ReuseCheck, StorageAnalysis, Times,
+        last_reader_orders,
+    },
 };
 
 const REUSE: &str = include_str!("../../docs/proofs/reuse.tsv");

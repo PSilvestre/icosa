@@ -1,6 +1,6 @@
 //! Exhaust small clock families when the cost depends on execution order.
 //! A common translation changes neither order nor equality of ticks.
-use super::{Clock, Edge, Error, LimitReason, Name, Result, Search};
+use super::{Cap, Clock, Edge, Error, Name, Result, Search};
 
 fn next_order(order: &mut [usize]) -> bool {
     let Some(i) = order.windows(2).rposition(|p| p[0] < p[1]) else { return false };
@@ -46,8 +46,7 @@ impl Search {
         loop {
             let mut order: Vec<_> = (0..n).collect();
             loop {
-                *budget =
-                    budget.checked_sub(1).ok_or(Error::Limit(LimitReason::ExecutionClocks))?;
+                *budget = budget.checked_sub(1).ok_or(Error::cap(Cap::ExecutionClocks))?;
                 crate::runtime::charge(crate::Work::Feasibility, 1)?;
                 for (rank, &i) in order.iter().enumerate() {
                     ranks[ids[i]] = rank;

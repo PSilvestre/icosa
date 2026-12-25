@@ -76,7 +76,7 @@ pub(super) fn error(e: rs::Error) -> PyErr {
         rs::Error::Deadline => Deadline::new_err(message),
         rs::Error::Limit(resource) => with_details(Limit::new_err(message), |err| {
             let (resource, requested, available) = match resource {
-                rs::LimitReason::Workspace { requested, available } => {
+                rs::runtime::Limit::Workspace { requested, available } => {
                     ("solver workspace".to_owned(), Some(requested), Some(available))
                 }
                 other => (other.to_string(), None, None),
@@ -110,11 +110,11 @@ pub(super) fn error(e: rs::Error) -> PyErr {
     }
 }
 
-fn reason(failure: rs::OrderFailure) -> &'static str {
+fn reason(failure: rs::schedule::OrderFailure) -> &'static str {
     match failure {
-        rs::OrderFailure::MissingClock => "missing_clock",
-        rs::OrderFailure::Reversed => "reversed",
-        rs::OrderFailure::Unordered => "unordered",
+        rs::schedule::OrderFailure::MissingClock => "missing_clock",
+        rs::schedule::OrderFailure::Reversed => "reversed",
+        rs::schedule::OrderFailure::Unordered => "unordered",
     }
 }
 
@@ -311,7 +311,7 @@ impl DependenceWitness {
 
 /// A required pair that is out of order at one parameter assignment.
 #[pyclass(frozen, module = "icosa")]
-pub(super) struct OrderWitness(pub(super) rs::OrderWitness);
+pub(super) struct OrderWitness(pub(super) rs::schedule::OrderWitness);
 
 #[pymethods]
 impl OrderWitness {

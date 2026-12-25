@@ -38,7 +38,7 @@ fn later_pieces_and_large_floors_preserve_symbolic_minima() -> Result<()> {
 #[test]
 fn wrapping_preserves_the_space_behind_an_identical_coordinate() -> Result<()> {
     let map: Relation = "{A[0]->B[0]; C[0]->B[0]; A[]->B[0,0]}".parse()?;
-    let wrapped = icosa::Wrapped::new(&map)?;
+    let wrapped = icosa::algebra::Wrapped::new(&map)?;
     assert!(wrapped.unwrap(wrapped.set())?.is_equal(&map)?);
     assert_eq!(wrapped.set().points(&Values::new(), 3)?.len(), 3);
     let pairs = map.wrap()?;

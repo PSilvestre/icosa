@@ -1,7 +1,11 @@
 //! Inspectable objective syntax. Leaves name observations, never a solver variable.
 use crate::invalid;
 use icosa::runtime::charge;
-use icosa::{Error, Int, Kind, Problem, Result, SharedOptions, Work};
+use icosa::{
+    Error, Int, Problem, Result,
+    runtime::Work,
+    schedule::{Kind, SharedOptions},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

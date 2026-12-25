@@ -1,6 +1,6 @@
 use crate::lifetimes::layout::Layout;
 use crate::{controlled, nm};
-use icosa::{Error, Int, Point, Problem, Request, Result, SharedOptions, Values};
+use icosa::{Error, Int, Point, Problem, Request, Result, Values, schedule::SharedOptions};
 use icosa_planning::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 use icosa_planning::retention::{Cut, RetentionCheck};
 use icosa_planning::timeline::{Idle, Resources, Task, Timeline};

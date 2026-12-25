@@ -82,10 +82,11 @@ fn affine(
     max_coefficient: Option<u32>,
     max_offset: Option<u32>,
     parametric: Option<bool>,
-) -> PyResult<rs::AffineOptions> {
-    let defaults = rs::AffineOptions::default();
-    let fusion = fusion.map(|name| serde_json::from_value::<rs::Fusion>(name.into())).transpose();
-    Ok(rs::AffineOptions {
+) -> PyResult<rs::schedule::AffineOptions> {
+    let defaults = rs::schedule::AffineOptions::default();
+    let fusion =
+        fusion.map(|name| serde_json::from_value::<rs::schedule::Fusion>(name.into())).transpose();
+    Ok(rs::schedule::AffineOptions {
         goals: goals.map(|goals| goals.0.clone()).unwrap_or_default(),
         fusion: fusion
             .map_err(|e| PyValueError::new_err(format!("invalid fusion mode: {e}")))?
@@ -139,8 +140,8 @@ macro_rules! solvers {
                 weights: Option<Weights>,
             ) -> Self {
                 let weights = weights.into_iter().flatten();
-                let defaults = rs::SharedOptions::default();
-                Self(rs::Solver::Shared(rs::SharedOptions {
+                let defaults = rs::schedule::SharedOptions::default();
+                Self(rs::Solver::Shared(rs::schedule::SharedOptions {
                     goals: goals.map(|goals| goals.0.clone()).unwrap_or_default(),
                     budget: budget.unwrap_or(defaults.budget),
                     coefficients: coefficients.unwrap_or(defaults.coefficients),
@@ -168,7 +169,7 @@ solvers! {
 
 /// One solve that can be saved and repeated: the problem, the solver and the request limits.
 #[pyclass(frozen, module = "icosa")]
-pub(crate) struct Case(rs::Case);
+pub(crate) struct Case(rs::schedule::Case);
 
 #[pymethods]
 impl Case {
@@ -181,7 +182,7 @@ impl Case {
         workspace_limit: Option<usize>,
     ) -> Self {
         let request = rs::Request::new(limit, None).with_workspace_limit(workspace_limit);
-        Self(rs::Case::new(problem.0.clone(), solver, &request))
+        Self(rs::schedule::Case::new(problem.0.clone(), solver, &request))
     }
 
     fn __repr__(&self) -> String {
@@ -191,7 +192,7 @@ impl Case {
     /// Read JSON text and check its rules and goals.
     #[classmethod]
     fn from_json(_cls: &Bound<'_, PyType>, py: Python<'_>, source: &str) -> PyResult<Self> {
-        detached(py, || rs::Case::from_json(source)).map(Self)
+        detached(py, || rs::schedule::Case::from_json(source)).map(Self)
     }
 
     /// The saved problem.

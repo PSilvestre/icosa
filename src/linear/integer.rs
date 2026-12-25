@@ -9,7 +9,7 @@
 use super::{AtomicUsize, Optimum, Simplex, optimum};
 use crate::matrix::{dot, negate, unit};
 use crate::runtime::Workspace;
-use crate::{Error, Int, LimitReason, Matrix, Rational as Q, Result};
+use crate::{Cap, Error, Int, Matrix, Rational as Q, Result};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ type Row = Vec<Int>;
 /// The pivots spent on branching before the complete search starts. Branching settles
 /// most small systems for less than one basis reduction, but need not end.
 const BRANCH_PIVOTS: usize = 256;
-const BRANCH_CAPS: &[LimitReason] = &[LimitReason::SimplexPivots, LimitReason::IntegerBranches];
+const BRANCH_CAPS: &[Cap] = &[Cap::SimplexPivots, Cap::IntegerBranches];
 const NO_WIDTH: &str = "integer search met an empty or unbounded polytope";
 
 /// The integer points of a conjunction of rows. Equalities are solved first,

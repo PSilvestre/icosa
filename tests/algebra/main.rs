@@ -15,8 +15,9 @@ mod support;
 mod text;
 
 use icosa::{
-    BasicPiece, BasicView, Dim, Error, Int, Key, LinearForm, Name, Point, Relation, Request,
-    Result, Set, Space, Test, Union, Values, Work,
+    Error, Int, Name, Point, Relation, Request, Result, Set, Space, Values,
+    algebra::{BasicPiece, BasicView, Dim, Key, LinearForm, Test, Union},
+    runtime::Work,
 };
 use support::{same, stops};
 
@@ -294,7 +295,7 @@ fn a_hull_bounds_each_output_axis_and_knows_when_it_is_exact() -> Result<()> {
     let window: Relation = "{ A[i] -> B[j] : 0 <= i < 4 and i <= j <= i + 2 }".parse()?;
     let (axes, exact) = window.hull()?;
     assert!(exact);
-    let at = |f: &icosa::Piecewise, i: i64| -> Result<Option<Point>> {
+    let at = |f: &icosa::algebra::Piecewise, i: i64| -> Result<Option<Point>> {
         f.evaluate(&Point::new("A", vec![Int::from(i)]), &Values::new())
     };
     assert_eq!(at(axes[0].lower(), 3)?.map(|p| p.coordinates), Some(vec![Int::from(3)]));
@@ -372,6 +373,7 @@ fn parser_locals_end_at_their_scope() -> Result<()> {
         .parse()?;
     assert_eq!(pieces.parameters(), names(["N"]));
     same(&pieces, "[N] -> { A[i] : i % 6 = 0; B[j] : 2*N <= j <= 2*N+1 }")?;
-    let rational: icosa::RationalSet = "{ rat: A[x, x+1] : 2*x=4; rat: B[x] : 3*x=9 }".parse()?;
+    let rational: icosa::optimization::RationalSet =
+        "{ rat: A[x, x+1] : 2*x=4; rat: B[x] : 3*x=9 }".parse()?;
     same(&rational.integer_points(), "{ A[2,3]; B[3] }")
 }

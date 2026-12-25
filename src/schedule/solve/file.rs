@@ -48,7 +48,7 @@ fn same_notes(a: &Notes, b: &Notes) -> Result<bool> {
 /// One solve that can be repeated: the problem, the solver and the limits of the request.
 ///
 /// ```
-/// use icosa::{Case, Problem, Request, Solver};
+/// use icosa::{Problem, Request, Solver, schedule::Case};
 ///
 /// let problem: Problem = "domain={ A[]; B[] }\nread={ A[] -> B[] }".parse()?;
 /// let case = Case::new(problem, Solver::default(), &Request::new(Some(10_000), None));

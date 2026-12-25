@@ -2,8 +2,8 @@
 //! The closed set of bodies fixes both the effects and the emitted operations.
 use icosa::schedule::Entry;
 use icosa::{
-    Accesses, Affine, Error, Level, LoopIndex, Notes, Problem, Relation, Result, Schedule, Set,
-    Space, Times,
+    Accesses, Affine, Error, Problem, Relation, Result, Schedule, Set, Space,
+    schedule::{Level, LoopIndex, Notes, Times},
 };
 
 /// Total operations on signed 32-bit cells.

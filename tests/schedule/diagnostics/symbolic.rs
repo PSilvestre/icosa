@@ -3,7 +3,9 @@ use crate::nm;
 use icosa::schedule::CycleAnalysis;
 use icosa::schedule::explain::Explanation;
 use icosa::{
-    Context, Error, Kind, LimitReason, Name, Problem, Relation, Request, Result, Rule, Values,
+    Error, Name, Problem, Relation, Request, Result, Rule, Values,
+    runtime::{Context, Limit},
+    schedule::Kind,
 };
 
 #[test]
@@ -105,10 +107,7 @@ fn a_local_budget_is_distinct_from_interruption_and_invalid_input() -> Result<()
     let empty = Values::new();
     assert_eq!(p.analyze_cycle(&empty, 0)?, CycleAnalysis::Inconclusive);
     let req = Request::new(Some(0), None);
-    assert_eq!(
-        req.run(|| p.analyze_cycle(&empty, BUDGET)),
-        Err(Error::Limit(LimitReason::RequestWork))
-    );
+    assert_eq!(req.run(|| p.analyze_cycle(&empty, BUDGET)), Err(Error::Limit(Limit::Work)));
     let req = Request::default();
     req.cancel();
     assert_eq!(req.run(|| p.analyze_cycle(&empty, BUDGET)), Err(Error::Cancelled));
@@ -176,10 +175,7 @@ fn diagnostic_allowance_is_relative_and_does_not_reset_or_poison_a_request() -> 
         })
     })?;
     let outer = Request::new(Some(1), None);
-    assert_eq!(
-        outer.run(|| problem.analyze_cycle(&params, 1)),
-        Err(Error::Limit(LimitReason::RequestWork))
-    );
+    assert_eq!(outer.run(|| problem.analyze_cycle(&params, 1)), Err(Error::Limit(Limit::Work)));
     assert_eq!(outer.total(), 1);
     Ok(())
 }

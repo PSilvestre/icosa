@@ -1,5 +1,5 @@
 //! Symbolic windows, parameter regions and peak minimization using one validated layout.
-use icosa::{Int, Name, Problem, Request, Result, Set, SharedOptions, Work};
+use icosa::{Int, Name, Problem, Request, Result, Set, runtime::Work, schedule::SharedOptions};
 use icosa_planning::objectives::Frontier;
 use icosa_planning::retention::{Pool, PreparedStorage, Storage};
 

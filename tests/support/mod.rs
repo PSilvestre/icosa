@@ -1,5 +1,9 @@
 //! Checks that the test crates share.
-use icosa::{Error, Key, LimitReason, Request, Result, Union};
+use icosa::{
+    Error, Request, Result,
+    algebra::{Key, Union},
+    runtime::Limit,
+};
 use std::str::FromStr;
 
 /// Check that `actual` holds exactly the points or pairs that `expected` describes.
@@ -18,6 +22,6 @@ where
 pub(crate) fn stops<T>(units: usize, query: impl FnOnce() -> Result<T>) -> Request {
     let request = Request::new(Some(units), None);
     let error = request.run(query).err();
-    assert_eq!(error, Some(Error::Limit(LimitReason::RequestWork)));
+    assert_eq!(error, Some(Error::Limit(Limit::Work)));
     request
 }

@@ -1,6 +1,8 @@
 use crate::lifetimes::layout::Layout;
 use crate::nm;
-use icosa::{Error, Goals, Int, Problem, Request, Result, Set, SharedOptions, Work};
+use icosa::{
+    Error, Goals, Int, Problem, Request, Result, Set, runtime::Work, schedule::SharedOptions,
+};
 use icosa_planning::objectives::Frontier;
 use icosa_planning::retention::PreparedStorage;
 

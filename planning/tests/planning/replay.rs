@@ -1,7 +1,8 @@
 //! The command line tool.
 use crate::problems::{SPLIT, save, value};
 use icosa::{
-    AffineOptions, Case, Fusion, Goals, Problem, Request, Schedule, SharedOptions, Solver, Values,
+    Goals, Problem, Request, Schedule, Solver, Values,
+    schedule::{AffineOptions, Case, Fusion, SharedOptions},
 };
 use serde_json::Value;
 use std::io::Write;

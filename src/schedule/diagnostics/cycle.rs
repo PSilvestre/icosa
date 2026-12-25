@@ -203,7 +203,7 @@ impl Problem {
 // still fails the call. This covers the request allowance, simplex pivots,
 // integer branches, the solver workspace and Presburger expansion.
 fn ranking_gave_up(error: &Error) -> bool {
-    use crate::LimitReason as Reason;
+    use crate::Cap as Reason;
     const CAPS: &[Reason] = &[
         Reason::AffineRows,
         Reason::AffineRankBranches,
