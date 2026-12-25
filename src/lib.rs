@@ -207,6 +207,7 @@ impl LimitReason {
 /// [`Cycle`](Self::Cycle) proves that no schedule exists.
 /// [`Exhausted`](Self::Exhausted) applies only to the chosen clock family.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     #[error("request cancelled")]
     Cancelled,
@@ -216,6 +217,9 @@ pub enum Error {
     Invalid(String),
     #[error("unsupported operation: {0}")]
     Unsupported(&'static str),
+    /// A fault of the library. No input should reach it.
+    #[error("internal error: {0}")]
+    Internal(&'static str),
     #[error("work limit reached: {0}")]
     Limit(#[source] LimitReason),
     #[error("smallest pool considered reserves {reserved} bytes, exceeding budget of {budget}")]
@@ -252,8 +256,8 @@ impl Error {
     }
 
     /// The stable name of the category: `stalled`, `limit`, `cycle`, `exhausted`, `unordered`,
-    /// `violation`, `cancelled`, `deadline`, `memory_budget`, `unbounded`, `unsupported` or
-    /// `invalid_input`.
+    /// `violation`, `cancelled`, `deadline`, `memory_budget`, `unbounded`, `unsupported`,
+    /// `internal` or `invalid_input`.
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Stalled => "stalled",
@@ -267,6 +271,7 @@ impl Error {
             Self::MemoryBudget { .. } => "memory_budget",
             Self::Unbounded => "unbounded",
             Self::Unsupported(_) => "unsupported",
+            Self::Internal(_) => "internal",
             Self::Invalid(_) | Self::Missing(_) => "invalid_input",
         }
     }
