@@ -50,7 +50,7 @@ pub(super) fn small(edges: &Relation, budget: &mut usize) -> Result<Option<Relat
             {
                 pending.extend(more);
             }
-            crate::runtime::charge(crate::Work::Scan)?;
+            crate::runtime::charge(crate::Work::Scan, 1)?;
             let key = (start.space.clone(), end.space.clone());
             let point =
                 Formula::all(coordinates(start, Side::Input).chain(coordinates(end, Side::Output)));

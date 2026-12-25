@@ -76,7 +76,7 @@ pub(super) fn solve(rows: &[Row], symbols: usize, n: usize, outputs: usize) -> R
         // require all earlier rows to permit this move, so even after
         // projecting out the witnesses their input domains are disjoint.
         for (j, v) in blocks.into_iter().rev() {
-            crate::runtime::charge(crate::Work::Elimination)?;
+            crate::runtime::charge(crate::Work::Elimination, 1)?;
             budget = budget.checked_sub(1).ok_or(Error::Limit(LimitReason::IntegerImprovements))?;
             let mut lower = rows[j].clone();
             lower[dim] -= &v;

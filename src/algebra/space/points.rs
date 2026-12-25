@@ -1,7 +1,7 @@
 //! Concrete members: samples, counts and bounded enumeration.
 use super::{Relation, Set, Side, Union, append_outputs, bind, parameter_values, rename, witness};
 use crate::algebra::{Key, Point, Space};
-use crate::name::{Assignment, Var};
+use crate::name::Assignment;
 use crate::runtime;
 use crate::solver::Formula;
 use crate::{Affine, Error, Int, LimitReason, Name, Result, Values, invalid};
@@ -25,17 +25,6 @@ impl Set {
         Ok(self.first_member()?.map(|(space, values)| {
             (Point::from_values(space, Side::Input, &values), parameter_values(&values))
         }))
-    }
-
-    // Enumerate a bounded parameter context with the ordinary integer scan.
-    pub(crate) fn bindings(&self, limit: usize) -> Result<Vec<Values>> {
-        let flat = self.parameter_guard()?.rename(|x| match x {
-            Var::Parameter(name) => self.1.binary_search(&name).map_or(x, |i| Side::Input.var(i)),
-            _ => x,
-        });
-        Space::tuple(Name::ANONYMOUS, self.1.len())?;
-        let points = scan(&flat, self.1.len(), &mut scan_allowance(limit), limit)?;
-        Ok(points.into_iter().map(|point| self.1.iter().copied().zip(point).collect()).collect())
     }
 
     /// Count distinct points at one parameter binding. A missing free
@@ -145,13 +134,13 @@ fn enumerate(
         .ok_or(Error::Limit(LimitReason::ScanRange))?;
     *work = work.checked_sub(size).ok_or(Error::Limit(LimitReason::ScanRange))?;
     for delta in 0..size {
-        crate::runtime::charge(crate::Work::Scan)?;
+        crate::runtime::charge(crate::Work::Scan, 1)?;
         let value = &lo + &step * Int::from(delta);
         if let Some(test) = &test {
             if !test(&value) {
                 continue;
             }
-            crate::runtime::charge(crate::Work::Sample)?;
+            crate::runtime::charge(crate::Work::Sample, 1)?;
             prefix.push(value);
             emit(out, prefix, limit)?;
         } else {

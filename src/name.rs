@@ -211,3 +211,43 @@ impl fmt::Display for Var {
 pub type Values = BTreeMap<Name, Int>;
 /// Values of all variables.
 pub(crate) type Assignment = BTreeMap<Var, Int>;
+
+/// The word that a parameter or a coordinate reads back from.
+pub(crate) fn parameter_word(name: Name) -> String {
+    let text = name.to_string();
+    if valid_name(&text) { text } else { quote(&text) }
+}
+
+/// The word that a tuple name reads back from. The bracket after it makes a keyword a name.
+pub(crate) fn tuple_word(name: Name) -> String {
+    let text = name.to_string();
+    if identifier(&text) { text } else { quote(&text) }
+}
+
+fn quote(text: &str) -> String {
+    serde_json::to_string(text).expect("a string has a JSON form")
+}
+
+pub(crate) fn name_character(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '\'')
+}
+
+pub(crate) fn starts_identifier(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+}
+
+/// Whether a word can name a tuple.
+pub(crate) fn identifier(word: &str) -> bool {
+    starts_identifier(word) && word.chars().all(name_character)
+}
+
+/// Whether a word reads back as a parameter or a coordinate without quotes.
+pub(crate) fn valid_name(word: &str) -> bool {
+    identifier(word)
+        && ![
+            "nan", "infty", "infinity", "true", "false", "and", "or", "not", "exists", "implies",
+            "floord", "ceild", "mod", "floor", "ceil", "min", "max",
+        ]
+        .iter()
+        .any(|keyword| word.eq_ignore_ascii_case(keyword))
+}

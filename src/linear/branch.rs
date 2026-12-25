@@ -169,7 +169,7 @@ fn search(root: Node, budget: &AtomicUsize, cutoff: Option<&Int>) -> Result<Opti
     let mut best: Option<Solution> = None;
     let mut stack = vec![root];
     while let Some(mut node) = stack.pop() {
-        crate::runtime::charge(crate::Work::IntegerNode)?;
+        crate::runtime::charge(crate::Work::IntegerNode, 1)?;
         let incumbent = best.as_ref().map(|s| &s.0).or(cutoff);
         if incumbent.is_some_and(|v| !node.tighten(v)) {
             continue;

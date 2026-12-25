@@ -1,188 +1,14 @@
-//! The coordinates of tuples as solver variables: order, substitution, selection and comparison.
-use super::view::{Sign, where_signs};
-use super::{Pieces, Relation, Set, Union, include_params, parameter};
-use crate::algebra::{Point, Space};
-use crate::name::{Assignment, Var};
+//! Operations on the coordinates of sets and relations: selection, comparison and differences.
+use super::{
+    Pieces, Relation, Set, Side, Sign, Union, include_params, parameter, rename, where_signs,
+};
+use crate::algebra::Space;
+use crate::name::Var;
 use crate::runtime::Traversal;
-use crate::solver::{Atom, Formula, Test};
-use crate::{Affine, Error, Int, Name, Result, Values, invalid};
-use num_traits::{Signed, Zero};
-use std::borrow::Cow;
+use crate::solver::Formula;
+use crate::{Affine, Int, Name, Result, invalid};
 use std::cmp::Ordering;
-
-/// The coordinates of one endpoint, or the temporary copies that an operation adds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Side {
-    Input,
-    Output,
-    Temporary,
-}
-
-impl Side {
-    /// Coordinate `i`. A tuple has at most `u16::MAX` coordinates.
-    pub(crate) fn var(self, i: usize) -> Var {
-        match self {
-            Self::Input => Var::Input(narrow(i)),
-            Self::Output => Var::Output(narrow(i)),
-            Self::Temporary => Var::Temporary(u32::from(narrow(i))),
-        }
-    }
-
-    pub(crate) fn vars(self, n: usize) -> impl Iterator<Item = Var> + Clone {
-        (0..n).map(move |i| self.var(i))
-    }
-
-    pub(crate) fn index(self, x: Var) -> Option<usize> {
-        match (self, x) {
-            (Self::Input, Var::Input(i)) | (Self::Output, Var::Output(i)) => Some(usize::from(i)),
-            (Self::Temporary, Var::Temporary(i)) => usize::try_from(i).ok(),
-            _ => None,
-        }
-    }
-
-    /// The other endpoint. A temporary stays a temporary.
-    pub(in crate::algebra) fn opposite(self) -> Self {
-        match self {
-            Self::Input => Self::Output,
-            Self::Output => Self::Input,
-            Self::Temporary => Self::Temporary,
-        }
-    }
-}
-
-fn narrow(i: usize) -> u16 {
-    u16::try_from(i).expect("a coordinate index fits a tuple arity")
-}
-
-pub(crate) fn coordinates(p: &Point, side: Side) -> impl Iterator<Item = Atom> {
-    side.vars(p.coordinates.len())
-        .zip(&p.coordinates)
-        .map(|(x, value)| Atom::eq(Affine::variable(x) - Affine::constant(value.clone())))
-}
-
-/// Move the coordinates of side `from` to side `to`.
-pub(crate) fn rename(f: &Formula, from: Side, to: Side) -> Formula {
-    f.rename(|x| from.index(x).map_or(x, |i| to.var(i)))
-}
-
-/// Move the output coordinates after the first `n` coordinates of `side`.
-pub(in crate::algebra) fn append_outputs(f: &Formula, side: Side, n: usize) -> Formula {
-    f.rename(|x| Side::Output.index(x).map_or(x, |i| side.var(n + i)))
-}
-
-/// Swap the input and output coordinates.
-pub(crate) fn swap(x: Var) -> Var {
-    match x {
-        Var::Input(i) => Var::Output(i),
-        Var::Output(i) => Var::Input(i),
-        _ => x,
-    }
-}
-
-// An equality with just one unknown fixes that coordinate whenever the
-// guard holds, even if the coefficient is not a unit.
-pub(in crate::algebra) fn pivot(atom: &Atom, side: Side) -> Option<(usize, Var)> {
-    if atom.1 != Test::Equal {
-        return None;
-    }
-    let mut unknown = atom.0.variables().filter(|&x| side.index(x).is_some() || x.is_local());
-    let x = unknown.next()?;
-    if unknown.next().is_some() {
-        return None;
-    }
-    Some((side.index(x)?, x))
-}
-
-pub(crate) fn bind<'a>(f: &'a Formula, params: &Values) -> Result<Cow<'a, Formula>> {
-    let mut required = f.variables().filter_map(parameter).peekable();
-    if required.peek().is_none() {
-        return Ok(Cow::Borrowed(f));
-    }
-    if let Some(name) = required.filter(|x| !params.contains_key(x)).min() {
-        return Err(Error::Missing(name.to_string()));
-    }
-    Ok(Cow::Owned(bind_known(f, params)))
-}
-
-pub(crate) fn bind_known(f: &Formula, params: &Values) -> Formula {
-    if params.is_empty() {
-        return f.clone();
-    }
-    f.replace(|x| match parameter(x).and_then(|name| params.get(&name)) {
-        Some(value) => Affine::constant(value.clone()),
-        None => Affine::variable(x),
-    })
-}
-
-pub(in crate::algebra) fn parameter_values(values: &Assignment) -> Values {
-    values.iter().filter_map(|(&x, v)| Some((parameter(x)?, v.clone()))).collect()
-}
-
-pub(crate) fn witness(left: &Space, right: &Space, values: &Assignment) -> (Point, Point, Values) {
-    (
-        Point::from_values(left, Side::Input, values),
-        Point::from_values(right, Side::Output, values),
-        parameter_values(values),
-    )
-}
-
-/// Strict lexicographic order from the coordinates of `left` to those of `right`.
-pub(crate) fn lex_less(left: Side, right: Side, n: usize) -> Formula {
-    let gaps =
-        left.vars(n).zip(right.vars(n)).map(|(a, b)| Affine::variable(b) - Affine::variable(a));
-    lex_positive(gaps, false)
-}
-
-/// Test lexicographic positivity, allowing the zero vector when `ties` is true.
-pub(crate) fn lex_positive(gaps: impl Iterator<Item = Affine>, ties: bool) -> Formula {
-    let mut result = Formula::default();
-    let mut prefix = Vec::new();
-    let mut gaps = gaps.peekable();
-    while let Some(diff) = gaps.next() {
-        if let Some(value) = diff.value() {
-            if value.is_zero() {
-                continue;
-            }
-            if value.is_positive() {
-                result.push_clause(prefix);
-            }
-            return result;
-        }
-        // Fold a final tie into the last inequality, keeping scalar cuts in one piece.
-        if ties && gaps.peek().is_none() {
-            prefix.push(Atom::ge(diff));
-            result.push_clause(prefix);
-            return result;
-        }
-        let strict = Sign::Positive.test(diff.clone());
-        result.push_clause(prefix.iter().cloned().chain([strict]).collect());
-        prefix.push(Sign::Zero.test(diff));
-    }
-    if ties {
-        result.push_clause(prefix);
-    }
-    result
-}
-
-/// The one output coordinate of a scalar function or of the values of an axis.
-pub(in crate::algebra) const OUTPUT: Var = Var::Output(0);
-
-/// The values that one of the `arity` coordinates of `side` takes, as [`OUTPUT`].
-pub(in crate::algebra) fn axis_values(
-    f: &Formula,
-    side: Side,
-    arity: usize,
-    axis: usize,
-) -> Result<Formula> {
-    let x = side.var(axis);
-    let values = f.clone().project(side.vars(arity).filter(|&v| v != x))?;
-    Ok(replaced(&values, x, OUTPUT))
-}
-
-/// The formula with the variable `new` in place of `old`.
-pub(in crate::algebra) fn replaced(f: &Formula, old: Var, new: Var) -> Formula {
-    f.rename(|x| if x == old { new } else { x })
-}
+use std::collections::BTreeMap;
 
 /// `f` with coordinate `i` of `side` as the old coordinate `axes[i]` (see [`Set::select`]).
 fn select(f: &Formula, side: Side, arity: usize, axes: &[Option<usize>]) -> Result<Formula> {
@@ -291,7 +117,42 @@ impl Set {
         self.transform(&context.1, |_, f| Some(f.and(&guard)))
     }
 
-    pub(crate) fn parameter_guard(&self) -> Result<Formula> {
+    /// The points for each value of the listed parameters, in order, which become an anonymous
+    /// input tuple. The inverse of [`Relation::fibers`]: the domain of the result has the
+    /// values with a point, and its range projects these parameters out.
+    ///
+    /// ```
+    /// use icosa::{Relation, Set};
+    /// let busy: Set = "[t] -> { A[i] : 0 <= i < t <= 3 }".parse()?;
+    /// let by_time = busy.by_parameters(&["t".into()])?;
+    /// assert!(by_time.is_equal(&"{ [t] -> A[i] : 0 <= i < t <= 3 }".parse()?)?);
+    /// assert!(by_time.domain()?.is_equal(&"{ [t] : 1 <= t <= 3 }".parse()?)?);
+    /// assert!(by_time.fibers(&["t".into()])?.is_equal(&busy)?);
+    /// # Ok::<(), icosa::Error>(())
+    /// ```
+    pub fn by_parameters(&self, names: &[Name]) -> Result<Relation> {
+        self.require_tuples()?;
+        let source = Space::tuple(Name::ANONYMOUS, names.len())?;
+        let positions: BTreeMap<_, _> = names.iter().copied().zip(0..).collect();
+        if positions.len() != names.len() {
+            return Err(invalid("expected distinct parameter names"));
+        }
+        let mut visits = Traversal::default();
+        let mut pieces = Pieces::new();
+        for (target, f) in &self.0 {
+            visits.add(f.clauses().len().max(1))?;
+            let graph = f.rename(|x| match x {
+                Var::Input(i) => Var::Output(i),
+                Var::Parameter(name) => positions.get(&name).map_or(x, |&i| Side::Input.var(i)),
+                _ => x,
+            });
+            pieces.insert((source.clone(), target.clone()), graph.ordered());
+        }
+        let parameters = self.1.iter().copied().filter(|name| !positions.contains_key(name));
+        Ok(Union(pieces, parameters.collect()))
+    }
+
+    fn parameter_guard(&self) -> Result<Formula> {
         if self.0.keys().any(|space| space != &Space::SCALAR && space != &Space::PARAMETERS) {
             return Err(invalid("expected [] as parameter context"));
         }

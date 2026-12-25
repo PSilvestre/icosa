@@ -298,7 +298,7 @@ impl Formula {
         }
         for left in self.clauses() {
             for right in other.clauses() {
-                crate::runtime::charge(crate::Work::Sample)?;
+                crate::runtime::charge(crate::Work::Sample, 1)?;
                 if !matches!(compact(left, right), Ok(Some(false))) {
                     return Ok(false);
                 }
@@ -330,13 +330,13 @@ impl Formula {
         }
         // An absent coordinate is free on every feasible assignment.
         if candidates.len() < arity {
-            crate::runtime::charge(crate::Work::Sample)?;
+            crate::runtime::charge(crate::Work::Sample, 1)?;
             return Ok(Some(graph.solve().is_some()));
         }
         graph.duplicate_edges(&other);
         // The copies are interchangeable, so one strict direction suffices.
         for i in candidates {
-            crate::runtime::charge(crate::Work::Sample)?;
+            crate::runtime::charge(crate::Work::Sample, 1)?;
             graph.add(i, other[i], 1);
             if graph.solve().is_some() {
                 return Ok(Some(true));
@@ -401,7 +401,7 @@ impl Formula {
         let zero = Int::zero();
         for row in self.clauses() {
             visits.add(row.len().saturating_add(pairs.len()))?;
-            crate::runtime::charge(crate::Work::Sample)?;
+            crate::runtime::charge(crate::Work::Sample, 1)?;
             let (axes, graph, exact) = Axes::relaxation(row.iter());
             if graph.solve().is_none() {
                 continue;

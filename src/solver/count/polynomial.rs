@@ -129,7 +129,7 @@ impl Polynomial {
         if bits > 1_048_576 {
             return Err(crate::Error::Limit(crate::LimitReason::ConstantSize));
         }
-        crate::runtime::charge_many(
+        crate::runtime::charge(
             crate::Work::Region,
             usize::try_from(bits.div_ceil(4096).max(1)).unwrap(),
         )

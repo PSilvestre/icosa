@@ -1,4 +1,3 @@
-mod affine;
 mod coordinates;
 mod coverage;
 mod definitions;

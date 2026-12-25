@@ -1,10 +1,9 @@
 //! Sums over a closed formula, where each variable is counted or hidden.
 use super::{Affine, Atom, Clause, Error, Formula, Int, LimitReason, MAX_SCAN, Result, Test};
-use super::{Output, Proof, holes, intervals, project, race, specialize};
+use super::{Output, Proof, intervals, project, race, specialize};
 use crate::name::{Values, Var};
 use crate::runtime::region;
-use crate::solver::envelope::{interval, progression};
-use num_integer::Integer;
+use crate::solver::envelope::interval;
 use num_traits::{One, ToPrimitive, Zero};
 
 type Sum = fn(&Formula, &[Var], &[Var]) -> Result<Int>;
@@ -136,7 +135,7 @@ pub(super) fn slice(f: &Formula, axes: &[Var], powers: &[Var], inner: Sum) -> Re
     let size = ((hi - &lo) / &step + Int::one()).to_usize();
     let size = size.ok_or(Error::Limit(LimitReason::ScanRange))?;
     // Reject a scan beyond the allowance before starting it.
-    crate::runtime::charge_many(crate::Work::Region, size)?;
+    crate::runtime::charge(crate::Work::Region, size)?;
     let others: Vec<_> = powers.iter().copied().filter(|&y| y != x).collect();
     let mut result = Int::zero();
     for i in 0..size {
@@ -146,42 +145,6 @@ pub(super) fn slice(f: &Formula, axes: &[Var], powers: &[Var], inner: Sum) -> Re
         result += inner(&fixed, rest, &others)? * weight;
     }
     Ok(result)
-}
-
-impl Formula {
-    /// The count and the sum of `x` in a clause on `x` alone.
-    pub(super) fn univariate(row: &Clause, x: Var) -> Result<(Int, Int)> {
-        region()?;
-        if let Some((mut rest, holes)) = holes(row, x) {
-            let mut total = Self::univariate(&rest, x)?;
-            for hole in holes {
-                rest.push(hole);
-                let (count, sum) = Self::univariate(&rest, x)?;
-                rest.pop();
-                total.0 -= count;
-                total.1 -= sum;
-            }
-            return Ok(total);
-        }
-        let Some((_, step, bounds)) = interval(row, x) else { return Ok((Int::ZERO, Int::ZERO)) };
-        let (Some(first), Some(last)) = (bounds.min, bounds.max) else {
-            return Err(Error::Unbounded);
-        };
-        let count = (&last - &first) / step + Int::one();
-        let sum = (&first + &last) * &count / 2;
-        Ok((count, sum))
-    }
-
-    pub(crate) fn stride(&self, x: Var) -> Int {
-        if let [row] = self.0.as_slice()
-            && let Some((start, step)) = progression(row, x)
-        {
-            // A local may change the residue. All differences are still
-            // multiples of the gcd of its coefficients and the period.
-            return start.iter().fold(step, |d, (_, a)| d.gcd(a));
-        }
-        Int::one()
-    }
 }
 
 // For a short axis, scan the progression and sum whole intervals on

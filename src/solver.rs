@@ -374,7 +374,7 @@ impl Formula {
     // Split by the first failed test. `meets` states that the clauses are known to share a point.
     fn cut(mut prefix: Clause, row: &Clause, meets: bool) -> Result<(Vec<Clause>, Option<Clause>)> {
         let overlap = if meets {
-            crate::runtime::charge(crate::Work::Sample)?;
+            crate::runtime::charge(crate::Work::Sample, 1)?;
             true
         } else {
             Self::all(prefix.iter().chain(row).cloned()).feasible()?
@@ -507,7 +507,7 @@ impl Formula {
             return self.sample();
         }
         self.first_intersection(other, |left, right| {
-            crate::runtime::charge(crate::Work::Sample)?;
+            crate::runtime::charge(crate::Work::Sample, 1)?;
             if difference::intersects(left, right) == Some(false) {
                 return Ok(None);
             }
@@ -520,7 +520,7 @@ impl Formula {
 
     pub(crate) fn sample(&self) -> Result<Option<Assignment>> {
         for row in &self.0 {
-            crate::runtime::charge(crate::Work::Sample)?;
+            crate::runtime::charge(crate::Work::Sample, 1)?;
             if let Some(mut values) = sample_row(row)? {
                 for name in self.names() {
                     values.entry(name).or_default();
@@ -536,7 +536,7 @@ impl Formula {
     /// each finite end at an integer point. `PreparedComparison` rejects on unequal
     /// ranges, so a rational or otherwise relaxed end would separate equal sets.
     pub(crate) fn image_bounds(&self, expr: &Affine) -> Result<Option<Bounds>> {
-        crate::runtime::charge(crate::Work::Distance)?;
+        crate::runtime::charge(crate::Work::Distance, 1)?;
         let mut visits = crate::runtime::Traversal::default();
         for row in &self.0 {
             visits.add(row.len().max(1))?;
@@ -595,7 +595,7 @@ pub(crate) fn check_size(a: usize, b: usize) -> Result<()> {
 }
 
 fn joint_feasible(left: &Clause, right: &[Atom]) -> Result<bool> {
-    crate::runtime::charge(crate::Work::Sample)?;
+    crate::runtime::charge(crate::Work::Sample, 1)?;
     if let Some(hit) = difference::intersects(left, right) {
         return Ok(hit);
     }
@@ -670,8 +670,8 @@ fn complete(mut point: Assignment, values: &BTreeMap<Var, Affine>) -> Result<Ass
 
 /// Solves `a*x + r = 0` in a clause: the clause without `x`, with `a | r`, then `r` and the
 /// positive `a`, so that `x = -r/a`. `None`: the clause is empty.
-pub(crate) fn solve_equality(row: &Clause, x: Var) -> Result<Option<(Clause, Affine, Int)>> {
-    crate::runtime::charge(crate::Work::Elimination)?;
+fn solve_equality(row: &Clause, x: Var) -> Result<Option<(Clause, Affine, Int)>> {
+    crate::runtime::charge(crate::Work::Elimination, 1)?;
     // A unit pivot adds no divisibility test. A sparse one limits the growth of the others.
     let pivots = row.iter().filter(|a| a.1 == Test::Equal && a.0.contains(x));
     let Some(Atom(expr, _)) =

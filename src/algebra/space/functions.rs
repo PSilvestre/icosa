@@ -1,13 +1,10 @@
-//! Single-valued relations, extrema of each fiber and the bounds of each output axis.
-use super::{
-    OUTPUT, Pair, Pieces, Relation, Set, Side, axis_values, bind, coordinates, endpoint, lex_less,
-    pivot, rename, replaced,
-};
-use crate::algebra::{AxisBounds, Point, Space};
+//! Single-valued and injective relations, and the extrema of each fiber.
+use super::{Pieces, Relation, Set, Side, bind, coordinates, endpoint, lex_less, pivot, rename};
+use crate::algebra::{Point, Space};
 use crate::name::Var;
 use crate::runtime::Traversal;
 use crate::solver::{Atom, Formula, Test, definitions, locals, optional_proof};
-use crate::{Affine, Int, Result, Values, invalid};
+use crate::{Int, Result, Values, invalid};
 use num_traits::{One, Signed};
 use std::collections::BTreeMap;
 
@@ -149,7 +146,7 @@ impl Relation {
 
     // Different tuple spaces are unequal even at identical coordinates.
     // An extremum selected within each space still needs this check.
-    fn disjoint_spaces(&self, side: Side) -> Result<bool> {
+    pub(in crate::algebra) fn disjoint_spaces(&self, side: Side) -> Result<bool> {
         if self.0.len() < 2 {
             return Ok(true);
         }
@@ -230,56 +227,4 @@ impl Relation {
         }
         Ok(Piecewise(graph))
     }
-
-    /// The bounds of each output axis as functions of the input coordinates and the parameters,
-    /// and whether each pair in the box that they span is a pair of the relation. Every output
-    /// space must have the same arity, and distinct output spaces need disjoint inputs. Returns
-    /// [`Error::Unbounded`](crate::Error::Unbounded) if an axis has no bound at some input.
-    pub fn hull(&self) -> Result<(Vec<AxisBounds>, bool)> {
-        let mut arities = self.0.keys().map(|(_, b)| b.arity());
-        let n = arities.next().unwrap_or(0);
-        if arities.any(|m| m != n) {
-            return Err(invalid("hull of output spaces with different arities"));
-        }
-        if !self.disjoint_spaces(Side::Output)? {
-            return Err(invalid("hull of output spaces that share an input"));
-        }
-        let domain = self.domain()?;
-        let mut axes = Vec::with_capacity(n);
-        // The box starts as every output at each input of the relation; each axis then
-        // narrows it to its bounds. Starting from the relation itself would make it exact.
-        let mut hull =
-            self.map_pieces(|key, f| Ok((key.clone(), f.clone().project(Side::Output.vars(n))?)))?;
-        let (low, high) = (Var::Temporary(0), Var::Temporary(1));
-        for j in 0..n {
-            let value = Affine::variable(Side::Output.var(j));
-            let column = self
-                .map_pieces(|key, f| Ok((one_axis(key)?, axis_values(f, Side::Output, n, j)?)))?;
-            let (least, greatest) = (column.lex_min()?, column.lex_max()?);
-            for (key, f) in &mut hull.0 {
-                let narrow = one_axis(key)?;
-                let bound = |graph: &Piecewise, x| {
-                    let values = graph.graph().0.get(&narrow);
-                    values.map_or_else(Formula::default, |f| replaced(f, OUTPUT, x))
-                };
-                let between = Formula::all([
-                    Atom::ge(value.clone() - Affine::variable(low)),
-                    Atom::ge(Affine::variable(high) - value.clone()),
-                ]);
-                let spanned = bound(&least, low)
-                    .and(&bound(&greatest, high))?
-                    .and(&between)?
-                    .project([low, high])?;
-                *f = f.and(&spanned)?;
-            }
-            axes.push(AxisBounds::from_parts(domain.clone(), least, greatest));
-        }
-        let exact = hull.is_subset(self)?;
-        Ok((axes, exact))
-    }
-}
-
-/// The pair of spaces with a one-dimensional output of the same name.
-fn one_axis((a, b): &Pair) -> Result<Pair> {
-    Ok((a.clone(), b.with_arity(1)?))
 }

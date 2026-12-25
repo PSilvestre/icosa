@@ -1,7 +1,7 @@
 use super::{equal, grid, inside, poly, same, stops, v};
 use icosa::{
-    Generators, Int, Kind, Matrix, Name, Optimum, Pluto, Polyhedron, Problem, Rational, Relation,
-    Request, Result, Set, Solver, Values,
+    AffineOptions, Generators, Int, Kind, Matrix, Name, Optimum, Polyhedron, Problem, Rational,
+    Relation, Request, Result, Set, Solver, Values,
 };
 
 /// Check that `hull` contains `points` and that each of its vertices is one of them.
@@ -71,7 +71,7 @@ fn integer_recession_and_residues_can_reverse_the_only_legal_clock() -> Result<(
         edge={S[u]->S[v]:u%4=1 and v%4=0 and u-1<=v<=u+1;\
               S[i]->S[j]:i%2=1 and i%2=0 and j>i}"
         .parse()?;
-    let opts = Pluto { max_coefficient: Some(1), ..Pluto::default() };
+    let opts = AffineOptions { max_coefficient: Some(1), ..AffineOptions::default() };
     for solver in [Solver::Pluto(opts.clone()), Solver::Feautrier(opts)] {
         let schedule = p.solve(&solver)?;
         let rows = schedule.rows().expect("affine rows");

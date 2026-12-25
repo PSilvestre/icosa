@@ -1,5 +1,5 @@
 //! Conjunctions with each floor and each value written as an executable affine form.
-use super::{Affine, Atom, Formula, Test};
+use super::{Affine, Atom, Test};
 use crate::name::Var;
 use crate::runtime::Traversal;
 use crate::{Error, Int, Name, Result, Values, invalid};
@@ -96,15 +96,6 @@ impl Piece {
     /// The output coordinates in order. A piece of a set has none.
     pub fn values(&self) -> &[Affine] {
         &self.values
-    }
-
-    /// The points of the piece over the input coordinates, with each floor as a local.
-    pub(crate) fn domain(&self) -> Formula {
-        let guards = self.guards.iter().map(|guard| Atom(guard.form.clone(), guard.test.clone()));
-        let floors = self.floors.iter().zip(0..);
-        let floors = floors.flat_map(|(floor, k)| floor.bounds(Var::Output(k)));
-        let points = Formula::all(guards.chain(floors));
-        points.rename(|x| if let Var::Output(k) = x { Var::Local(k.into()) } else { x }).canonical()
     }
 
     /// The output coordinates at `input`, or `None` outside the piece. Every parameter that

@@ -1,11 +1,9 @@
 //! Borrowed access to stored pieces for clients inside the crate.
 //!
-//! A client visits endpoint pairs, restricts their points by the sign of affine
-//! forms and keys caches by stored identity. It needs neither the piece maps of
+//! A client visits endpoint pairs and keys caches by stored identity. It needs neither the piece maps of
 //! [`Relation`] and [`Set`] nor the tests of a clause.
-use crate::algebra::{Key, Relation, Set, Side, Space, Union, lex_less};
-use crate::solver::{Atom, Clause, Formula};
-use crate::{Affine, Result};
+use crate::algebra::{Key, Relation, Set, Space, Union};
+use crate::solver::{Clause, Formula};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -37,54 +35,6 @@ impl Set {
     pub(crate) fn space_views(&self) -> impl ExactSizeIterator<Item = (&Space, &Formula)> + Clone {
         self.0.iter()
     }
-}
-
-/// A sign test on an integer affine form.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Sign {
-    Negative,
-    Zero,
-    Positive,
-    Nonzero,
-}
-
-impl Sign {
-    pub(crate) fn predicate(self, form: Affine) -> Formula {
-        Formula::all([self.test(form)])
-    }
-
-    pub(in crate::algebra) fn test(self, form: Affine) -> Atom {
-        match self {
-            Self::Negative => Atom::ge(-form - Affine::constant(1)),
-            Self::Zero => Atom::eq(form),
-            Self::Nonzero => Atom::ne(form),
-            Self::Positive => Atom::ge(form - Affine::constant(1)),
-        }
-    }
-}
-
-/// The points of `points` where every form has its sign.
-pub(crate) fn where_signs(
-    points: &Formula,
-    forms: impl IntoIterator<Item = (Affine, Sign)>,
-) -> Result<Formula> {
-    points.and(&Formula::all(forms.into_iter().map(|(form, sign)| sign.test(form))))
-}
-
-/// The pairs whose endpoints agree on each of their first `n` coordinates.
-pub(crate) fn same_coordinates(n: usize) -> Formula {
-    let equal = Side::Input
-        .vars(n)
-        .zip(Side::Output.vars(n))
-        .map(|(a, b)| Atom::eq(Affine::variable(a) - Affine::variable(b)));
-    Formula::all(equal)
-}
-
-/// The pairs whose second endpoint does not come after the first lexicographically.
-pub(crate) fn lex_not_after(n: usize) -> Formula {
-    let mut bad = lex_less(Side::Output, Side::Input, n);
-    bad.union(&same_coordinates(n));
-    bad
 }
 
 /// The stored form of some points as an exact key. Equal identities have equal

@@ -1,6 +1,6 @@
 //! Tuple spaces: a named tuple, a named pair of spaces, or the parameter-only space.
 use crate::Name;
-use crate::parser::tuple_word;
+use crate::name::tuple_word;
 use std::fmt;
 
 /// Invalid structure of a tuple space.

@@ -185,7 +185,7 @@ pub(super) fn fix_residues(row: Clause) -> Result<Option<Clause>> {
     if !row.iter().any(|a| matches!(a.1, Test::Divisible(_, true))) {
         return Ok(Some(row));
     }
-    crate::runtime::charge(crate::Work::Distance)?;
+    crate::runtime::charge(crate::Work::Distance, 1)?;
     // The relaxation without the exclusions encloses the quotient of each residue test.
     let excludes = |a: &&Atom| matches!(a.1, Test::Unequal | Test::Divisible(_, false));
     let relaxed: Clause = row.iter().filter(|a| !excludes(a)).cloned().collect();
@@ -235,7 +235,7 @@ impl Formula {
             return Ok(kept);
         }
         for row in &self.0 {
-            crate::runtime::charge(crate::Work::Region)?;
+            crate::runtime::charge(crate::Work::Region, 1)?;
             if unbounded_output(row, axes)? {
                 kept.0.push(row.clone());
             }
@@ -286,7 +286,7 @@ impl Formula {
     /// A maximum query needs no opposite integer solve. A feasible
     /// unbounded piece settles the upper bound for the whole union.
     pub(super) fn linear_maximum(&self, expr: &Affine) -> Result<Option<Int>> {
-        crate::runtime::charge(crate::Work::Distance)?;
+        crate::runtime::charge(crate::Work::Distance, 1)?;
         super::difference::bounds(&self.0, expr)
             .or_else(|_| self.linear_extrema(expr, false))?
             .map(|b| b.max.ok_or(crate::Error::Unbounded))
@@ -367,7 +367,7 @@ impl Formula {
                     Answer::Point(point) => return Ok(Some(point)),
                     Answer::Empty => return Ok(None),
                     Answer::Unbounded => return Err(crate::Error::Unbounded),
-                    Answer::Limit => crate::runtime::charge(crate::Work::ScalarFallback)?,
+                    Answer::Limit => crate::runtime::charge(crate::Work::ScalarFallback, 1)?,
                 }
             }
             programs.push((poly.dimension(), Program::new(&poly, excluded)?));

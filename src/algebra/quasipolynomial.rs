@@ -215,7 +215,7 @@ impl Guards {
     fn join(&self, other: &Self) -> Result<Self> {
         let n = self.pieces.len().saturating_add(other.pieces.len());
         check_size(n, 1)?;
-        runtime::charge_many(Work::Region, n)?;
+        runtime::charge(Work::Region, n)?;
         Ok(Self {
             domain: self.domain.union(&other.domain),
             pieces: self.pieces.iter().chain(&other.pieces).cloned().collect(),
@@ -298,7 +298,7 @@ impl QuasiPolynomial {
 
     /// Count on the anonymous scalar tuple `[]`, including its implicit zero region.
     pub fn from_count(count: &PiecewisePolynomial) -> Result<Self> {
-        runtime::charge_many(Work::Region, count.pieces().len())?;
+        runtime::charge(Work::Region, count.pieces().len())?;
         let everywhere =
             Union(Pieces::from([(Space::SCALAR, Formula::all([]))]), count.parameters.clone());
         Self::leaf(&everywhere, Expr::Count(count.clone()))
@@ -342,7 +342,7 @@ impl QuasiPolynomial {
             return Self::constant(self.domain(), Rational::one());
         }
         let depth = self.0.depth()?;
-        runtime::charge_many(Work::Region, self.0.pieces.len())?;
+        runtime::charge(Work::Region, self.0.pieces.len())?;
         let pieces = self
             .0
             .pieces
@@ -390,7 +390,7 @@ impl QuasiFold {
     fn new(candidates: &[QuasiPolynomial], maximum: bool) -> Result<Self> {
         let n = candidates.iter().map(|p| p.0.pieces.len()).sum();
         check_size(n, 1)?;
-        runtime::charge_many(Work::Region, n)?;
+        runtime::charge(Work::Region, n)?;
         let domain = Set::union_all(candidates.iter().map(QuasiPolynomial::domain));
         let pieces = candidates.iter().flat_map(|p| p.0.pieces.iter().cloned()).collect();
         let depth = candidates.iter().map(|p| p.0.depth).max().unwrap_or(0);

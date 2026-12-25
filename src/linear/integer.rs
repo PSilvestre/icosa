@@ -311,7 +311,7 @@ pub(crate) fn tighten(rows: Vec<Row>) -> Option<Vec<Row>> {
 // Coordinates with one integer value are fixed together, and otherwise the
 // slices of a short direction are searched from the middle outwards.
 fn bounded(dim: usize, rows: Vec<Row>) -> Result<Option<Row>> {
-    crate::runtime::charge(crate::Work::IntegerNode)?;
+    crate::runtime::charge(crate::Work::IntegerNode, 1)?;
     let Some(rows) = tighten(rows) else { return Ok(None) };
     let Some((origin, basis, rest)) = equality_lattice(dim, &rows)? else { return Ok(None) };
     if basis.shape().1 < dim {

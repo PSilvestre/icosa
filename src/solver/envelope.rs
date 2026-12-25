@@ -73,7 +73,7 @@ pub(super) fn eliminate(row: &[Atom], x: Var, exact: bool) -> Result<Option<Vec<
 // Generalized CRT. Substitute x = start + step*t and solve for t.
 // If divisibility depends on a prefix value, keep the weaker stride and
 // let the leaf guard decide. On fixed fibers the result is exact.
-pub(crate) fn progression(row: &[Atom], x: Var) -> Option<Bound> {
+pub(super) fn progression(row: &[Atom], x: Var) -> Option<Bound> {
     let (mut start, mut step) = (Affine::default(), Int::one());
     for Atom(expr, test) in row {
         let Test::Divisible(d, true) = test else { continue };

@@ -1,5 +1,5 @@
 //! ISL tuple spaces, closed ranges and piecewise coordinate definitions.
-use super::{Parser, conditional, is_name, lexer, named, spelling};
+use super::{Parser, conditional, is_name, named, spelling};
 use crate::algebra::{Side, Space, check_depth};
 use crate::solver::{Atom, Formula};
 use crate::{Affine, Name, Result, invalid};
@@ -46,7 +46,7 @@ impl Parser<'_> {
     fn tuple_name(&mut self) -> Result<Name> {
         match self.peek() {
             "[" => Ok(Name::ANONYMOUS),
-            word if is_name(word) || lexer::identifier(word) => {
+            word if is_name(word) || crate::name::identifier(word) => {
                 Ok(Name::text(&spelling(self.take()?)?))
             }
             _ => Err(self.unexpected("a tuple")),

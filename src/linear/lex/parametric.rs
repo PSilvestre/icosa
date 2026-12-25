@@ -128,7 +128,7 @@ impl State {
 
     fn pivot(&mut self, i: usize) -> Result<bool> {
         let Some(j) = self.tab.entering(i) else { return Ok(false) };
-        crate::runtime::charge(crate::Work::Pivot)?;
+        crate::runtime::charge(crate::Work::Pivot, 1)?;
         self.tab.pivot(i, j);
         Ok(true)
     }
@@ -200,7 +200,7 @@ fn solve(rows: &[Row], symbols: usize, n: usize, outputs: usize) -> Result<Vec<R
                     break;
                 }
             } else if let Some((i, k)) = state.cut() {
-                crate::runtime::charge(crate::Work::Cut)?;
+                crate::runtime::charge(crate::Work::Cut, 1)?;
                 // Each symbolic cut widens every subsequent sign test.
                 // Restart in slack space before nested floors dominate.
                 let floors = state.tab.width() - (n + symbols + 3);

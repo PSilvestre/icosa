@@ -1,5 +1,6 @@
 //! Substitute affine outputs for composition and image tests.
-use super::{Pair, Pieces, Relation, Side, Space};
+use super::{Pair, Pieces, Relation, Side, outputs_from, pivot, unique_in_space};
+use crate::algebra::Space;
 use crate::name::Var;
 use crate::solver::{Atom, Formula};
 use crate::{Affine, Result};
@@ -34,7 +35,7 @@ impl EndpointPair {
         if left.outputs.iter().flat_map(Affine::variables).any(is_temporary) {
             projected = Some(if let Some(domain) = Endpoint::piecewise_domain(map, arity)? {
                 domain
-            } else if super::space::unique_in_space(map, Side::Output, arity)? {
+            } else if unique_in_space(map, Side::Output, arity)? {
                 unresolved(left.guard.clone())?
             } else {
                 return Ok(None);
@@ -57,7 +58,7 @@ impl EndpointPair {
 
 // Substitution additionally needs a unit pivot to avoid rounding.
 fn definition(atom: &Atom) -> Option<(usize, Affine)> {
-    let (i, x) = super::pivot(atom, Side::Output)?;
+    let (i, x) = pivot(atom, Side::Output)?;
     let (a, rest) = atom.0.split(x);
     if !a.abs().is_one() {
         return None;
@@ -208,7 +209,7 @@ struct Images<'a>(BTreeMap<&'a Space, Endpoint>);
 
 impl<'a> Images<'a> {
     fn new(map: &'a Pieces<Pair>, input: &Space) -> Self {
-        let pieces = super::outputs_from(map, input);
+        let pieces = outputs_from(map, input);
         Self(pieces.map(|(b, f)| (b, Endpoint::prepare(f, b.arity()))).collect())
     }
 

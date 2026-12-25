@@ -2,8 +2,7 @@
 //! Named variables bind once across both endpoints of a relation.
 
 use super::{Pieces, Point, Relation, Set, Side, Space, Union};
-use crate::name::Var;
-use crate::parser::{parameter_word, tuple_word};
+use crate::name::{Var, parameter_word, tuple_word};
 use crate::solver::{Atom, Formula, locals};
 use crate::{Affine, Int, Name, Result, invalid};
 use num_integer::Integer;

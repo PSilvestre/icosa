@@ -134,7 +134,7 @@ impl MatrixLimits {
             self.charge(count, width, equations + inequalities)?;
             let cells = width * (equations + inequalities);
             for branch in 0..count {
-                crate::runtime::charge_many(crate::Work::MatrixExport, cells.div_ceil(256).max(1))?;
+                crate::runtime::charge(crate::Work::MatrixExport, cells.div_ceil(256).max(1))?;
                 let mut piece = SparseConstraintMatrices {
                     width,
                     entries: Vec::with_capacity(2 * (equations + inequalities)),

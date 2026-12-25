@@ -61,7 +61,7 @@ fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
     let anchor: Vec<_> = vars.iter().map(|v| origin.get(v).cloned().unwrap_or_default()).collect();
     let mut basis = Matrix::zeros(0, n);
     'enlarge: loop {
-        runtime::charge_many(Work::Elimination, basis.shape().0.max(1))?;
+        runtime::charge(Work::Elimination, basis.shape().0.max(1))?;
         let mut rows = basis.rows().peekable();
         let mut residual: Vec<_> = vars
             .iter()

@@ -195,7 +195,7 @@ impl Component {
                 .flatten();
         let mut frontier = known.clone();
         loop {
-            runtime::charge(Work::Region)?;
+            runtime::charge(Work::Region, 1)?;
             if let Some(paths) = &shortcuts {
                 let extra = paths.image(&frontier).and_then(|points| {
                     if points.0.is_empty() {

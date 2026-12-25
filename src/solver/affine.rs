@@ -126,7 +126,7 @@ impl Affine {
     }
 
     /// The root and slope sign of a single-variable form with unit slope.
-    pub(crate) fn unit_root(&self) -> Option<(Var, Int, bool)> {
+    pub(super) fn unit_root(&self) -> Option<(Var, Int, bool)> {
         let [(x, c)] = self.terms() else { return None };
         (c.bits() == 1).then(|| (*x, -&self.constant * c, c < &Int::ZERO))
     }
@@ -141,7 +141,7 @@ impl Affine {
     }
 
     /// Width between two opposite nonnegative bounds.
-    pub(crate) fn bound_width(&self, other: &Self) -> Option<Int> {
+    pub(super) fn bound_width(&self, other: &Self) -> Option<Int> {
         self.cmp_opposite(other).is_eq().then(|| &self.constant + &other.constant)
     }
 
@@ -165,7 +165,7 @@ impl Affine {
         self.evaluate_by(|x| point.get(&x))
     }
 
-    pub(crate) fn evaluate_by<'v>(&self, value: impl Fn(Var) -> Option<&'v Int>) -> Result<Int> {
+    pub(super) fn evaluate_by<'v>(&self, value: impl Fn(Var) -> Option<&'v Int>) -> Result<Int> {
         let mut result = self.constant.clone();
         for (x, a) in self.iter() {
             result += a * value(x).ok_or_else(|| Error::Missing(x.to_string()))?;

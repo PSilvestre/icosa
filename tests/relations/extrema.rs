@@ -352,6 +352,18 @@ fn overlapping_tuple_images_split_only_where_the_order_changes() -> Result<()> {
 }
 
 #[test]
+fn a_long_staircase_of_overlapping_clauses_has_a_minimum() -> Result<()> {
+    let n = 224;
+    let steps: Vec<_> = (0..n).map(|k| format!("A[i] -> B[{k}] : 0 <= i <= {k}")).collect();
+    let least = format!("{{ {} }}", steps.join("; ")).parse::<Relation>()?.lex_min()?;
+    for i in [-1, 0, 1, n / 2, n - 1, n] {
+        let value = (0..n).contains(&i).then(|| Point::new("B", [i]));
+        assert_eq!(least.evaluate(&Point::new("A", [i]), &Values::new())?, value, "{i}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_projected_floor_can_be_redundant_after_other_eliminations() -> Result<()> {
     let relation: Relation = "{ [n] -> [i] : exists (a,b,c :
         0<=i-32*a-8*b<=7 and 0<=b<=3 and 8*c<n-32*a

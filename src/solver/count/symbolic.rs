@@ -230,7 +230,7 @@ fn integrate_union(
     out: &mut Output,
 ) -> Result<()> {
     if let Some(disjoint) = residue_union(rows)? {
-        crate::runtime::charge_many(crate::Work::Region, rows.len() - 1)?;
+        crate::runtime::charge(crate::Work::Region, rows.len() - 1)?;
         for row in disjoint.0 {
             integrate(&Formula(vec![row]), axes, weight, out)?;
         }

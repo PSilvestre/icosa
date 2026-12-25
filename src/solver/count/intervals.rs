@@ -1,11 +1,12 @@
 //! Fixed fibers with a small cross section. Each assignment of the short
 //! coordinates leaves an interval on the remaining axis. Merge intervals by
 //! visible coordinates so overlapping clauses and witnesses count once.
-use super::{Clause, Formula, Int, MAX_SCAN, Result, Test, region};
+use super::{Clause, Error, Formula, Int, MAX_SCAN, Result, Test, holes, region};
 use crate::matrix::dot;
 use crate::name::Var;
 use crate::polyhedron::{Interval, Polyhedron, range};
 use crate::solver::{
+    envelope::{interval, progression},
     linear::{column_bounds, lift},
     locals,
 };
@@ -40,7 +41,7 @@ fn plan(f: &Formula, axes: &[Var]) -> Result<Option<Vec<Piece>>> {
         let mut lp = poly.relaxation()?;
         let mut ranges = vec![];
         for i in 0..vars.len() {
-            crate::runtime::charge(crate::Work::Distance)?;
+            crate::runtime::charge(crate::Work::Distance, 1)?;
             let Some(bounds) = column_bounds(&mut lp, vars.len(), i)? else { continue 'piece };
             let Some(range) = bounds.min.zip(bounds.max) else { return Ok(None) };
             ranges.push(range);
@@ -238,7 +239,7 @@ fn scan_lines(pieces: &[Piece], visible: usize, long: usize) -> Result<Int> {
         region()?;
         let mut point = vec![Int::ZERO; piece.ranges.len()];
         for mut index in 0..piece.size(long).unwrap() {
-            crate::runtime::charge_many(crate::Work::Region, 1 + piece.exclusions.len())?;
+            crate::runtime::charge(crate::Work::Region, 1 + piece.exclusions.len())?;
             for (i, (lo, hi)) in piece.ranges.iter().enumerate() {
                 if i == long {
                     continue;
@@ -272,4 +273,40 @@ fn union_length(mut segments: Vec<(Vec<Int>, Int, Int)>) -> Int {
         prev = Some((key, hi));
     }
     total
+}
+
+impl Formula {
+    /// The count and the sum of `x` in a clause on `x` alone.
+    pub(super) fn univariate(row: &Clause, x: Var) -> Result<(Int, Int)> {
+        region()?;
+        if let Some((mut rest, holes)) = holes(row, x) {
+            let mut total = Self::univariate(&rest, x)?;
+            for hole in holes {
+                rest.push(hole);
+                let (count, sum) = Self::univariate(&rest, x)?;
+                rest.pop();
+                total.0 -= count;
+                total.1 -= sum;
+            }
+            return Ok(total);
+        }
+        let Some((_, step, bounds)) = interval(row, x) else { return Ok((Int::ZERO, Int::ZERO)) };
+        let (Some(first), Some(last)) = (bounds.min, bounds.max) else {
+            return Err(Error::Unbounded);
+        };
+        let count = (&last - &first) / step + Int::one();
+        let sum = (&first + &last) * &count / 2;
+        Ok((count, sum))
+    }
+
+    pub(crate) fn stride(&self, x: Var) -> Int {
+        if let [row] = self.0.as_slice()
+            && let Some((start, step)) = progression(row, x)
+        {
+            // A local may change the residue. All differences are still
+            // multiples of the gcd of its coefficients and the period.
+            return start.iter().fold(step, |d, (_, a)| d.gcd(a));
+        }
+        Int::one()
+    }
 }

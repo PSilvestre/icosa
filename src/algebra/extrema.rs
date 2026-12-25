@@ -1,7 +1,7 @@
 mod lattice;
 pub use lattice::{FiberStride, Stride};
 mod vertices;
-use super::space::{OUTPUT, axis_values};
+use super::space::{OUTPUT, Pair, axis_values, replaced};
 use super::{Pieces, Piecewise, Point, Relation, Set, Side, Space, Union, bind};
 use crate::name::Var;
 use crate::solver::{Atom, Formula};
@@ -40,10 +40,6 @@ pub(super) fn fixed_axis(f: &Formula, x: Var) -> Result<Formula> {
 }
 
 impl AxisBounds {
-    pub(super) fn from_parts(domain: Set, lower: Piecewise, upper: Piecewise) -> Self {
-        Self { domain, lower, upper }
-    }
-
     /// Fibers with at least one point, including fibers with infinite bounds.
     pub fn domain(&self) -> &Set {
         &self.domain
@@ -148,4 +144,58 @@ impl Set {
         }
         Ok(range)
     }
+}
+
+impl Relation {
+    /// The bounds of each output axis as functions of the input coordinates and the parameters,
+    /// and whether each pair in the box that they span is a pair of the relation. Every output
+    /// space must have the same arity, and distinct output spaces need disjoint inputs. Returns
+    /// [`Error::Unbounded`](crate::Error::Unbounded) if an axis has no bound at some input.
+    pub fn hull(&self) -> Result<(Vec<AxisBounds>, bool)> {
+        let mut arities = self.0.keys().map(|(_, b)| b.arity());
+        let n = arities.next().unwrap_or(0);
+        if arities.any(|m| m != n) {
+            return Err(invalid("hull of output spaces with different arities"));
+        }
+        if !self.disjoint_spaces(Side::Output)? {
+            return Err(invalid("hull of output spaces that share an input"));
+        }
+        let domain = self.domain()?;
+        let mut axes = Vec::with_capacity(n);
+        // The box starts as every output at each input of the relation; each axis then
+        // narrows it to its bounds. Starting from the relation itself would make it exact.
+        let mut hull =
+            self.map_pieces(|key, f| Ok((key.clone(), f.clone().project(Side::Output.vars(n))?)))?;
+        let (low, high) = (Var::Temporary(0), Var::Temporary(1));
+        for j in 0..n {
+            let value = Affine::variable(Side::Output.var(j));
+            let column = self
+                .map_pieces(|key, f| Ok((one_axis(key)?, axis_values(f, Side::Output, n, j)?)))?;
+            let (least, greatest) = (column.lex_min()?, column.lex_max()?);
+            for (key, f) in &mut hull.0 {
+                let narrow = one_axis(key)?;
+                let bound = |graph: &Piecewise, x| {
+                    let values = graph.graph().0.get(&narrow);
+                    values.map_or_else(Formula::default, |f| replaced(f, OUTPUT, x))
+                };
+                let between = Formula::all([
+                    Atom::ge(value.clone() - Affine::variable(low)),
+                    Atom::ge(Affine::variable(high) - value.clone()),
+                ]);
+                let spanned = bound(&least, low)
+                    .and(&bound(&greatest, high))?
+                    .and(&between)?
+                    .project([low, high])?;
+                *f = f.and(&spanned)?;
+            }
+            axes.push(AxisBounds { domain: domain.clone(), lower: least, upper: greatest });
+        }
+        let exact = hull.is_subset(self)?;
+        Ok((axes, exact))
+    }
+}
+
+/// The pair of spaces with a one-dimensional output of the same name.
+fn one_axis((a, b): &Pair) -> Result<Pair> {
+    Ok((a.clone(), b.with_arity(1)?))
 }

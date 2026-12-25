@@ -9,7 +9,7 @@ use crate::algebra::{Definitions, Side, Space};
 use crate::solver::{Atom, Formula};
 use crate::{Affine, Error, Int, Key, LimitReason, Name, Relation, Result, Set, Union, invalid};
 use lexer::is_name;
-pub(crate) use lexer::{Tokens, definition, parameter_word, spelling, tokens, tuple_word};
+pub(crate) use lexer::{Tokens, definition, spelling, tokens};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;

@@ -1,14 +1,22 @@
 //! The stored form of sets and relations, and the operations that do not look at coordinates.
-use super::{bind, bind_known};
+use super::{Side, bind_known, parameter};
 use crate::algebra::{Key, Space};
 use crate::name::Var;
 use crate::runtime::{self, Traversal};
 use crate::solver::{Clause, Formula};
 use crate::{Name, Result, Values, invalid};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) type Pair = (Space, Space);
+
+/// The tuple space at one end of a pair.
+pub(in crate::algebra) fn endpoint(pair: &Pair, side: Side) -> &Space {
+    match side {
+        Side::Input => &pair.0,
+        Side::Output => &pair.1,
+        Side::Temporary => unreachable!("a temporary is not a relation endpoint"),
+    }
+}
 pub(in crate::algebra) type Pieces<K> = BTreeMap<K, Formula>;
 
 /// The piece pairs that one `coalesce` compares at most.
@@ -87,10 +95,6 @@ fn include_free_parameters(names: &mut Vec<Name>, formula: &Formula) {
             names.insert(index, name);
         }
     }
-}
-
-pub(in crate::algebra) fn parameter(x: Var) -> Option<Name> {
-    if let Var::Parameter(name) = x { Some(name) } else { None }
 }
 
 /// The sorted union of two sorted parameter lists.
@@ -217,17 +221,6 @@ impl<K: Key> Union<K> {
     /// locals and in locals that repeat another one.
     pub(in crate::algebra) fn canonical(self) -> Self {
         self.each(|f| *f = std::mem::take(f).canonical())
-    }
-
-    /// Require a value for every free parameter and return a parameter-free union.
-    pub(crate) fn specialize(mut self, values: &Values) -> Result<Self> {
-        for points in self.0.values_mut() {
-            if let Cow::Owned(bound) = bind(points, values)? {
-                *points = bound;
-            }
-        }
-        self.1.clear();
-        Ok(self)
     }
 
     /// The declared parameters in name order, including parameters that no

@@ -1,11 +1,11 @@
 //! The lexicographic optimum of a union, for all values of the other variables. Each clause has
 //! an optimum on every region of these variables. Then the regions of different clauses compete.
 use super::linear::{coordinates, mirror, regions, split_exclusions};
-use super::{Affine, Atom, Clause, Formula, MAX_PIECES, joint_feasible, local_index, locals};
+use super::{Affine, Atom, Clause, Formula, joint_feasible, local_index, locals};
 use super::{next_index, rename, temporary_index, witnesses};
 use crate::name::Var;
 use crate::runtime::Meter;
-use crate::{Error, LimitReason, Result};
+use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The optimum of one part of the union. In `row` the first `bounded` axes have their optimum.
@@ -99,7 +99,7 @@ impl Formula {
 
     /// The first tuple of axes in lexicographic order, or the last one, in each fiber. At the
     /// first difference of two candidates the better value wins, and without a difference the
-    /// candidate that stops earlier.
+    /// candidate that stops earlier. Only the request limits the comparisons.
     pub(crate) fn optimum(&self, axes: &[Var], first: bool, require_bound: bool) -> Result<Self> {
         let mut found = self.candidates(axes, first)?;
         let contested = |found: &[Candidate]| found.iter().any(|c| c.source != found[0].source);
@@ -117,8 +117,8 @@ impl Formula {
         found.sort_by_key(|c| c.row.len());
         let mut left: Vec<_> = found.iter().map(|c| Self(vec![c.row.clone()])).collect();
         let rivals = if contested(&found) { found.as_slice() } else { &[] };
-        let mut units = MAX_PIECES;
-        let mut meter = Meter::new(&mut units);
+        let mut unlimited = usize::MAX;
+        let mut meter = Meter::new(&mut unlimited);
         for (j, rival) in rivals.iter().enumerate() {
             let beaten = rival.beaten(axes, first)?;
             for (i, (own, left)) in found.iter().zip(&mut left).enumerate() {
@@ -129,9 +129,8 @@ impl Formula {
                 let equal = rival.bounded < own.bounded || tie;
                 let entries = &beaten[..own.bounded.min(rival.bounded) + usize::from(equal)];
                 let worse = Self(entries.iter().flat_map(|f| f.0.iter().cloned()).collect());
-                *left = std::mem::take(left)
-                    .without_defined(worse, &mut meter)?
-                    .ok_or(Error::Limit(LimitReason::EndpointComparisons))?;
+                let rest = std::mem::take(left).without_defined(worse, &mut meter)?;
+                *left = rest.expect("fewer comparisons than the address space");
             }
         }
         let mut graph = Self::default();

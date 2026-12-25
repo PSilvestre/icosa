@@ -241,7 +241,7 @@ impl Formula {
 
     /// The same points. Each local of each clause is the floor of an affine form of the variables
     /// before it. A local that only asserts a point gets the domain where it exists.
-    pub(crate) fn defined(&self) -> Result<Self> {
+    pub(super) fn defined(&self) -> Result<Self> {
         let mut out = Self::default();
         for row in &self.0 {
             let Some(row) = canonical(row.clone()) else { continue };
@@ -484,10 +484,6 @@ pub(super) fn reduced_floor((numerator, divisor): &FloorKey) -> (Affine, Option<
     (whole, Some((sign, (n, d))))
 }
 
-fn floor_bounds(x: Var, (numerator, divisor): &FloorKey) -> [Atom; 2] {
-    Floor { numerator: numerator.clone(), divisor: divisor.clone() }.bounds(x)
-}
-
 /// Another name for each local, so that the names of locals are free for shared floors. No
 /// temporary may have an index from `base` on.
 pub(super) fn open(base: u32) -> impl Fn(Var) -> Var {
@@ -507,7 +503,10 @@ impl Floors {
 
     /// Each shared floor with the two bounds that define it.
     pub(super) fn bounds(&self) -> impl Iterator<Item = (Var, [Atom; 2])> + '_ {
-        self.0.iter().map(|(key, &x)| (x, floor_bounds(x, key)))
+        self.0.iter().map(|((numerator, divisor), &x)| {
+            let floor = Floor { numerator: numerator.clone(), divisor: divisor.clone() };
+            (x, floor.bounds(x))
+        })
     }
 
     /// The same points as `row`, with each local as an affine form of shared floors: no clause
@@ -534,9 +533,9 @@ impl Floors {
                 let values = floor_values(&row, x, &pending);
                 Some((x, values.iter().map(reduced_floor).min_by_key(rank)?))
             })?;
-            if let Some((sign, key)) = floor {
-                let y = self.name(key.clone());
-                row.extend(floor_bounds(y, &key));
+            if let Some((sign, (numerator, divisor))) = floor {
+                let y = self.name((numerator.clone(), divisor.clone()));
+                row.extend(Floor { numerator, divisor }.bounds(y));
                 value = value + Affine::variable(y) * sign;
             }
             let Some(replaced) = substitute(&row, x, &value) else {
@@ -551,7 +550,7 @@ impl Floors {
     fn share(&mut self, formula: &Formula, limit: usize) -> Result<Option<Formula>> {
         let mut out = Formula::default();
         for row in &formula.0 {
-            crate::runtime::charge(crate::Work::Region)?;
+            crate::runtime::charge(crate::Work::Region, 1)?;
             let restated = self
                 .restate(row)
                 .ok_or(Error::Unsupported("a local without a floor definition"))?;
@@ -579,7 +578,7 @@ impl Formula {
             let names = locals(row);
             // Each missing coordinate can require an opposite-bound scan.
             let scans = row.len().saturating_mul(names.len());
-            crate::runtime::charge_many(
+            crate::runtime::charge(
                 crate::Work::Region,
                 1 + scans.saturating_mul(terms).div_ceil(32),
             )?;
@@ -614,7 +613,7 @@ impl Formula {
                 if cells.saturating_mul(names.len().max(1)) > MAX_PIECES {
                     return Ok(None);
                 }
-                crate::runtime::charge_many(crate::Work::Region, names.len())?;
+                crate::runtime::charge(crate::Work::Region, names.len())?;
                 crate::runtime::expansion(cells * names.len())?;
                 storage.include::<Int>(cells)?;
                 let Some(part) = floors.restate(row) else { return Ok(None) };
@@ -727,5 +726,16 @@ impl Formula {
             selected.push_clause(row.iter().cloned().chain([tight]).collect());
         }
         Ok(Some(selected))
+    }
+}
+
+impl Piece {
+    /// The points of the piece over the input coordinates, with each floor as a local.
+    pub(crate) fn domain(&self) -> Formula {
+        let guards = self.guards.iter().map(|guard| Atom(guard.form.clone(), guard.test.clone()));
+        let floors = self.floors.iter().zip(0..);
+        let floors = floors.flat_map(|(floor, k)| floor.bounds(Var::Output(k)));
+        let points = Formula::all(guards.chain(floors));
+        points.rename(|x| if let Var::Output(k) = x { Var::Local(k.into()) } else { x }).canonical()
     }
 }

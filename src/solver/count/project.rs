@@ -179,7 +179,7 @@ pub(super) fn sections(f: &Formula, axes: &[Var]) -> Result<Option<Vec<Section>>
             for left in &selected {
                 for right in &terms {
                     let pairs = left.domain.0.len() * right.domain.0.len();
-                    crate::runtime::charge_many(crate::Work::Region, pairs)?;
+                    crate::runtime::charge(crate::Work::Region, pairs)?;
                     let domain = left.domain.and(&right.domain)?;
                     if !domain.0.is_empty() {
                         product.push(Section {

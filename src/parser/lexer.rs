@@ -1,6 +1,7 @@
-//! Words with their positions, and the one spelling rule of names. A name that is not an
+//! Words with their positions, and the names that they spell. A name that is not an
 //! identifier is quoted as a JSON string.
-use crate::{Error, Name, Result, invalid};
+use crate::name::{name_character, starts_identifier, valid_name};
+use crate::{Error, Result, invalid};
 use std::borrow::Cow;
 use std::fmt::Display;
 use std::ops::Range;
@@ -19,7 +20,7 @@ pub(crate) struct Tokens<'a> {
 
 /// Read the words of `text[part]`.
 pub(crate) fn tokens(text: &str, part: Range<usize>) -> Result<Tokens<'_>> {
-    crate::runtime::charge_many(crate::Work::Parse, part.len().div_ceil(64))?;
+    crate::runtime::charge(crate::Work::Parse, part.len().div_ceil(64))?;
     let end = part.end;
     let mut tokens = Tokens { text, end, ..Tokens::default() };
     let mut rest = &text[part];
@@ -135,45 +136,6 @@ pub(crate) fn spelling(word: &str) -> Result<Cow<'_, str>> {
         Ok(name) if !name.is_empty() => Ok(Cow::Owned(name)),
         _ => Err(invalid(format!("invalid quoted name {word}"))),
     }
-}
-
-/// The word that a parameter or a coordinate reads back from.
-pub(crate) fn parameter_word(name: Name) -> String {
-    let text = name.to_string();
-    if valid_name(&text) { text } else { quote(&text) }
-}
-
-/// The word that a tuple name reads back from. The bracket after it makes a keyword a name.
-pub(crate) fn tuple_word(name: Name) -> String {
-    let text = name.to_string();
-    if identifier(&text) { text } else { quote(&text) }
-}
-
-fn quote(text: &str) -> String {
-    serde_json::to_string(text).expect("a string has a JSON form")
-}
-
-fn name_character(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '\'')
-}
-
-fn starts_identifier(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-}
-
-/// Whether a word can name a tuple.
-pub(super) fn identifier(word: &str) -> bool {
-    starts_identifier(word) && word.chars().all(name_character)
-}
-
-fn valid_name(word: &str) -> bool {
-    identifier(word)
-        && ![
-            "nan", "infty", "infinity", "true", "false", "and", "or", "not", "exists", "implies",
-            "floord", "ceild", "mod", "floor", "ceil", "min", "max",
-        ]
-        .iter()
-        .any(|keyword| word.eq_ignore_ascii_case(keyword))
 }
 
 /// Whether a word names a parameter or a coordinate.

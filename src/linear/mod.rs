@@ -182,7 +182,7 @@ impl Dictionary {
         self.constrain(&negate(row))
     }
     fn pivot(&mut self, r: usize, c: usize, cost: &mut [Int], budget: &AtomicUsize) -> Result<()> {
-        crate::runtime::charge(crate::Work::Pivot)?;
+        crate::runtime::charge(crate::Work::Pivot, 1)?;
         budget
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .map_err(|_| Error::Limit(LimitReason::SimplexPivots))?;
@@ -453,7 +453,7 @@ fn relax(
     };
     for _ in 0..3 {
         let Some((row, denominator)) = lp.cut() else { break };
-        crate::runtime::charge(crate::Work::Cut)?;
+        crate::runtime::charge(crate::Work::Cut, 1)?;
         lp.append(row, denominator)?;
         if !lp.repair(&mut cost, budget)? {
             return Ok(None);

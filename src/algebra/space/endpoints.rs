@@ -1,10 +1,10 @@
 //! Relations between tuple spaces: products, restriction, projection and composition.
-use super::view::same_coordinates;
+use super::image::Endpoint;
 use super::{
-    COALESCE_PAIRS, Pair, Pieces, Relation, Set, Side, Union, aligned, append_outputs, lex_less,
-    lookup, outputs_from, pivot, rename, swap,
+    COALESCE_PAIRS, Pair, Pieces, Relation, Set, Side, Union, aligned, append_outputs, endpoint,
+    lex_less, lookup, outputs_from, pivot, rename, same_coordinates, swap,
 };
-use crate::algebra::{Space, image};
+use crate::algebra::Space;
 use crate::name::Var;
 use crate::runtime::Traversal;
 use crate::solver::{Atom, Formula};
@@ -22,14 +22,6 @@ fn pair_coordinates(
 ) -> Result<(Space, Formula)> {
     let pair = Space::pair(Name::ANONYMOUS, left.clone(), right.clone())?;
     Ok((pair, append_outputs(f, side, left.arity())))
-}
-
-pub(in crate::algebra) fn endpoint(pair: &Pair, side: Side) -> &Space {
-    match side {
-        Side::Input => &pair.0,
-        Side::Output => &pair.1,
-        Side::Temporary => unreachable!("a temporary is not a relation endpoint"),
-    }
 }
 
 // A coordinate occurring only in one unit equality can always take its
@@ -266,7 +258,7 @@ impl Relation {
             visits.step()?;
             let Some(next) = index.get(b) else { continue };
             // Substitute the outputs of a function. Otherwise eliminate the middle tuple.
-            let left = image::Endpoint::function(f, b.arity())
+            let left = Endpoint::function(f, b.arity())
                 .ok_or_else(|| rename(f, Side::Output, Side::Temporary));
             for &(c, g) in next {
                 visits.step()?;

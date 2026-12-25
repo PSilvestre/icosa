@@ -174,7 +174,7 @@ impl Tableau {
                 if *budget == 0 {
                     return Ok(Answer::Limit);
                 }
-                crate::runtime::charge(crate::Work::Pivot)?;
+                crate::runtime::charge(crate::Work::Pivot, 1)?;
                 *budget -= 1;
                 self.pivot(i, j);
             }
@@ -182,7 +182,7 @@ impl Tableau {
             if self.rows.shape().0 == capacity {
                 return Ok(Answer::Limit);
             }
-            crate::runtime::charge(crate::Work::Cut)?;
+            crate::runtime::charge(crate::Work::Cut, 1)?;
             self.rows.push_row(row);
         }
         let mut point = Vec::with_capacity(n);

@@ -18,8 +18,6 @@ mod closure;
 mod comparison;
 mod extrema;
 mod flow;
-mod image;
-pub(crate) use image::EndpointPair;
 mod interchange;
 mod piece;
 mod quasipolynomial;
@@ -43,16 +41,12 @@ pub use interchange::{
     BasicPiece, BasicView, Dim, LinearForm, MatrixLimits, SparseConstraintMatrices,
 };
 pub use quasipolynomial::{QuasiFold, QuasiPolynomial};
-pub(crate) use space::view::{
-    Identity, PairView, PieceMap, Sign, lex_not_after, same_coordinates, where_signs,
-};
+pub(crate) use space::view::{Identity, PairView, PieceMap};
 pub(crate) use space::{
-    COALESCE_PAIRS, Pair, Side, aligned, bind, bind_known, coordinates, lex_less, lex_positive,
-    rename, swap, witness,
+    COALESCE_PAIRS, EndpointPair, Pair, Side, Sign, aligned, bind, bind_known, coordinates,
+    lex_less, lex_not_after, rename, same_coordinates, swap, where_signs, witness,
 };
-use space::{
-    Pieces, lookup, ordered_params, outputs_from, parameter_values, pivot, scan, scan_allowance,
-};
+use space::{Pieces, lookup, ordered_params, outputs_from, parameter_values, scan, scan_allowance};
 pub use space::{Piecewise, Relation, Set, Union};
 use std::fmt::{self, Display};
 

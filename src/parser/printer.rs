@@ -1,7 +1,7 @@
 //! ISL text of sets and relations. Each printed constraint reads back as the same atom.
-use super::parameter_word;
 use crate::algebra::{Side, Space};
 use crate::name::Var;
+use crate::name::parameter_word;
 use crate::solver::{Atom, Test, locals};
 use crate::{Affine, Int, Key, Name, Union};
 use num_traits::Signed;

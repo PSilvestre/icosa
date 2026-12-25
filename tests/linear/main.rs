@@ -483,7 +483,8 @@ fn integers_parse_digits_and_a_sign_only() {
 mod requests {
     use super::stops;
     use icosa::{
-        Context, Error, LimitReason, Pluto, Problem, Request, Result, SharedOptions, Solver, Work,
+        AffineOptions, Context, Error, LimitReason, Problem, Request, Result, SharedOptions,
+        Solver, Work,
     };
     use std::time::Instant;
 
@@ -530,7 +531,7 @@ mod requests {
             solve()?;
             solve()
         });
-        let solver = Solver::Pluto(Pluto { budget: 0, ..Default::default() });
+        let solver = Solver::Pluto(AffineOptions { budget: 0, ..Default::default() });
         let capped = Request::default().run(|| problem.solve(&solver));
         assert_eq!(capped.unwrap_err(), Error::Limit(LimitReason::AffineRows));
         Ok(())
