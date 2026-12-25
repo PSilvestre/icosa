@@ -63,9 +63,9 @@ def grid(rng):
 
 def checks(rng):
     a, b = mapping(rng, "A", "B"), mapping(rng, "B", "C")
-    yield "typed", a, isl.UnionMap(a)
+    yield "map", a, isl.UnionMap(a)
     wrapped = f"[N]->{{ [A[i]->B[{affine(rng, 'i')}]] -> [C[i]->D[]] : i<N }}"
-    yield "typed", wrapped, isl.UnionMap(wrapped)
+    yield "map", wrapped, isl.UnionMap(wrapped)
     yield "then", a + "\t" + b, isl.UnionMap(a).apply_range(isl.UnionMap(b))
     expr = affine(rng, "i")
     value = f"[N]->{{ S[i,j,k] : -N<=i<=N and j={expr} and k={affine(rng, 'j')} }}"
