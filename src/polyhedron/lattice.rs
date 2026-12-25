@@ -3,7 +3,7 @@
 //! zero. Specialize the resulting generating functions only after splitting.
 use super::{Int, Matrix, Polyhedron, Rational as Q, Vector, dot, negate, primitive};
 use crate::runtime::region;
-use crate::{Error, Result, Work, invalid, matrix::bases, runtime};
+use crate::{Error, Result, Work, matrix::bases, runtime};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, btree_map::Entry};
@@ -253,7 +253,7 @@ pub(super) fn moment<'t>(
         Ok(())
     })?;
     if !total.is_integer() {
-        return Err(invalid("nonintegral lattice moment"));
+        return Err(Error::Internal("nonintegral lattice moment"));
     }
     Ok(total.to_integer())
 }
@@ -288,7 +288,7 @@ impl Polyhedron {
         }
         let count = moment(n, &cones.iter().map(|(cone, sign)| (cone, sign)), &[])?;
         if count.is_negative() {
-            return Err(invalid("invalid lattice sum"));
+            return Err(Error::Internal("negative lattice count"));
         }
         Ok(count)
     }

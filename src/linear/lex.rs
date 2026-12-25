@@ -11,9 +11,9 @@ pub(crate) use parametric::parametric_minimum;
 
 type Row = Vec<Int>;
 
-/// A part of the symbols with one affine optimum. A row is `[symbols..., floors..., constant]`,
-/// where a floor is a column that `guard` defines. Each integer point of the guard has an integer
-/// completion, but the guard can have no integer point.
+/// A part of the symbols with one affine optimum. A row is `[symbols..., locals..., constant]`,
+/// where a local is an integer that `guard` quantifies: a floor or a decision. Each integer point
+/// of the guard has an integer completion, but the guard can have no integer point.
 pub(crate) struct Region {
     pub(crate) guard: Vec<Row>,
     /// The minimum of each output before the first one that has no least value.
@@ -113,7 +113,7 @@ impl Tableau {
                 *x = -std::mem::take(x);
             }
         }
-        self.rows.eliminate(r, |row, pivot| {
+        self.rows.eliminate(r, |_, row, pivot| {
             if row[c].is_zero() {
                 return;
             }
@@ -167,8 +167,7 @@ impl Tableau {
 
     fn solve(mut self, budget: &mut usize) -> Result<Answer> {
         let n = self.pos.len();
-        let initial = self.rows.shape().0;
-        let capacity = initial + 32.max(2 * n);
+        let capacity = self.rows.shape().0 + 32.max(2 * n);
         loop {
             while let Some(i) = self.leaving() {
                 let Some(j) = self.entering(i) else { return Ok(Answer::Empty) };
@@ -186,8 +185,6 @@ impl Tableau {
             crate::runtime::charge(crate::Work::Cut)?;
             self.rows.push_row(row);
         }
-        #[cfg(feature = "allocation-metrics")]
-        eprintln!("lex_cuts={}", self.rows.shape().0 - initial);
         let mut point = Vec::with_capacity(n);
         for &i in &self.pos {
             if i < n || self.rows[i - n][n + 1] != self.rows[i - n][n + 2] {
@@ -205,10 +202,7 @@ fn ordered<'a>(
     rows: impl Iterator<Item = &'a [Int]>,
     budget: &mut usize,
 ) -> Result<Answer> {
-    let answer = Tableau::new(dim, 1, rows).solve(budget);
-    #[cfg(feature = "allocation-metrics")]
-    eprintln!("lex_pivots={}", super::PIVOTS - *budget);
-    answer
+    Tableau::new(dim, 1, rows).solve(budget)
 }
 
 /// The lexicographic minimum of all coordinates by the ordered simplex, within its own cap.

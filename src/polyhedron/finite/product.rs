@@ -71,7 +71,6 @@ fn preimages(left: &Term, right: &Term, bounds: &[Interval]) -> Result<(Polyhedr
 impl FiniteSeries {
     pub(super) fn matching(&self, other: &Self) -> Result<Self> {
         debug_assert_eq!(self.dim, other.dim);
-        record!(|s| s.matches += 1);
         let mut out = Self::empty(self.dim);
         let (Some(left), Some(right)) = (&self.bounds, &other.bounds) else { return Ok(out) };
         let common: Vec<Interval> = left
@@ -94,7 +93,6 @@ impl FiniteSeries {
             }
             for (right, y) in &other.terms {
                 region()?;
-                record!(|s| s.term_pairs += 1);
                 let mut inner = outer.clone();
                 if !clip(right, &mut inner) {
                     continue;

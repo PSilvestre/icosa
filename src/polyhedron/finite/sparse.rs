@@ -36,7 +36,6 @@ impl FiniteSeries {
                 out.insert(Term { offset: point[..last].to_vec(), rays: vec![] }, Q::one())?;
             }
         }
-        record!(|s| s.scanned_keys += size);
         out.set_bounds(keys.to_vec());
         Ok(Some(out))
     }
@@ -51,7 +50,6 @@ impl FiniteSeries {
             if self.terms.len() <= other.terms.len() { (self, other) } else { (other, self) };
         for (term, a) in &small.terms {
             region()?;
-            record!(|s| s.point_lookups += 1);
             if let Some(b) = large.terms.get(term) {
                 out.insert(term.clone(), a * b)?;
             }

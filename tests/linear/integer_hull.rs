@@ -1,14 +1,25 @@
 use super::{equal, grid, inside, poly, same, stops, v};
 use icosa::{
-    Generators, Kind, Name, Optimum, Pluto, Polyhedron, Problem, Rational, Relation, Request,
-    Result, Set, Solver, Values,
+    Generators, Int, Kind, Matrix, Name, Optimum, Pluto, Polyhedron, Problem, Rational, Relation,
+    Request, Result, Set, Solver, Values,
 };
 
-/// The points of a square that satisfy `keep`, by enumeration.
-fn lattice(lo: i64, hi: i64, keep: impl Fn(&[i64]) -> bool) -> Generators {
-    let points = grid(2, lo, hi).into_iter().filter(|p| keep(p));
-    let vertices = points.map(|p| v(&p).into_iter().map(Rational::from_integer).collect());
-    Generators { vertices: vertices.collect(), ..Generators::default() }
+/// Check that `hull` contains `points` and that each of its vertices is one of them.
+#[track_caller]
+fn spans(hull: &Polyhedron, points: &[Vec<i64>]) -> Result<()> {
+    let points: Vec<_> = points.iter().map(|p| v(p)).collect();
+    let value = |row: &[Int], p: &[Int]| row.iter().zip(p).map(|(a, x)| a * x).sum::<Int>();
+    for (row, p) in hull.rows().iter().flat_map(|row| points.iter().map(move |p| (row, p))) {
+        assert!(value(row, p) + &row[p.len()] >= Int::ZERO, "{row:?} excludes {p:?}");
+    }
+    let g = hull.generators()?;
+    assert!(g.rays.is_empty() && g.lines.is_empty());
+    assert_eq!(g.vertices.is_empty(), points.is_empty());
+    for vertex in &g.vertices {
+        let point: Vec<_> = vertex.iter().map(Rational::to_integer).collect();
+        assert!(vertex.iter().all(Rational::is_integer) && points.contains(&point), "{point:?}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -24,21 +35,21 @@ fn support_of_the_integer_hull_matches_integer_optimization() -> Result<()> {
         ];
         let p = poly(&rows)?;
         // Independent enumeration of the translated triangle and its residue.
-        let g = lattice(origin, origin + width, |p| {
-            inside(&[[-2, -1, width + 3 * origin], [-1, -2, width + 3 * origin]], p)
-                && (p[0] + p[1]) % modulus == 0
-        });
-        let hull = Polyhedron::from_generators(2, &g)?;
-        equal(&hull, &p.integer_hull()?.project(2)?)?;
-        let mut lp = p.simplex();
+        let sides = [[-2, -1, width + 3 * origin], [-1, -2, width + 3 * origin]];
+        let points: Vec<_> = grid(2, origin, origin + width)
+            .into_iter()
+            .filter(|p| inside(&sides, p) && (p[0] + p[1]) % modulus == 0)
+            .collect();
+        let visible = Matrix::from([[1, 0, 0, 0], [0, 1, 0, 0]]);
+        let hull = p.integer_hull()?.image(&visible)?;
+        spans(&hull, &points)?;
         for [a, b] in [[1, 1], [-1, 2], [0, -1], [-2, -3]] {
-            match (lp.maximize_integer(&v(&[a, b, 0]))?, hull.simplex().maximize(&v(&[a, b]))?) {
-                (Optimum::Empty, Optimum::Empty) => {}
-                (Optimum::Finite { value, point }, Optimum::Finite { value: expected, .. }) => {
-                    assert_eq!(Rational::from_integer(value), expected);
-                    let visible: Vec<_> =
-                        point[..2].iter().cloned().map(Rational::from_integer).collect();
-                    assert!(g.vertices.contains(&visible));
+            let expected = points.iter().map(|p| a * p[0] + b * p[1]).min();
+            match (p.minimize_integer(&v(&[a, b, 0]))?, expected) {
+                (Optimum::Empty, None) => {}
+                (Optimum::Finite { value, point }, Some(expected)) => {
+                    assert_eq!(value, expected.into());
+                    assert!(points.iter().any(|p| v(p) == point[..2]));
                 }
                 unexpected => panic!("{unexpected:?}"),
             }
@@ -46,7 +57,7 @@ fn support_of_the_integer_hull_matches_integer_optimization() -> Result<()> {
         if origin == 0 {
             let cap = poly(&[[-1, -1, 1]])?;
             assert!(hull.is_subset(&cap)?);
-            assert!(!p.project(2)?.is_subset(&cap)?);
+            assert!(!p.image(&visible)?.is_subset(&cap)?);
         }
     }
     Ok(())
@@ -60,7 +71,7 @@ fn integer_recession_and_residues_can_reverse_the_only_legal_clock() -> Result<(
         edge={S[u]->S[v]:u%4=1 and v%4=0 and u-1<=v<=u+1;\
               S[i]->S[j]:i%2=1 and i%2=0 and j>i}"
         .parse()?;
-    let opts = Pluto { max_norm: 1, ..Pluto::default() };
+    let opts = Pluto { max_coefficient: Some(1), ..Pluto::default() };
     for solver in [Solver::Pluto(opts.clone()), Solver::Feautrier(opts)] {
         let schedule = p.solve(&solver)?;
         let rows = schedule.rows().expect("affine rows");
@@ -104,9 +115,9 @@ fn a_second_integer_witness_can_require_different_slopes() -> Result<()> {
 
 #[test]
 fn hull_keeps_only_recession_with_an_integer_base() -> Result<()> {
-    let half = poly(&[[2, 0, 0, -1], [0, 3, 0, 2]])?;
-    equal(&half.integer_hull()?, &poly(&[[1, 0, 0, -1], [0, 1, 0, 0]])?)?;
-    let empty = half.intersection(&poly(&[[-2, 0, 0, 1]])?)?;
+    let half = [[2, 0, 0, -1], [0, 3, 0, 2]];
+    equal(&poly(&half)?.integer_hull()?, &poly(&[[1, 0, 0, -1], [0, 1, 0, 0]])?)?;
+    let empty = poly(&[half[0], half[1], [-2, 0, 0, 1]])?;
     assert_eq!(empty.integer_hull()?.generators()?, Generators::default());
     let lattice_line = poly(&[[2, 3, -1], [-2, -3, 1]])?;
     assert!(lattice_line.is_subset(&lattice_line.integer_hull()?)?);
@@ -187,11 +198,8 @@ fn reconstructed_facets_match_finite_lattice_hulls() -> Result<()> {
                 (seed * k * 11) % 17 - 4,
             ]);
         }
-        let cloud = lattice(-4, 4, |p| inside(&bounds, p));
-        let actual = poly(&bounds)?.integer_hull()?;
-        let expected = Polyhedron::from_generators(2, &cloud)?;
-        assert!(actual.is_subset(&expected)? && expected.is_subset(&actual)?, "seed {seed}");
-        assert!(actual.generators()?.vertices.iter().flatten().all(Rational::is_integer));
+        let points: Vec<_> = grid(2, -4, 4).into_iter().filter(|p| inside(&bounds, p)).collect();
+        spans(&poly(&bounds)?.integer_hull()?, &points)?;
     }
     Ok(())
 }

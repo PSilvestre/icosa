@@ -1,29 +1,15 @@
 //! Affine upper bounds on hidden lattice widths of bounded real fibers.
-#[cfg(icosa_diagnostics)]
-mod dyadic;
-
-use super::{
-    Cone, Int, Matrix, Polyhedron, RayLimit, Vector, bounded, dot, negate, phase, primitive,
-};
+use super::{Cone, Int, Matrix, Polyhedron, RayLimit, Vector, bounded, dot, negate, primitive};
+use crate::linear::integer::Tightest;
 use crate::runtime::region;
 use crate::{
-    Result, invalid,
+    Error, Result,
     matrix::{bases, unit},
     runtime,
 };
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::BTreeMap;
-
-#[cfg(icosa_diagnostics)]
-pub(super) fn occupied(rays: &Matrix) -> Result<usize> {
-    let (n, k) = rays.shape();
-    if k == 0 || k > n {
-        return Err(invalid("expected independent columns"));
-    }
-    let columns = rays.transpose().rows().map(<[_]>::to_vec).collect();
-    phase("dyadic cells", dyadic::representatives(columns))
-}
 
 /// A basis B of hidden normals, one per column, as `inverse` / `denominator`.
 /// It certifies one endpoint of w when B⁻¹ w ≥ 0. The slack on each normal
@@ -40,7 +26,6 @@ pub(crate) fn duals<'a, T: ?Sized>(normals: &Matrix, slacks: &[&'a T]) -> Result
     let mut result = Vec::new();
     for indices in bases(m, r) {
         region()?;
-        record!(|s| s.bases += 1);
         let basis = Matrix::from_rows(r, indices.iter().map(|&i| &normals[i]));
         if let Some((inverse, denominator)) = basis.scaled_inverse()? {
             runtime::expansion(r.saturating_mul(r))?;
@@ -80,10 +65,6 @@ fn hidden_duals(p: &Polyhedron, visible: usize) -> Result<Vec<Dual<'_, [Int]>>> 
         .filter(|row| row[visible..p.dim].iter().any(|a| !a.is_zero()))
         .map(Vec::as_slice)
         .collect();
-    record!(|s| {
-        s.searches += 1;
-        s.hidden_rows += active.len();
-    });
     let normals = active.iter().map(|row| &row[visible..p.dim]);
     duals(&Matrix::from_rows(p.dim - visible, normals), &active)
 }
@@ -116,8 +97,8 @@ impl Score {
         coefficients.iter().all(Zero::is_zero) && offset < &self.denominator
     }
 
-    // self ≤ other, with integer ties awarded to the earlier score.
-    fn guard(&self, other: &Self) -> (Vector, Int) {
+    // self ≤ other over `dim` columns, with integer ties awarded to the earlier score.
+    fn guard(&self, other: &Self, dim: usize) -> Vector {
         let mut row: Vector = self
             .numerator
             .iter()
@@ -128,14 +109,9 @@ impl Score {
         if other < self {
             offset -= 1;
         }
-        let g = row.iter().fold(Int::ZERO, |g, x| g.gcd(x));
-        if g > Int::one() {
-            for x in &mut row {
-                *x /= &g;
-            }
-            offset = offset.div_floor(&g);
-        }
-        (row, offset)
+        row.resize(dim, Int::ZERO);
+        row.push(offset);
+        row
     }
 
     // Only the tightest bound for each primitive key normal can affect
@@ -145,31 +121,15 @@ impl Score {
         p: &Polyhedron,
         table: &BTreeMap<Self, Vector>,
     ) -> Result<Option<Polyhedron>> {
-        let mut guards = BTreeMap::<Vector, Int>::new();
+        let mut guards = Tightest::default();
         for other in table.keys().filter(|&s| s != self) {
             region()?;
-            record!(|s| s.guards += 1);
-            let (normal, offset) = self.guard(other);
-            if normal.iter().all(Zero::is_zero) {
-                if offset.is_negative() {
-                    return Ok(None);
-                }
-                continue;
-            }
-            if guards.get(&negate(&normal)).is_some_and(|c| (c + &offset).is_negative()) {
+            if !guards.add(self.guard(other, p.dim)) {
                 return Ok(None);
-            }
-            let bound = guards.entry(normal).or_insert_with(|| offset.clone());
-            if offset < *bound {
-                *bound = offset;
             }
         }
         let mut child = p.clone();
-        child.rows.extend(guards.into_iter().map(|(mut row, offset)| {
-            row.resize(p.dim, Int::ZERO);
-            row.push(offset);
-            row
-        }));
+        child.rows.extend(guards.into_rows());
         Ok(Some(child))
     }
 }
@@ -246,7 +206,6 @@ fn scores(dual: &[Dual<'_, [Int]>], visible: usize) -> Result<BTreeMap<Score, Ve
     for (i, lo) in dual.iter().enumerate() {
         for hi in &dual[..i] {
             region()?;
-            record!(|s| s.pairs += 1);
             for axis in directions(lo, hi)? {
                 region()?;
                 let score = Score::new(lo, hi, &axis, visible);
@@ -254,7 +213,6 @@ fn scores(dual: &[Dual<'_, [Int]>], visible: usize) -> Result<BTreeMap<Score, Ve
             }
         }
     }
-    record!(|s| s.scores += result.len());
     Ok(result)
 }
 
@@ -263,7 +221,7 @@ fn scores(dual: &[Dual<'_, [Int]>], visible: usize) -> Result<BTreeMap<Score, Ve
 fn expose(p: &Polyhedron, visible: usize, axis: &[Int]) -> Result<Polyhedron> {
     let (h, u) = Matrix::from_rows(axis.len(), [axis]).transpose().hermite()?;
     if !h[0][0].is_one() {
-        return Err(invalid("expected primitive height"));
+        return Err(Error::Internal("expected primitive height"));
     }
     let mut map = Matrix::identity(p.dim);
     for (i, row) in u.transpose().rows().enumerate() {
@@ -279,26 +237,19 @@ pub(super) fn chambers(
     mut visit: impl FnMut(&Polyhedron, usize) -> Result<()>,
 ) -> Result<()> {
     let r = p.dim - visible;
-    let dual = phase("dual bases", hidden_duals(p, visible))?;
-    if let Some(axis) = phase("thin axis", thin_axis(&dual, visible, r))? {
-        record!(|s| {
-            s.thin += 1;
-            s.chambers += 1;
-        });
+    let dual = hidden_duals(p, visible)?;
+    if let Some(axis) = thin_axis(&dual, visible, r)? {
         return visit(&expose(p, visible, &axis)?, 0);
     }
-    let table = phase("width candidates", scores(&dual, visible))?;
+    let table = scores(&dual, visible)?;
     if table.is_empty() {
-        return Err(invalid("bounded fiber missing width certificate"));
+        return Err(Error::Internal("bounded fiber missing width certificate"));
     }
     for (score, axis) in &table {
-        let Some(child) = phase("chamber guards", score.chamber(p, &table))? else {
-            continue;
-        };
-        if !phase("chamber feasibility", bounded::feasible(&child))? {
+        let Some(child) = score.chamber(p, &table)? else { continue };
+        if !bounded::feasible(&child)? {
             continue;
         }
-        record!(|s| s.chambers += 1);
         let limit = if score.thin() { 0 } else { r * r };
         visit(&expose(&child, visible, axis)?, limit)?;
     }

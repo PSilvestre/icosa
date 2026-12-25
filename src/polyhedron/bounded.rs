@@ -2,7 +2,6 @@
 use super::{Int, Matrix, Polyhedron, RayLimit, integer, unit};
 use crate::runtime::region;
 use crate::{Result, Work, invalid, runtime};
-use num_traits::Zero;
 
 pub(super) enum Domain {
     Empty,
@@ -37,8 +36,7 @@ fn chart<'a>(
     region()?;
     runtime::expansion(n.saturating_mul(rows.len().saturating_add(n)))?;
     let linear = Matrix::from_rows(n, rows.clone().map(|row| &row[..n]));
-    let (mut h, u) = linear.transpose().hermite()?;
-    h.retain_rows(|r| r.iter().any(|x| !x.is_zero()));
+    let (mut h, u) = linear.transposed_hermite()?;
     h.push_row(rows.map(|row| row[n].clone()));
     Ok((h.transpose(), u.transpose()))
 }

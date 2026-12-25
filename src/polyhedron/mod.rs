@@ -1,27 +1,10 @@
 //! Closed rational polyhedra. Homogenization turns points into rays with
 //! positive last coordinate, and recession directions into rays at infinity.
-// Statistics and forced execution exist only in diagnostic builds.
-macro_rules! record {
-    ($update:expr) => {
-        #[cfg(icosa_diagnostics)]
-        crate::projection_reference::record($update);
-    };
-}
-
-#[cfg(icosa_diagnostics)]
-use crate::projection_reference::phase;
-#[cfg(not(icosa_diagnostics))]
-fn phase<T>(_: &str, result: Result<T>) -> Result<T> {
-    result
-}
-
 mod bounded;
 mod finite;
 mod hull;
 pub(crate) mod lattice;
 mod projection;
-#[cfg(icosa_diagnostics)]
-pub(crate) mod trial;
 pub(crate) mod width;
 use crate::linear::integer::{self, IntegerProgram};
 use crate::matrix::{dot, negate, unit};
@@ -29,7 +12,7 @@ use crate::runtime::{Traversal, Workspace};
 use crate::{Error, Int, LimitReason, Matrix, Optimum, Rational, Result, Simplex, invalid};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
-use std::collections::BTreeSet;
+use smallvec::SmallVec;
 
 type Vector = Vec<Int>;
 /// The integers from the first end to the second.
@@ -85,9 +68,36 @@ enum RayLimit {
     Request,
 }
 
+/// The rows that vanish on a ray, one bit for each.
+#[derive(Clone, Default)]
+struct Face(SmallVec<[u64; 2]>);
+
+impl Face {
+    fn insert(&mut self, row: usize) {
+        let word = row / 64;
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1 << (row % 64);
+    }
+
+    fn intersection(&self, other: &Self) -> Self {
+        Self(self.0.iter().zip(&other.0).map(|(a, b)| a & b).collect())
+    }
+
+    fn is_subset(&self, other: &Self) -> bool {
+        let words = other.0.iter().copied().chain(std::iter::repeat(0));
+        self.0.iter().zip(words).all(|(a, b)| a & !b == 0)
+    }
+}
+
+/// The points on which each of the first `rows` inequalities is nonnegative.
 struct Cone {
+    rows: usize,
     lines: Vec<Vector>,
     rays: Vec<Vector>,
+    /// The face of each ray.
+    faces: Vec<Face>,
     visits: Traversal,
     limit: RayLimit,
     workspace: Workspace,
@@ -111,7 +121,8 @@ impl Cone {
     fn new(dim: usize) -> Self {
         let lines = Matrix::identity(dim).rows().map(<[Int]>::to_vec).collect();
         let (limit, workspace) = (RayLimit::Ordinary, Workspace::default());
-        Self { lines, rays: vec![], visits: Traversal::default(), limit, workspace }
+        let visits = Traversal::default();
+        Self { rows: 0, lines, rays: vec![], faces: vec![], visits, limit, workspace }
     }
 
     // Reserve the lines and rays, `extra` more vectors and `adjacency` cells.
@@ -126,66 +137,89 @@ impl Cone {
         self.rays.extend(self.lines.into_iter().flat_map(|line| [negate(&line), line]));
         self.rays
     }
-    fn clip(&mut self, a: &[Int], prior: &[Vector]) -> Result<()> {
+
+    /// Add the row `a`.
+    fn clip(&mut self, a: &[Int]) -> Result<()> {
+        let row = self.rows;
+        self.rows += 1;
         self.visits.add(self.lines.len() + self.rays.len())?;
         if let Some(i) = self.lines.iter().position(|l| !dot(l, a).is_zero()) {
-            let mut p = self.lines.swap_remove(i);
-            if dot(&p, a).is_negative() {
-                p = negate(&p);
-            }
-            for v in self.lines.iter_mut().chain(&mut self.rays) {
-                *v = intersect(v, &p, a);
-            }
-            self.rays.push(p);
+            self.orient(i, a, row);
             return Ok(());
         }
         let signs: Vec<_> = self.rays.iter().map(|v| dot(v, a)).collect();
-        if !signs.iter().any(Signed::is_negative) {
-            return Ok(());
+        for (face, sign) in self.faces.iter_mut().zip(&signs) {
+            if sign.is_zero() {
+                face.insert(row);
+            }
         }
-        let adjacency = self.rays.len().saturating_mul(prior.len());
+        if signs.iter().any(Signed::is_negative) { self.cross(a, row, &signs) } else { Ok(()) }
+    }
+
+    // Line `i` leaves the hyperplane of `a`. Its positive half becomes a ray in all earlier
+    // hyperplanes, and the other vectors move along it into the new one.
+    fn orient(&mut self, i: usize, a: &[Int], row: usize) {
+        let mut p = self.lines.swap_remove(i);
+        if dot(&p, a).is_negative() {
+            p = negate(&p);
+        }
+        for v in self.lines.iter_mut().chain(&mut self.rays) {
+            *v = intersect(v, &p, a);
+        }
+        for face in &mut self.faces {
+            face.insert(row);
+        }
+        let mut face = Face::default();
+        (0..row).for_each(|earlier| face.insert(earlier));
+        self.rays.push(p);
+        self.faces.push(face);
+    }
+
+    // Replace the rays on the negative side by the crossings of `a` with the edges to them.
+    fn cross(&mut self, a: &[Int], row: usize, signs: &[Int]) -> Result<()> {
+        let adjacency = self.rays.len().saturating_mul(row);
         self.visits.add(adjacency)?;
         let mut extra = signs.iter().filter(|s| !s.is_negative()).count();
         self.reserve(a.len(), extra, adjacency)?;
-        let active: Vec<BTreeSet<_>> = self
-            .rays
-            .iter()
-            .map(|v| {
-                prior
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, r)| dot(v, r).is_zero().then_some(i))
-                    .collect()
-            })
-            .collect();
-        let mut next = Vec::new();
+        let (mut next, mut faces) = (Vec::new(), Vec::new());
         for (i, s) in signs.iter().enumerate() {
             if !s.is_negative() {
                 next.push(self.rays[i].clone());
+                faces.push(self.faces[i].clone());
             }
             if !s.is_positive() {
                 continue;
             }
-            'pair: for (j, _) in signs.iter().enumerate().filter(|(_, t)| t.is_negative()) {
-                // Adjacent extreme rays share a face containing no third ray.
-                for (k, f) in active.iter().enumerate() {
-                    self.visits.step()?;
-                    if k != i && k != j && active[i].intersection(&active[j]).all(|h| f.contains(h))
-                    {
-                        continue 'pair;
-                    }
+            for (j, _) in signs.iter().enumerate().filter(|(_, t)| t.is_negative()) {
+                let mut face = self.faces[i].intersection(&self.faces[j]);
+                if !self.adjacent(i, j, &face)? {
+                    continue;
                 }
                 extra += 1;
                 self.reserve(a.len(), extra, adjacency)?;
                 next.push(intersect(&self.rays[j], &self.rays[i], a));
+                face.insert(row);
+                faces.push(face);
                 if matches!(self.limit, RayLimit::Ordinary) && next.len() > MAX_RAYS {
                     return Err(Error::Limit(LimitReason::ExtremeRays));
                 }
             }
         }
-        self.rays = next;
+        (self.rays, self.faces) = (next, faces);
         self.reserve(a.len(), 0, 0)
     }
+
+    // Adjacent extreme rays share a face containing no third ray.
+    fn adjacent(&mut self, i: usize, j: usize, shared: &Face) -> Result<bool> {
+        for (k, face) in self.faces.iter().enumerate() {
+            self.visits.step()?;
+            if k != i && k != j && shared.is_subset(face) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn from_rows_with(dim: usize, rows: &[Vector], limit: RayLimit) -> Result<Self> {
         let mut cone = Self::new(dim);
         if let RayLimit::Request = limit {
@@ -194,8 +228,8 @@ impl Cone {
             cone.workspace.resize(cells)?;
             cone.limit = limit;
         }
-        for (i, r) in rows.iter().enumerate() {
-            cone.clip(r, &rows[..i])?;
+        for row in rows {
+            cone.clip(row)?;
         }
         Ok(cone)
     }
@@ -252,6 +286,25 @@ impl Polyhedron {
     pub(crate) fn relaxation(&self) -> Result<Simplex> {
         integer::relaxation(self.dim, &self.rows)
     }
+    /// The least value of a linear form over the integer points, with a point that attains it.
+    /// The form has one coefficient per axis. The search is complete: only an active
+    /// [`Request`](crate::Request) can leave the question undecided.
+    ///
+    /// ```
+    /// use icosa::{Optimum, Polyhedron};
+    /// // 2x + 2y >= 7 with x, y >= 0.
+    /// let rows = [[1, 0, 0], [0, 1, 0], [2, 2, -7]].map(|row| row.map(Into::into).to_vec());
+    /// let region = Polyhedron::new(2, rows.to_vec())?;
+    /// let least = region.minimize_integer(&[6.into(), 5.into()])?;
+    /// assert_eq!(least, Optimum::Finite { value: 20.into(), point: vec![0.into(), 4.into()] });
+    /// # Ok::<(), icosa::Error>(())
+    /// ```
+    pub fn minimize_integer(&self, objective: &[Int]) -> Result<Optimum<Int>> {
+        if objective.len() != self.dim {
+            return Err(invalid("wrong objective dimension"));
+        }
+        IntegerProgram::new(self.dim, self.rows.clone())?.minimum(objective)
+    }
     /// An integer point, if there is one.
     pub(crate) fn integer_point(&self) -> Result<Option<Vector>> {
         IntegerProgram::new(self.dim, self.rows.clone())?.point()
@@ -301,37 +354,18 @@ impl Polyhedron {
         Self::new(self.dim + 1, rows)
     }
 
-    pub fn from_generators(dim: usize, g: &Generators) -> Result<Self> {
-        if g.vertices.is_empty() && (!g.rays.is_empty() || !g.lines.is_empty()) {
-            return Err(invalid("directions require a base point"));
-        }
-        Self::dual(dim, &g.homogeneous())
-    }
-
+    // The rational hull of homogeneous generators.
     fn dual(dim: usize, rows: &[Vector]) -> Result<Self> {
-        if rows.iter().any(|r| r.len() != dim + 1) {
-            return Err(invalid("wrong generator dimension"));
-        }
         let mut dual = Cone::from_rows_with(dim + 1, rows, RayLimit::Ordinary)?.into_rows();
         dual.retain(|r| r[dim].is_negative() || r[..dim].iter().any(|x| !x.is_zero()));
         Self::new(dim, dual)
     }
 
-    pub fn intersection(&self, other: &Self) -> Result<Self> {
-        self.compatible(other)?;
-        Self::new(self.dim, self.rows.iter().chain(&other.rows).cloned().collect())
-    }
-
-    fn compatible(&self, other: &Self) -> Result<()> {
+    /// Test containment over rationals by optimizing each candidate facet.
+    pub fn is_subset(&self, other: &Self) -> Result<bool> {
         if self.dim != other.dim {
             return Err(invalid("incompatible polyhedron dimensions"));
         }
-        Ok(())
-    }
-
-    /// Test containment over rationals by optimizing each candidate facet.
-    pub fn is_subset(&self, other: &Self) -> Result<bool> {
-        self.compatible(other)?;
         let mut lp = self.relaxation()?;
         for r in &other.rows {
             match lp.maximize(&negate(&r[..self.dim]))? {
@@ -357,7 +391,8 @@ impl Polyhedron {
         Ok(kept)
     }
 
-    /// Apply y = A x + b. Each matrix row contains one output form [Aᵢ, bᵢ].
+    /// Apply y = A x + b over the rationals. Each matrix row contains one output form [Aᵢ, bᵢ].
+    /// Use [`Set::project`](crate::Set::project) to keep integer holes.
     pub fn image(&self, map: &Matrix) -> Result<Self> {
         let (dim, width) = map.shape();
         if width != self.dim + 1 {
@@ -368,18 +403,6 @@ impl Polyhedron {
             map.rows().map(|form| dot(form, v)).chain([v[self.dim].clone()]).collect::<Vector>()
         });
         Self::dual(dim, &images.collect::<Vec<_>>())
-    }
-
-    /// Exact rational coordinate projection. Use [`Set::project`](crate::Set::project) for integer holes.
-    pub fn project(&self, axis: usize) -> Result<Self> {
-        if axis >= self.dim {
-            return Err(invalid("projection axis outside polyhedron"));
-        }
-        let mut map = Matrix::zeros(self.dim - 1, self.dim + 1);
-        for i in 0..self.dim - 1 {
-            map[i][i + usize::from(i >= axis)] = Int::one();
-        }
-        self.image(&map)
     }
 
     /// Substitute y = A x + b into the defining inequalities.
@@ -396,26 +419,6 @@ impl Polyhedron {
         });
         Self::new(width - 1, rows.collect())
     }
-
-    /// Smallest closed convex polyhedron containing both operands.
-    pub fn hull(&self, other: &Self) -> Result<Self> {
-        self.compatible(other)?;
-        let mut rows = self.cone()?.into_rows();
-        rows.extend(other.cone()?.into_rows());
-        Self::dual(self.dim, &rows)
-    }
-}
-
-impl Generators {
-    fn homogeneous(&self) -> Vec<Vector> {
-        let points = self.vertices.iter().map(|v| -> Vector {
-            let d = v.iter().fold(Int::one(), |g, x| g.lcm(x.denom()));
-            v.iter().map(|x| (x * &d).to_integer()).chain([d.clone()]).collect()
-        });
-        let opposite = self.lines.iter().map(|v| negate(v));
-        let directions = self.rays.iter().chain(&self.lines).cloned().chain(opposite);
-        points.chain(directions.map(|v| [v, vec![Int::zero()]].concat())).collect()
-    }
 }
 
 pub(crate) fn projected_moment(
@@ -423,24 +426,9 @@ pub(crate) fn projected_moment(
     map: &Matrix,
     axes: &[usize],
 ) -> Result<Option<Int>> {
-    match phase("admission", bounded::classify(p))? {
-        bounded::Domain::Empty => return Ok(Some(Int::ZERO)),
-        bounded::Domain::Unbounded => return Ok(None),
-        bounded::Domain::Bounded => {}
+    match bounded::classify(p)? {
+        bounded::Domain::Empty => Ok(Some(Int::ZERO)),
+        bounded::Domain::Unbounded => Ok(None),
+        bounded::Domain::Bounded => projection::image(p, map)?.moment(axes).map(Some),
     }
-    let image = phase("image", projection::image(p, map))?;
-    let value = phase("moment", image.moment(axes))?;
-    #[cfg(icosa_diagnostics)]
-    if axes.is_empty() && crate::projection_reference::checking() {
-        let n = map.shape().0;
-        let mut drop = Matrix::identity(n);
-        drop.insert_column(n);
-        drop.pop_row();
-        let shorter = image.push(&drop)?;
-        let scalar = shorter.push(&Matrix::zeros(0, drop.shape().0 + 1))?;
-        if scalar.moment(&[])? != value {
-            return Err(invalid("inconsistent scalar specialization"));
-        }
-    }
-    Ok(Some(value))
 }

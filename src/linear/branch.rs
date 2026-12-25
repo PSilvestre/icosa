@@ -1,5 +1,4 @@
 //! Depth-first integer search with one incumbent and one pivot counter.
-//! Only the row updates of a large tableau run in parallel.
 use super::{AtomicUsize, Dictionary, Error, Int, LimitReason, Result, negate};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
@@ -63,14 +62,15 @@ impl Node {
             let rhs = &row[n];
             if rhs.is_negative()
                 || !row[..n].iter().all(Zero::is_zero)
-                || !rhs.is_multiple_of(&lp.denominator)
+                || !rhs.is_multiple_of(&lp.denominators[i])
             {
                 i += 1;
                 continue;
             }
             let id = lp.basic.swap_remove(i);
+            let denominator = lp.denominators.swap_remove(i);
             if id < 2 * lp.dim && !rhs.is_zero() {
-                let value = rhs / &lp.denominator;
+                let value = rhs / denominator;
                 self.fixed.push((id / 2, if id.is_multiple_of(2) { value } else { -value }));
             }
             lp.rows.swap_remove_row(i);
@@ -131,8 +131,8 @@ impl Node {
             cost: self.cost.clone(),
             fixed: self.fixed.clone(),
         };
-        other.lp.append(opposite)?;
-        self.lp.append(bound)?;
+        other.lp.append(opposite, d.clone())?;
+        self.lp.append(bound, self.lp.denominator.clone())?;
         Ok(other)
     }
 }

@@ -180,27 +180,20 @@ impl Matrix {
         self.cols = cols;
     }
 
-    /// Call `update(row, pivot)` for each row other than the pivot row `r`.
-    /// The rows are independent, so a large matrix updates them in parallel.
-    pub(crate) fn eliminate(&mut self, r: usize, update: impl Fn(&mut [Int], &[Int]) + Sync) {
+    /// Call `update(i, row, pivot)` for each row `i` other than the pivot row `r`.
+    pub(crate) fn eliminate(
+        &mut self,
+        r: usize,
+        mut update: impl FnMut(usize, &mut [Int], &[Int]),
+    ) {
         let cols = self.cols;
-        if cols == 0 {
-            return;
-        }
         let (before, rest) = self.data.split_at_mut(r * cols);
         let (pivot, after) = rest.split_at_mut(cols);
-        let pivot = &*pivot;
-        #[cfg(feature = "parallel")]
-        if self.rows >= 128 && self.rows * cols >= 32_768 && rayon::current_num_threads() > 1 {
-            use rayon::prelude::*;
-            before
-                .par_chunks_mut(cols)
-                .chain(after.par_chunks_mut(cols))
-                .for_each(|row| update(row, pivot));
-            return;
+        for (i, row) in before.chunks_mut(cols).enumerate() {
+            update(i, row, pivot);
         }
-        for row in before.chunks_mut(cols).chain(after.chunks_mut(cols)) {
-            update(row, pivot);
+        for (i, row) in after.chunks_mut(cols).enumerate() {
+            update(r + 1 + i, row, pivot);
         }
     }
 
@@ -255,7 +248,9 @@ impl Matrix {
         }
         if self[i][j].is_negative() {
             for m in [self, u] {
-                m.add(i, i, &(-2).into());
+                for x in &mut m[i] {
+                    *x = -std::mem::take(x);
+                }
             }
         }
         Ok(())
@@ -346,12 +341,18 @@ impl Matrix {
         Ok(Some((inverse, den)))
     }
 
+    /// Row Hermite form H of the transpose Aᵀ without its zero rows, and unimodular U with
+    /// U Aᵀ = H above zero rows. The rows of U after the first `H.rows` span ker A.
+    pub(crate) fn transposed_hermite(&self) -> Result<(Self, Self)> {
+        let (mut h, u) = self.transpose().hermite()?;
+        h.retain_rows(|row| row.iter().any(|x| !x.is_zero()));
+        Ok((h, u))
+    }
+
     /// Columns span the full integer kernel, including non-primitive inputs.
     pub fn kernel(&self) -> Result<Self> {
-        let (h, mut u) = self.transpose().hermite()?;
-        let rank = (0..h.rows).take_while(|&i| h[i].iter().any(|x| !x.is_zero())).count();
-        let free = u.data.split_off(rank * h.rows);
-        Ok(Self { rows: h.rows - rank, cols: h.rows, data: free }.transpose())
+        let solution = self.solution_lattice(&vec![Int::ZERO; self.rows])?;
+        Ok(solution.expect("zero solves every homogeneous system").1)
     }
 
     /// Return a particular integral solution of A x = b when one exists.
@@ -359,20 +360,20 @@ impl Matrix {
         Ok(self.solution_lattice(b)?.map(|(origin, _)| origin))
     }
 
-    // H = U Aᵀ. Each equation either fixes the next coordinate of
-    // Hᵀ z = b or checks a dependent row. The free rows of U span ker A.
+    // Each equation either fixes the next coordinate of Hᵀ z = b or checks a dependent row.
+    // The columns of the second result span ker A.
     pub(crate) fn solution_lattice(&self, rhs: &[Int]) -> Result<Option<(Vec<Int>, Self)>> {
         if rhs.len() != self.rows {
             return Err(invalid("wrong right-hand side length"));
         }
-        let (h, mut u) = self.transpose().hermite()?;
-        let mut fixed = Vec::<Int>::with_capacity(self.cols);
+        let (h, mut u) = self.transposed_hermite()?;
+        let mut fixed = Vec::<Int>::with_capacity(h.rows);
         for (i, value) in rhs.iter().enumerate() {
             crate::runtime::check()?;
             let residual =
                 value - fixed.iter().enumerate().map(|(pivot, x)| x * &h[pivot][i]).sum::<Int>();
             let pivot = fixed.len();
-            if pivot < self.cols && !h[pivot][i].is_zero() {
+            if pivot < h.rows && !h[pivot][i].is_zero() {
                 let (quotient, remainder) = residual.div_rem(&h[pivot][i]);
                 if !remainder.is_zero() {
                     return Ok(None);
@@ -383,8 +384,8 @@ impl Matrix {
             }
         }
         let origin = u.combine(vec![Int::ZERO; self.cols], &fixed);
-        u.data.drain(..fixed.len() * self.cols);
-        u.rows -= fixed.len();
+        u.data.drain(..h.rows * self.cols);
+        u.rows -= h.rows;
         Ok(Some((origin, u.transpose())))
     }
 }
@@ -435,12 +436,12 @@ impl Matrix {
         Ok(())
     }
 
+    /// Reduce the rows, which are linearly independent, to a short basis of their lattice
+    /// after Lenstra, Lenstra and Lovász.
     pub(crate) fn reduce_basis(&mut self) -> Result<()> {
         let mut mu = vec![vec![Q::zero(); self.rows]; self.rows];
         let mut k = 0;
         while k < self.rows {
-            #[cfg(icosa_diagnostics)]
-            crate::projection_reference::reduction_step();
             self.gram(k, &mut mu)?;
             for j in (0..k).rev() {
                 crate::runtime::check()?;

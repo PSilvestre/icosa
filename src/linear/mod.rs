@@ -12,9 +12,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PIVOTS: usize = 100_000;
 
-/// The fixed cap that can stop a rational solve.
-pub(crate) const PIVOT_CAPS: &[LimitReason] = &[LimitReason::SimplexPivots];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Optimum<T> {
     Empty,
@@ -22,11 +19,9 @@ pub enum Optimum<T> {
     Finite { value: T, point: Vec<T> },
 }
 
-/// Incremental LP over unrestricted variables. Constraints are integral
+/// Incremental LP over unrestricted rational variables. Constraints are integral
 /// rows [a..., b] meaning a.x + b >= 0. Objectives omit the constant.
-/// Integer cuts and optimum faces stay in this dictionary, including
-/// when a solve stops early. Use [`Simplex::into_workspace`] before mixing
-/// rational, integer and lexicographic queries on the same model.
+/// Use [`Polyhedron::minimize_integer`](crate::Polyhedron::minimize_integer) for integer points.
 #[derive(Debug)]
 pub struct Simplex {
     dictionary: Dictionary,
@@ -39,62 +34,74 @@ impl Clone for Simplex {
     }
 }
 
+// The determinant of the basis is a common denominator of all rows. A pivot changes only the
+// rows that contain the entering variable, so each row keeps the determinant of its last
+// change as its own denominator. Rows over the determinant are integral too.
 #[derive(Debug)]
 struct Dictionary {
     dim: usize,
     pairs: std::ops::Range<usize>,
     next_slack: usize,
+    /// The absolute determinant of the basis.
     denominator: Int,
     basic: Vec<usize>,
     free: Vec<usize>,
-    // One row for each basic variable and one column for each free variable, RHS last.
+    /// The numerators of each basic variable, one column for each free variable, RHS last.
     rows: Matrix,
+    /// The positive denominator of each row.
+    denominators: Vec<Int>,
     workspace: Workspace,
 }
 
-fn accumulate(row: &mut [Int], pivot: &[Int], scale: &Int) {
-    if scale.is_zero() {
-        return;
-    }
-    for (x, y) in row.iter_mut().zip(pivot) {
-        if !y.is_zero() {
-            *x += y * scale;
-        }
-    }
+/// The map from integers x and y to (x·mul + y·scale) / div. The division is exact, and `mul`
+/// and `div` are positive.
+struct Exchange<'a> {
+    mul: &'a Int,
+    scale: &'a Int,
+    div: &'a Int,
+    small: Option<((i64, i64), i64)>,
 }
 
-fn update(row: &mut [Int], pivot: &[Int], a: &Int, next: &Int, prior: &Int) {
-    let unchanged = next == prior;
-    if unchanged && a.is_zero() {
-        return;
+impl<'a> Exchange<'a> {
+    fn new(mul: &'a Int, scale: &'a Int, div: &'a Int) -> Self {
+        let small = mul.to_i64().zip(scale.to_i64()).zip(div.to_i64());
+        Self { mul, scale, div, small }
     }
-    let small = (a.to_i64(), next.to_i64(), prior.to_i64());
-    for (x, y) in row.iter_mut().zip(pivot) {
-        if y.is_zero() && (x.is_zero() || unchanged) {
-            continue;
-        }
-        if let (Some(scale), Some(mul), Some(div)) = small
-            && let (Some(left), Some(right)) = (x.to_i64(), y.to_i64())
+
+    #[inline]
+    fn apply(&self, x: &Int, y: &Int) -> Int {
+        if let Some(((mul, scale), div)) = self.small
+            && let (Some(x), Some(y)) = (x.to_i64(), y.to_i64())
         {
             // Both products fit i128. Since mul is positive, the first
             // has magnitude strictly below 2^126 and the second at most 2^126.
-            let sum = i128::from(left) * i128::from(mul) + i128::from(right) * i128::from(scale);
+            let sum = i128::from(x) * i128::from(mul) + i128::from(y) * i128::from(scale);
             debug_assert_eq!(sum % i128::from(div), 0);
-            *x = Int::from(if div == 1 { sum } else { sum / i128::from(div) });
-            continue;
+            return match i64::try_from(sum) {
+                Ok(sum) => Int::from(sum / div),
+                Err(_) => Int::from(sum / i128::from(div)),
+            };
         }
-        update_wide(x, y, a, next, prior);
+        self.wide(x, y)
     }
-}
 
-fn update_wide(x: &mut Int, y: &Int, a: &Int, next: &Int, prior: &Int) {
-    *x *= next;
-    if !a.is_zero() && !y.is_zero() {
-        *x += a * y;
+    fn wide(&self, x: &Int, y: &Int) -> Int {
+        let mut sum = x * self.mul;
+        if !y.is_zero() && !self.scale.is_zero() {
+            sum += y * self.scale;
+        }
+        debug_assert!(sum.is_multiple_of(self.div));
+        if self.div.is_one() { sum } else { sum / self.div }
     }
-    if !prior.is_one() {
-        debug_assert!(x.is_multiple_of(prior));
-        *x /= prior;
+
+    /// Replace each x of `row` by its image with the entry y of `pivot`.
+    fn update(&self, row: &mut [Int], pivot: &[Int]) {
+        let (scales, moves) = (self.mul != self.div, !self.scale.is_zero());
+        for (x, y) in row.iter_mut().zip(pivot) {
+            if scales && !x.is_zero() || moves && !y.is_zero() {
+                *x = self.apply(x, y);
+            }
+        }
     }
 }
 
@@ -124,18 +131,12 @@ impl Dictionary {
             basic: self.basic.clone(),
             free,
             rows,
+            denominators: self.denominators.clone(),
             workspace,
         })
     }
 
-    fn observe(&self) {
-        if cfg!(feature = "allocation-metrics") && self.workspace.tracked() {
-            let (rows, cols) = self.rows.shape();
-            let nonzero = self.rows.rows().flatten().filter(|x| !x.is_zero()).count();
-            eprintln!("tableau rows={rows} cols={cols} nonzero={nonzero}");
-        }
-    }
-
+    // The form over the determinant.
     fn expand(&self, coeff: &[Int], rhs: Int) -> Result<Vec<Int>> {
         if coeff.len() != self.dim {
             return Err(invalid("wrong coefficient count"));
@@ -150,20 +151,31 @@ impl Dictionary {
         let mut row: Vec<_> =
             self.free.iter().copied().map(|i| weight(i) * &self.denominator).collect();
         row.push(rhs * &self.denominator);
-        for (&i, b) in self.basic.iter().zip(self.rows.rows()) {
-            accumulate(&mut row, b, &weight(i));
+        let zero = Int::ZERO;
+        for ((&i, b), d) in self.basic.iter().zip(self.rows.rows()).zip(&self.denominators) {
+            let weight = weight(i);
+            if weight.is_zero() {
+                continue;
+            }
+            let mul = weight.abs() * &self.denominator;
+            let lift = Exchange::new(&mul, &zero, d);
+            for (x, y) in row.iter_mut().zip(b).filter(|(_, y)| !y.is_zero()) {
+                let y = lift.apply(y, &zero);
+                if weight.is_negative() { *x -= y } else { *x += y }
+            }
         }
         Ok(row)
     }
-    fn append(&mut self, row: Vec<Int>) -> Result<()> {
+    fn append(&mut self, row: Vec<Int>, denominator: Int) -> Result<()> {
         self.rows.try_push_row(row, &mut self.workspace)?;
+        self.denominators.push(denominator);
         self.basic.push(self.next_slack);
         self.next_slack += 1;
         Ok(())
     }
     fn constrain(&mut self, row: &[Int]) -> Result<()> {
         let (rhs, coeff) = row.split_last().ok_or_else(|| invalid("empty row"))?;
-        self.append(self.expand(coeff, rhs.clone())?)
+        self.append(self.expand(coeff, rhs.clone())?, self.denominator.clone())
     }
     fn equate(&mut self, row: &[Int]) -> Result<()> {
         self.constrain(row)?;
@@ -174,11 +186,16 @@ impl Dictionary {
         budget
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .map_err(|_| Error::Limit(LimitReason::SimplexPivots))?;
-        self.observe();
         std::mem::swap(&mut self.basic[r], &mut self.free[c]);
         let pivot = &mut self.rows[r];
-        // A common positive denominator equals the absolute basis
-        // determinant. Bareiss updates use one exact division per entry.
+        let zero = Int::ZERO;
+        if self.denominators[r] != self.denominator {
+            let lift = Exchange::new(&self.denominator, &zero, &self.denominators[r]);
+            for x in pivot.iter_mut().filter(|x| !x.is_zero()) {
+                *x = lift.apply(x, &zero);
+            }
+        }
+        // Bareiss updates use one exact division per entry.
         let next = pivot[c].abs();
         let positive = pivot[c].is_positive();
         pivot[c] = -&self.denominator;
@@ -187,15 +204,18 @@ impl Dictionary {
                 *v = -std::mem::take(v);
             }
         }
-        let prior = &self.denominator;
-        let eliminate = |row: &mut [Int], pivot: &[Int]| {
-            let a = std::mem::take(&mut row[c]);
-            update(row, pivot, &a, &next, prior);
-        };
-        self.rows.eliminate(r, eliminate);
-        eliminate(cost, &self.rows[r]);
+        let a = std::mem::take(&mut cost[c]);
+        Exchange::new(&next, &a, &self.denominator).update(cost, pivot);
+        self.denominators[r].clone_from(&next);
+        let denominators = &mut self.denominators;
+        self.rows.eliminate(r, |i, row, pivot| {
+            if !row[c].is_zero() {
+                let a = std::mem::take(&mut row[c]);
+                Exchange::new(&next, &a, &denominators[i]).update(row, pivot);
+                denominators[i].clone_from(&next);
+            }
+        });
         self.denominator = next;
-        self.observe();
         Ok(())
     }
     // Dual simplex restores feasibility after a cut. Bland's rule breaks ties.
@@ -240,14 +260,16 @@ impl Dictionary {
     // The basic solution when every row is integral.
     fn integral_point(&self) -> Option<Vec<Int>> {
         let (n, d) = (self.free.len(), &self.denominator);
-        (d.is_one() || self.rows.rows().all(|r| r[n].is_multiple_of(d)))
+        let mut rows = self.rows.rows().zip(&self.denominators);
+        (d.is_one() || rows.all(|(r, d)| r[n].is_multiple_of(d)))
             .then(|| self.numerators().into_iter().map(|x| x / d).collect())
     }
+    // The basic solution over the determinant.
     fn numerators(&self) -> Vec<Int> {
         let mut p = vec![Int::zero(); self.dim];
-        for (&i, row) in self.basic.iter().zip(self.rows.rows()) {
+        for ((&i, row), d) in self.basic.iter().zip(self.rows.rows()).zip(&self.denominators) {
             if i < 2 * self.dim {
-                let x = &row[self.free.len()];
+                let x = &row[self.free.len()] * &self.denominator / d;
                 if i.is_multiple_of(2) {
                     p[i / 2] += x;
                 } else {
@@ -266,22 +288,25 @@ impl Dictionary {
             return;
         }
         let n = self.free.len();
-        let mut keep = vec![true; n + 1];
-        self.rows.retain_rows(|r| {
+        let redundant = |r: &[Int]| {
             if !r[n].is_zero() {
-                return true;
+                return None;
             }
             let mut nz = r.iter().enumerate().filter(|(_, x)| !x.is_zero());
-            let Some((i, c)) = nz.next() else { return true };
-            if i % 2 != 0 || nz.next() != Some((i + 1, &-c)) || nz.next().is_some() {
-                return true;
+            let (i, c) = nz.next()?;
+            let sign = i % 2 == 0 && nz.next() == Some((i + 1, &-c)) && nz.next().is_none();
+            sign.then(|| i + usize::from(c.is_positive()))
+        };
+        let columns: Vec<_> = self.rows.rows().map(redundant).collect();
+        if columns.iter().any(Option::is_some) {
+            let mut keep = vec![true; n + 1];
+            for &i in columns.iter().flatten() {
+                keep[i] = false;
             }
-            keep[i + usize::from(c.is_positive())] = false;
-            false
-        });
-        let rows = self.rows.shape().0;
-        if self.basic.len() != rows {
-            self.basic = (2 * self.dim..2 * self.dim + rows).collect();
+            self.rows.retain_rows(|r| redundant(r).is_none());
+            let mut it = columns.iter();
+            self.denominators.retain(|_| it.next().unwrap().is_none());
+            self.basic = (2 * self.dim..2 * self.dim + self.denominators.len()).collect();
             self.retain_columns(&keep);
         }
     }
@@ -319,19 +344,19 @@ impl Dictionary {
     // For x = (b + a·y)/d, the new slack is floor(b/d) + ceil(a/d)·y - x.
     // It is already integral on the lattice. Multiplying it by d would
     // needlessly inflate the determinant at every subsequent pivot.
-    fn cut(&self) -> Option<Vec<Int>> {
-        let d = &self.denominator;
-        if d.is_one() {
+    // Return the slack over d, and d.
+    fn cut(&self) -> Option<(Vec<Int>, Int)> {
+        if self.denominator.is_one() {
             return None;
         }
         let n = self.free.len();
         let i = (0..self.basic.len())
-            .filter(|&i| !self.rows[i][n].is_multiple_of(d))
+            .filter(|&i| !self.rows[i][n].is_multiple_of(&self.denominators[i]))
             .min_by_key(|&i| self.basic[i])?;
-        let row = &self.rows[i];
+        let (row, d) = (&self.rows[i], &self.denominators[i]);
         let mut cut: Vec<_> = row.iter().map(|v| (-v).mod_floor(d)).collect();
         cut[n] = -row[n].mod_floor(d);
-        Some(cut)
+        Some((cut, d.clone()))
     }
 }
 
@@ -367,6 +392,7 @@ impl Simplex {
                 basic: vec![],
                 free,
                 rows: Matrix::zeros(0, cols),
+                denominators: vec![],
                 workspace,
             },
             budget: AtomicUsize::new(PIVOTS),
@@ -378,7 +404,7 @@ impl Simplex {
             budget: AtomicUsize::new(self.budget.load(Ordering::Relaxed)),
         })
     }
-    /// Reset the allowance shared by all subsequent objectives, cuts and branches.
+    /// Reset the pivot allowance shared by all subsequent queries.
     pub fn set_budget(&mut self, pivots: usize) {
         *self.budget.get_mut() = pivots;
     }
@@ -399,100 +425,14 @@ impl Simplex {
         optimum(cost.map(|cost| cost.map(solution)))
     }
 
-    /// Gomory cuts remain valid for subsequent integer queries. Use
-    /// [`Self::into_workspace`] first to preserve the rational relaxation.
-    pub fn maximize_integer(&mut self, objective: &[Int]) -> Result<Optimum<Int>> {
-        optimum(integer(&mut self.dictionary, objective, &self.budget, &self.budget))
-    }
-
     /// Lexicographically minimize integer linear forms in place. Invalid
     /// dimensions leave the dictionary and budget untouched. Once solving
-    /// starts, each completed objective restricts the dictionary to its
-    /// optimum face, even if a later objective exhausts the budget.
-    pub fn lex_min(&mut self, objectives: &[Vec<Int>]) -> Result<Option<Vec<Int>>> {
+    /// starts, its cuts stay in the dictionary, and each completed objective restricts
+    /// it to its optimum face, even if a later objective exhausts the budget.
+    /// The search can run out of budget on an unbounded region.
+    pub(crate) fn lex_min(&mut self, objectives: &[Vec<Int>]) -> Result<Option<Vec<Int>>> {
         self.dictionary.validate_all(objectives)?;
         lex_min(&mut self.dictionary, objectives, &self.budget)
-    }
-
-    /// Reuse this basis and its remaining pivot allowance. The current
-    /// constraints, including any cuts or faces already added in place,
-    /// define the starting relaxation.
-    pub fn into_workspace(self) -> SimplexWorkspace {
-        SimplexWorkspace { rational: self, integer: None }
-    }
-}
-
-/// Reusable bases for independent queries on the same linear constraints.
-///
-/// Start from a [`Polyhedron`](crate::Polyhedron) with
-/// `model.simplex().into_workspace()`. Additional constraints apply to both
-/// bases and leave the model untouched. The first integer maximization copies
-/// the rational basis. Subsequent integer maximizations reuse its cuts.
-/// Lexicographic queries use a private copy to preserve both warm bases
-/// and keep optimum faces local to the query.
-///
-/// All queries spend the same pivot allowance. After interruption, valid
-/// pivots and integer cuts may remain cached. The next solve restores
-/// feasibility before optimizing, even if a cut was awaiting repair.
-#[derive(Debug)]
-pub struct SimplexWorkspace {
-    /// The rational basis and the pivot allowance of all queries.
-    rational: Simplex,
-    integer: Option<Dictionary>,
-}
-
-impl SimplexWorkspace {
-    /// Reset the remaining pivot allowance across all query types.
-    pub fn set_budget(&mut self, pivots: usize) {
-        self.rational.set_budget(pivots);
-    }
-
-    /// Add an inequality in the same row format as [`crate::Simplex::constrain`].
-    pub fn constrain(&mut self, row: &[Int]) -> Result<()> {
-        self.rational.constrain(row)?;
-        if let Some(integer) = &mut self.integer {
-            // Both dictionaries have the same original dimension.
-            integer.constrain(row)?;
-        }
-        Ok(())
-    }
-
-    /// Add an equality in the same row format as [`crate::Simplex::equate`].
-    pub fn equate(&mut self, row: &[Int]) -> Result<()> {
-        self.constrain(row)?;
-        self.constrain(&negate(row))
-    }
-
-    /// Maximize over the rational relaxation, ignoring integer cuts.
-    pub fn maximize(&mut self, objective: &[Int]) -> Result<Optimum<Q>> {
-        self.rational.maximize(objective)
-    }
-
-    /// Maximize over the lattice points, retaining valid cuts for reuse.
-    pub fn maximize_integer(&mut self, objective: &[Int]) -> Result<Optimum<Int>> {
-        let Simplex { dictionary, budget } = &self.rational;
-        dictionary.validate(objective)?;
-        let lp = match self.integer {
-            Some(ref mut lp) => lp,
-            None => self.integer.insert(dictionary.try_copy(None)?),
-        };
-        optimum(integer(lp, objective, budget, budget))
-    }
-
-    /// Return a lexicographically minimal integer point, or any integer
-    /// witness for an empty list of objectives. Discard all optimum faces
-    /// on both success and failure.
-    pub fn lex_min(&mut self, objectives: &[Vec<Int>]) -> Result<Option<Vec<Int>>> {
-        let Simplex { dictionary, budget } = &self.rational;
-        let base = self.integer.as_ref().unwrap_or(dictionary);
-        base.validate_all(objectives)?;
-        // Only a subsequent objective needs the preceding optimum face.
-        let cost = match objectives {
-            [] => vec![Int::ZERO; base.dim],
-            [objective] => negate(objective),
-            _ => return lex_min(&mut base.try_copy(None)?, objectives, budget),
-        };
-        Ok(integer(&mut base.try_copy(None)?, &cost, budget, budget)?.map(|(_, point)| point))
     }
 }
 
@@ -512,9 +452,9 @@ fn relax(
         }
     };
     for _ in 0..3 {
-        let Some(row) = lp.cut() else { break };
+        let Some((row, denominator)) = lp.cut() else { break };
         crate::runtime::charge(crate::Work::Cut)?;
-        lp.append(row)?;
+        lp.append(row, denominator)?;
         if !lp.repair(&mut cost, budget)? {
             return Ok(None);
         }

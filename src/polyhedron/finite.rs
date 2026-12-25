@@ -4,8 +4,7 @@ mod points;
 mod product;
 mod sparse;
 use super::{
-    Int, Interval, Matrix, Polyhedron, Rational as Q, Result, Vector, dot, invalid, lattice, phase,
-    range,
+    Error, Int, Interval, Matrix, Polyhedron, Rational as Q, Result, Vector, dot, lattice, range,
 };
 use crate::runtime::{self, region};
 use num_traits::{One, Signed, Zero};
@@ -68,7 +67,7 @@ impl FiniteSeries {
         }
         runtime::expansion(self.dim.saturating_mul(1 + term.rays.len()))?;
         for ray in &mut term.rays {
-            let first = ray.iter().find(|x| !x.is_zero()).ok_or_else(|| invalid("zero ray"))?;
+            let first = ray.iter().find(|x| !x.is_zero()).ok_or(Error::Internal("zero ray"))?;
             if first.is_negative() {
                 for (p, a) in term.offset.iter_mut().zip(ray) {
                     *a = -std::mem::take(a);
@@ -79,13 +78,12 @@ impl FiniteSeries {
         }
         term.rays.sort_unstable();
         lattice::add_term(&mut self.terms, term, weight);
-        record!(|s| s.peak_terms = s.peak_terms.max(self.terms.len()));
         Ok(())
     }
 
     pub(super) fn moment(&self, axes: &[usize]) -> Result<Int> {
         if axes.iter().any(|&axis| axis >= self.dim) {
-            return Err(invalid("moment axis outside series"));
+            return Err(Error::Internal("moment axis outside series"));
         }
         lattice::moment(self.dim, &self.terms.iter(), axes)
     }
@@ -169,21 +167,6 @@ impl FiniteSeries {
         self.accumulate(common, &-Q::one())
     }
 
-    #[cfg(icosa_diagnostics)]
-    pub(super) fn union(&self, other: &Self) -> Result<Self> {
-        let mut out = self.clone();
-        out.remove(other)?;
-        out.accumulate(other.clone(), &Q::one())?;
-        Ok(out)
-    }
-
-    #[cfg(icosa_diagnostics)]
-    pub(super) fn same(&self, other: &Self) -> Result<bool> {
-        let mut delta = self.clone();
-        delta.accumulate(other.clone(), &-Q::one())?;
-        Ok(delta.matching(&delta)?.moment(&[])?.is_zero())
-    }
-
     // The indicator of the points without their last coordinate. Each
     // nonempty fiber of that coordinate is an integer interval, so subtract
     // the known subset P ∩ (P+e) before dropping it.
@@ -200,14 +183,14 @@ impl FiniteSeries {
             }
         }
         minima.accumulate(Self::points(&shifted)?, &-Q::one())?;
-        minima.filter(0, false)
+        minima.filter(0)
     }
 
     // Keep the least height of each key and drop the height, the last
     // coordinate. The input is the complete height indicator, including
     // predecessors removed by earlier shifts. A zero shift count certifies
     // a single height.
-    pub(super) fn filter(self, shifts: usize, early: bool) -> Result<Self> {
+    pub(super) fn filter(self, shifts: usize) -> Result<Self> {
         let mut shift = Matrix::identity(self.dim);
         shift.insert_column(self.dim);
         let mut drop = shift.clone();
@@ -216,29 +199,10 @@ impl FiniteSeries {
             return self.push(&drop);
         }
         let mut kept = self.clone();
-        let mut counts = None;
         for j in 1..=shifts {
             shift[self.dim - 1][self.dim] = j.into();
-            let predecessors = self.push(&shift)?;
-            record!(|s| s.products += 1);
-            phase("height product", kept.remove(&predecessors))?;
-            record!(|s| s.shifts += 1);
-            if early {
-                let keys = kept.push(&drop)?;
-                let sum = keys.moment(&[])?;
-                let pairs = phase("collision product", keys.matching(&keys))?.moment(&[])? - sum;
-                record!(|s| s.collisions.push(pairs.clone()));
-                if pairs.is_zero() {
-                    counts = Some(keys);
-                    break;
-                }
-            }
+            kept.remove(&self.push(&shift)?)?;
         }
-        #[cfg(icosa_diagnostics)]
-        if crate::projection_reference::checking() {
-            let total = kept.moment(&[self.dim - 1])?;
-            record!(|s| s.height_sums.push(total));
-        }
-        counts.map_or_else(|| kept.push(&drop), Ok)
+        kept.push(&drop)
     }
 }

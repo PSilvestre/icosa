@@ -47,8 +47,8 @@ fn improvement(normals: &[&[Int]], n: usize, outputs: usize, caps: &Caps) -> Res
     Ok(None)
 }
 
-/// The regions of `parametric_minimum`, where each output has a least value. The columns of a guard after the symbols are all decisions,
-/// and an output is the value of its own column.
+/// The regions of `parametric_minimum`, where each output has a least value. The columns of a
+/// guard after the symbols are all decisions, and an output is the value of its own column.
 pub(super) fn solve(rows: &[Row], symbols: usize, n: usize, outputs: usize) -> Result<Vec<Region>> {
     let dim = symbols + n;
     let normals: Vec<_> = rows.iter().map(|r| &r[symbols..dim]).collect();

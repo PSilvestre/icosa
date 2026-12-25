@@ -329,7 +329,20 @@ impl fmt::Debug for Int {
 impl FromStr for Int {
     type Err = ParseBigIntError;
     fn from_str(text: &str) -> Result<Int, ParseBigIntError> {
-        text.parse::<i64>().map(Int::from).or_else(|_| text.parse::<BigInt>().map(Int::from))
+        text.parse::<i64>().map(Int::from).or_else(|_| Int::from_str_radix(text, 10))
+    }
+}
+
+impl serde::Serialize for Int {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> std::result::Result<S::Ok, S::Error> {
+        out.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Int {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        let text = <String as serde::Deserialize>::deserialize(input)?;
+        text.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -366,6 +379,8 @@ impl One for Int {
 impl Num for Int {
     type FromStrRadixErr = ParseBigIntError;
     fn from_str_radix(text: &str, radix: u32) -> Result<Int, ParseBigIntError> {
+        // `BigInt` skips an underscore between digits but rejects a leading one.
+        let text = if text.contains('_') { "_" } else { text };
         BigInt::from_str_radix(text, radix).map(Int::from)
     }
 }

@@ -17,9 +17,6 @@ impl FiniteSeries {
             n,
             &section.rows,
             |indices, inverse, d, margins| {
-                record!(|s| {
-                    s.max_inverse_bits = s.max_inverse_bits.max(inverse.max_bits()).max(d.bits());
-                });
                 let rhs: Vector = indices.iter().map(|&i| -&section.rows[i][n]).collect();
                 let v: Vector = inverse.rows().map(|r| dot(r, &rhs)).chain([d.clone()]).collect();
                 let outside = |(r, &strict): (&Vector, &bool)| dot(r, &v) < Int::from(strict);

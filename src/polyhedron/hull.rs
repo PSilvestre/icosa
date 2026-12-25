@@ -118,7 +118,7 @@ impl Polyhedron {
                 }
                 if fractional.iter().any(|v| dot(&facet, v).is_negative()) {
                     let Optimum::Finite { value, mut point } = support(&facet[..n])? else {
-                        return Err(crate::invalid("inconsistent hull support"));
+                        return Err(Error::Internal("inconsistent hull support"));
                     };
                     if (value + &facet[n]).is_negative() {
                         point.push(Int::one());
@@ -134,8 +134,8 @@ impl Polyhedron {
                 rows.retain(|r| r[..n].iter().any(|x| !x.is_zero()));
                 return Ok((Self::new(n, rows)?, generators));
             }
-            for i in old..generators.len() {
-                dual.clip(&generators[i], &generators[..i])?;
+            for generator in &generators[old..] {
+                dual.clip(generator)?;
             }
         }
     }

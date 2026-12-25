@@ -9,7 +9,7 @@
 use super::{AtomicUsize, Optimum, Simplex, optimum};
 use crate::matrix::{dot, negate, unit};
 use crate::runtime::Workspace;
-use crate::{Int, LimitReason, Matrix, Rational as Q, Result, invalid};
+use crate::{Error, Int, LimitReason, Matrix, Rational as Q, Result};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,7 @@ type Row = Vec<Int>;
 /// most small systems for less than one basis reduction, but need not end.
 const BRANCH_PIVOTS: usize = 256;
 const BRANCH_CAPS: &[LimitReason] = &[LimitReason::SimplexPivots, LimitReason::IntegerBranches];
+const NO_WIDTH: &str = "integer search met an empty or unbounded polytope";
 
 /// The integer points of a conjunction of rows. Equalities are solved first,
 /// which leaves no residue to hide an integral vertex.
@@ -210,13 +211,13 @@ fn search(dim: usize, rows: &[Row]) -> Result<Option<Row>> {
     // H = U Eᵀ. With x = Uᵀz the kept rows depend only on the first `rank`
     // coordinates of z. The rows of U after them span the kernel of E, which
     // contains the cone, so those coordinates are left at zero.
-    let (h, u) = system.transpose().hermite()?;
-    let rank = (0..dim).take_while(|&i| h[i].iter().any(|x| !x.is_zero())).count();
+    let (h, u) = system.transposed_hermite()?;
+    let rank = h.shape().0;
     if rank == dim {
         return bounded(dim, rows.to_vec());
     }
     let projected = kept.iter().enumerate().map(|(j, row)| {
-        let mut out: Row = (0..rank).map(|i| h[i][j].clone()).collect();
+        let mut out: Row = h.rows().map(|x| x[j].clone()).collect();
         out.push(row[dim].clone());
         out
     });
@@ -255,7 +256,7 @@ fn recession(dim: usize, normals: &[&[Int]]) -> Result<(Vec<bool>, Row)> {
     let mut objective = vec![Int::one(); dim + m];
     objective[..dim].fill(Int::zero());
     if !matches!(lp.maximize(&objective)?, Optimum::Finite { .. }) {
-        return Err(invalid("the recession program is feasible and bounded"));
+        return Err(Error::Internal("the recession program has no optimum"));
     }
     let mut direction = lp.dictionary.numerators();
     direction.truncate(dim);
@@ -263,41 +264,46 @@ fn recession(dim: usize, normals: &[&[Int]]) -> Result<(Vec<bool>, Row)> {
     Ok((flat, direction))
 }
 
-// Divide each row by the content of its normal and round the constant down,
-// keeping the tightest row of each normal. `None` when a constant row or two
-// opposite rows leave no integer point.
-pub(crate) fn tighten(rows: Vec<Row>) -> Option<Vec<Row>> {
-    let mut tightest: BTreeMap<Row, Int> = BTreeMap::new();
-    for mut row in rows {
-        let Some(constant) = row.pop() else { continue };
+/// The tightest constant of each primitive normal. Every added row is divided by the content of
+/// its normal, and its constant rounded down.
+#[derive(Default)]
+pub(crate) struct Tightest(BTreeMap<Row, Int>);
+
+impl Tightest {
+    /// `false` when a constant row or two opposite rows leave no integer point.
+    pub(crate) fn add(&mut self, mut row: Row) -> bool {
+        let Some(constant) = row.pop() else { return true };
         let content = row.iter().fold(Int::zero(), |g, x| g.gcd(x));
         if content.is_zero() {
-            if constant.is_negative() {
-                return None;
-            }
-            continue;
+            return !constant.is_negative();
         }
         for x in &mut row {
             *x /= &content;
         }
         let constant = constant.div_floor(&content);
-        let least = tightest.entry(row).or_insert_with(|| constant.clone());
+        if self.0.get(&negate(&row)).is_some_and(|other| (other + &constant).is_negative()) {
+            return false;
+        }
+        let least = self.0.entry(row).or_insert_with(|| constant.clone());
         if constant < *least {
             *least = constant;
         }
+        true
     }
-    for (normal, constant) in &tightest {
-        if let Some(other) = tightest.get(&negate(normal))
-            && (constant + other).is_negative()
-        {
-            return None;
-        }
+
+    /// The rows in the order of their normals.
+    pub(crate) fn into_rows(self) -> impl Iterator<Item = Row> {
+        self.0.into_iter().map(|(mut row, constant)| {
+            row.push(constant);
+            row
+        })
     }
-    let rows = tightest.into_iter().map(|(mut row, constant)| {
-        row.push(constant);
-        row
-    });
-    Some(rows.collect())
+}
+
+/// The tightest rows, or `None` when they show that there is no integer point.
+pub(crate) fn tighten(rows: Vec<Row>) -> Option<Vec<Row>> {
+    let mut tightest = Tightest::default();
+    rows.into_iter().all(|row| tightest.add(row)).then(|| tightest.into_rows().collect())
 }
 
 // An integer point of a bounded polyhedron. Equalities, stated or implied,
@@ -381,7 +387,7 @@ fn bounded(dim: usize, rows: Vec<Row>) -> Result<Option<Row>> {
 fn maximum(lp: &mut Simplex, c: &[Int]) -> Result<Q> {
     match lp.maximize(c)? {
         Optimum::Finite { value, .. } => Ok(value),
-        _ => Err(invalid("integer search needs a bounded nonempty polytope")),
+        _ => Err(Error::Internal(NO_WIDTH)),
     }
 }
 
@@ -406,7 +412,7 @@ fn shifted(c: &[Int], mu: &Int, b: &[Int]) -> Row {
 // has the maximum F(c), since every remaining reduced cost is nonpositive.
 fn width_and_multiplier(lp: &mut Simplex, c: &[Int], slack: usize) -> Result<(Q, Q)> {
     let Some(cost) = lp.dictionary.cost(&across(c), &lp.budget)? else {
-        return Err(invalid("integer search needs a bounded nonempty polytope"));
+        return Err(Error::Internal(NO_WIDTH));
     };
     let lp = &lp.dictionary;
     let price = |id: usize| match lp.free.iter().position(|&j| j == id) {
