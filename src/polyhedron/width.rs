@@ -261,7 +261,7 @@ fn scores(dual: &[Dual<'_, [Int]>], visible: usize) -> Result<BTreeMap<Score, Ve
 // For primitive w, row Hermite gives U w = e₁. Thus putting u = Uᵀ t
 // exposes w·u as t₁ and keeps all prior keys unchanged.
 fn expose(p: &Polyhedron, visible: usize, axis: &[Int]) -> Result<Polyhedron> {
-    let (h, u) = Matrix::from_rows(axis.len(), [axis]).transpose().hermite();
+    let (h, u) = Matrix::from_rows(axis.len(), [axis]).transpose().hermite()?;
     if !h[0][0].is_one() {
         return Err(invalid("expected primitive height"));
     }

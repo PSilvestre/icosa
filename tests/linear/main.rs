@@ -46,9 +46,9 @@ fn inside<const N: usize>(rows: &[[i64; N]], point: &[i64]) -> bool {
 #[test]
 fn lattice_operations_preserve_the_integer_solution_space() -> Result<()> {
     let a = Matrix::from([[4, 6, 10], [6, 9, 15]]);
-    let (h, u) = a.hermite();
+    let (h, u) = a.hermite()?;
     assert_eq!(u.multiply(&a)?, h);
-    let k = a.kernel();
+    let k = a.kernel()?;
     assert_eq!(k.shape(), (3, 2));
     assert_eq!(a.multiply(&k)?, Matrix::zeros(2, 2));
     assert!(a.solve(&v(&[2, 3]))?.is_some());
@@ -77,7 +77,7 @@ fn smith_reconstructs_rectangular_matrices() -> Result<()> {
     for x in -5..6 {
         for y in -5..6 {
             let m = Matrix::from([[x, 4, y], [y, x, 6]]);
-            let (d, left, right) = m.smith();
+            let (d, left, right) = m.smith()?;
             assert_eq!(left.multiply(&m)?.multiply(&right)?, d);
             assert_eq!(d[0][1..], v(&[0, 0]));
             assert_eq!(d[1][0], 0.into());

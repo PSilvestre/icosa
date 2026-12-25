@@ -195,11 +195,11 @@ fn project(row: &Clause, slacks: &[&Affine], moves: &Matrix) -> Result<Terms> {
 fn boxes(row: &Clause, slacks: &[&Affine], moves: &Matrix) -> Result<Option<Terms>> {
     let mut moves = moves.clone();
     let mut slacks = slacks.to_vec();
-    orient(&mut moves, &mut slacks);
+    orient(&mut moves, &mut slacks)?;
     series::restrict(row, &slacks, &moves)
 }
 
-fn orient(moves: &mut Matrix, slacks: &mut [&Affine]) {
+fn orient(moves: &mut Matrix, slacks: &mut [&Affine]) -> Result<()> {
     let (rank, n) = moves.shape();
     if rank >= 2 && n > rank + 1 {
         // A coarse slack has fewer attainable levels. Fix it before
@@ -211,13 +211,13 @@ fn orient(moves: &mut Matrix, slacks: &mut [&Affine]) {
             for i in 0..rank {
                 moves[i][..=first].rotate_right(1);
             }
-            *moves = moves.hermite().0;
+            *moves = moves.hermite()?.0;
         }
     }
     // A positive dependence bounds every slack in the fiber. Maximize
     // the one with least weight, then minimize the remaining slacks.
     if rank + 1 == slacks.len() {
-        let weights = moves.kernel();
+        let weights = moves.kernel()?;
         if weights.rows().all(|r| r[0].is_positive()) || weights.rows().all(|r| r[0].is_negative())
         {
             let first = (0..slacks.len()).min_by_key(|&j| weights[j][0].abs()).unwrap();
@@ -225,13 +225,14 @@ fn orient(moves: &mut Matrix, slacks: &mut [&Affine]) {
             for i in 0..rank {
                 moves[i].swap(0, first);
             }
-            *moves = moves.hermite().0;
+            *moves = moves.hermite()?.0;
             if rank > 0 {
                 let descending = negate(&moves[0]);
                 moves[0].clone_from_slice(&descending);
             }
         }
     }
+    Ok(())
 }
 
 // Each term has one witness per point of its support. Separate every
@@ -289,7 +290,7 @@ fn layers(row: &Clause, slacks: &[&Affine], moves: &Matrix, try_boxes: bool) -> 
         }
         let Some(chamber) = crate::solver::simplify(chamber) else { continue };
         let direction = Matrix::from_rows(rank, [&layer.axis]);
-        let next = direction.kernel().transpose().multiply(&basis)?.hermite().0;
+        let next = direction.kernel()?.transpose().multiply(&basis)?.hermite()?.0;
         if span.value().is_some_and(|v| v < d) {
             result.extend(project(&chamber, slacks, &next)?);
             continue;

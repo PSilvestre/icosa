@@ -297,7 +297,7 @@ impl Model {
         for row in rows {
             prev.push_row(row[id].coefficients.iter().map(|&a| a.into()));
         }
-        let kernel = prev.kernel().transpose();
+        let kernel = prev.kernel()?.transpose();
         drop(prev);
         let open = kernel.shape().0;
         scratch.resize(open * dim)?;

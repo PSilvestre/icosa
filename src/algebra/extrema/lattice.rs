@@ -90,7 +90,7 @@ fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
                         .map(|(v, a)| point.get(v).cloned().unwrap_or_default() - a);
                     drop(rows);
                     basis.push_row(difference);
-                    basis = basis.hermite().0;
+                    basis = basis.hermite()?.0;
                     basis.retain_rows(|row| row.iter().any(|x| !x.is_zero()));
                     continue 'enlarge;
                 }

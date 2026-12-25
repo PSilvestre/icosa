@@ -210,7 +210,7 @@ fn search(dim: usize, rows: &[Row]) -> Result<Option<Row>> {
     // H = U Eᵀ. With x = Uᵀz the kept rows depend only on the first `rank`
     // coordinates of z. The rows of U after them span the kernel of E, which
     // contains the cone, so those coordinates are left at zero.
-    let (h, u) = system.transpose().hermite();
+    let (h, u) = system.transpose().hermite()?;
     let rank = (0..dim).take_while(|&i| h[i].iter().any(|x| !x.is_zero())).count();
     if rank == dim {
         return bounded(dim, rows.to_vec());

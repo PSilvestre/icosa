@@ -37,7 +37,7 @@ impl Chart {
         let (n, k) = rays.shape();
         // U R = [H; 0], so a = (s H⁻¹) (U w)[:k]. The other rows of U
         // cut out the linear span of R, also for cones of dimension < n.
-        let (mut h, mut u) = rays.hermite();
+        let (mut h, mut u) = rays.hermite()?;
         let mut rows = vec![];
         for _ in k..n {
             h.pop_row();

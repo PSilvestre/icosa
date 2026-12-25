@@ -49,7 +49,7 @@ pub(super) fn basis(
             offsets[j] = f;
         }
     }
-    let (matrix, _) = basis.hermite();
+    let (matrix, _) = basis.hermite()?;
     Ok(Some(Basis { matrix, offsets, _workspace: workspace }))
 }
 

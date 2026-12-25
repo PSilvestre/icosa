@@ -1,5 +1,8 @@
 //! Integer row operations with unimodular change of basis.
-use crate::{Error, Int, Rational as Q, Result, invalid, runtime::Workspace};
+use crate::{
+    Error, Int, Rational as Q, Result, invalid,
+    runtime::{Traversal, Workspace},
+};
 use num_integer::Integer;
 use num_traits::{Signed, Zero};
 use std::ops::{Index, IndexMut};
@@ -215,22 +218,39 @@ impl Matrix {
             self[i][k] += d;
         }
     }
+    /// Machine words in row `i`. An update of the row costs at least this many steps.
+    fn words(&self, i: usize) -> usize {
+        self[i].iter().map(|x| 1 + usize::try_from(x.bits() / 64).unwrap_or(usize::MAX - 1)).sum()
+    }
+    /// Subtract `q` times row `j` from row `i` here and in `u`, and charge the words written.
+    fn subtract(
+        &mut self,
+        u: &mut Self,
+        (i, j): (usize, usize),
+        q: &Int,
+        work: &mut Traversal,
+    ) -> Result<()> {
+        let q = -q;
+        for m in [self, u] {
+            m.add(i, j, &q);
+            work.add(m.words(i))?;
+        }
+        Ok(())
+    }
     // Apply the Euclidean algorithm to a column, keeping the same
     // transformation on the identity so callers can recover solutions.
-    fn clear(&mut self, u: &mut Self, i: usize, j: usize) {
+    fn clear(&mut self, u: &mut Self, i: usize, j: usize, work: &mut Traversal) -> Result<()> {
         for k in i + 1..self.rows {
             while !self[k][j].is_zero() {
                 if !self[i][j].is_zero() && self[k][j].is_multiple_of(&self[i][j]) {
-                    let q = -(&self[k][j] / &self[i][j]);
-                    self.add(k, i, &q);
-                    u.add(k, i, &q);
+                    let q = &self[k][j] / &self[i][j];
+                    self.subtract(u, (k, i), &q, work)?;
                     break;
                 }
-                let q = -(&self[i][j] / &self[k][j]);
-                for m in [&mut *self, &mut *u] {
-                    m.add(i, k, &q);
-                    m.swap(i, k);
-                }
+                let q = &self[i][j] / &self[k][j];
+                self.subtract(u, (i, k), &q, work)?;
+                self.swap(i, k);
+                u.swap(i, k);
             }
         }
         if self[i][j].is_negative() {
@@ -238,30 +258,32 @@ impl Matrix {
                 m.add(i, i, &(-2).into());
             }
         }
+        Ok(())
     }
     /// Row Hermite form H and unimodular U with H = U A.
-    pub fn hermite(&self) -> (Self, Self) {
+    pub fn hermite(&self) -> Result<(Self, Self)> {
         let (mut h, mut u) = (self.clone(), Self::identity(self.rows));
+        let mut work = Traversal::default();
         let mut i = 0;
         for j in 0..self.cols {
             if i == self.rows {
                 break;
             }
-            h.clear(&mut u, i, j);
+            h.clear(&mut u, i, j, &mut work)?;
             if h[i][j].is_zero() {
                 continue;
             }
             for k in 0..i {
-                let q = -h[k][j].div_floor(&h[i][j]);
-                h.add(k, i, &q);
-                u.add(k, i, &q);
+                let q = h[k][j].div_floor(&h[i][j]);
+                h.subtract(&mut u, (k, i), &q, &mut work)?;
             }
             i += 1;
         }
-        (h, u)
+        Ok((h, u))
     }
     /// Smith form D with D = U A V. Returns (D, U, V).
-    pub fn smith(&self) -> (Self, Self, Self) {
+    pub fn smith(&self) -> Result<(Self, Self, Self)> {
+        let mut work = Traversal::default();
         let (mut d, mut u, mut vt) =
             (self.clone(), Self::identity(self.rows), Self::identity(self.cols));
         for i in 0..self.rows.min(self.cols) {
@@ -271,10 +293,10 @@ impl Matrix {
             d.swap(i, k);
             u.swap(i, k);
             loop {
-                d.clear(&mut u, i, i);
+                d.clear(&mut u, i, i, &mut work)?;
                 if d[i][i + 1..].iter().any(|x| !x.is_zero()) {
                     let mut t = d.transpose();
-                    t.clear(&mut vt, i, i);
+                    t.clear(&mut vt, i, i, &mut work)?;
                     d = t.transpose();
                     continue;
                 }
@@ -286,7 +308,7 @@ impl Matrix {
                 u.add(i, k, &1.into());
             }
         }
-        (d, u, vt.transpose())
+        Ok((d, u, vt.transpose()))
     }
 
     // H = U A is triangular. Solve H B = det(H) U over the integers,
@@ -295,7 +317,7 @@ impl Matrix {
         if self.rows != self.cols {
             return Err(invalid("expected a square matrix"));
         }
-        let (h, mut inverse) = self.hermite();
+        let (h, mut inverse) = self.hermite()?;
         let n = self.rows;
         let mut den: Int = (0..n).map(|i| &h[i][i]).product();
         if den.is_zero() {
@@ -325,12 +347,11 @@ impl Matrix {
     }
 
     /// Columns span the full integer kernel, including non-primitive inputs.
-    #[must_use]
-    pub fn kernel(&self) -> Self {
-        let (h, mut u) = self.transpose().hermite();
+    pub fn kernel(&self) -> Result<Self> {
+        let (h, mut u) = self.transpose().hermite()?;
         let rank = (0..h.rows).take_while(|&i| h[i].iter().any(|x| !x.is_zero())).count();
         let free = u.data.split_off(rank * h.rows);
-        Self { rows: h.rows - rank, cols: h.rows, data: free }.transpose()
+        Ok(Self { rows: h.rows - rank, cols: h.rows, data: free }.transpose())
     }
 
     /// Return a particular integral solution of A x = b when one exists.
@@ -344,7 +365,7 @@ impl Matrix {
         if rhs.len() != self.rows {
             return Err(invalid("wrong right-hand side length"));
         }
-        let (h, mut u) = self.transpose().hermite();
+        let (h, mut u) = self.transpose().hermite()?;
         let mut fixed = Vec::<Int>::with_capacity(self.cols);
         for (i, value) in rhs.iter().enumerate() {
             crate::runtime::check()?;
