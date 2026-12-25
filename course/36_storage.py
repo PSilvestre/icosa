@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
     from diagrams import trace
 
     page = Lesson(36)
-    return ic, mo, page, trace
+    return f, ic, mo, page, trace
 
 
 @app.cell
@@ -41,7 +42,7 @@ def _(mo):
 
 
 @app.cell
-def _(control, ic, mo, trace):
+def _(control, f, ic, mo, trace):
     _k = control.value
     _w = ic.Set("{W[i]:0<=i<4}")
     _reads = ic.Relation("{R[i]->W[i]:0<=i<4}")
@@ -80,7 +81,7 @@ def _(control, ic, mo, trace):
     the cell is reused. `Times.check_reuse` checks the supplied layout.
     Its conclusion depends on listing every read and alias.
     """),
-            _cells.plot().interactive(),
+            f.inspect_plot(_cells.plot()),
         ]
     )
     return (result,)

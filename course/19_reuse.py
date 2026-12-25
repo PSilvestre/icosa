@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(19)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -35,8 +36,9 @@ def _(mo):
     With two buffers the old version can remain intact no matter which
     reader runs first.
 
-    Try writing in place in both orders. The lower row shows the value
-    visible in the shared slot after each event. Red marks a preview that
+    Try writing in place in both orders. The **Slot** row shows the version
+    after each event. The **Preview sees** row shows only the read.
+    Red marks a preview that
     would receive the wrong version. The original data edges alone cannot
     detect this mistake.
     """)
@@ -98,14 +100,14 @@ def _(ic, mo):
     check = candidate.check(ic.Times(clock))
     ```
 
-    Follow the two data edges, then compare the clock times on the right
-    of the second diagram. Donation adds a requirement between the readers.
+    Both data edges start at Decode. Donation adds a requirement between
+    the readers. Compare their order in the trace.
     """)
     return candidate, ports
 
 
 @app.cell
-def _(candidate, control, ic, ports):
+def _(candidate, control, f, ic, ports):
     _problem = ic.Problem(
         ic.Set("{ Decode[]; Preview[]; Tint[] }"),
         [ic.Rule.before(name, read.T) for name, read in ports.items()],
@@ -117,7 +119,7 @@ def _(candidate, control, ic, ports):
     _problem.check(_clock)
     check = candidate.check(ic.Times(_clock))
     assert check.safe == control.value
-    ic.plot(_problem, _clock).interactive()
+    f.inspect_plot(ic.plot(_problem, _clock))
     return (check,)
 
 

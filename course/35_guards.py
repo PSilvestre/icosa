@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
-    from diagrams import trace
 
     page = Lesson(35)
-    return ic, mo, page, trace
+    return f, ic, mo, page
 
 
 @app.cell
@@ -42,7 +42,7 @@ def _(mo):
 
 
 @app.cell
-def _(control, ic, mo, trace):
+def _(control, f, ic, mo):
     result = control.value
     _active = ic.Set("[L]->{ Sample[i]:0<=i<6 and i<L }").bind(L=result)
     _true = ic.Relation("{Keep[i]->Flag[i]:0<=i<6}")
@@ -60,22 +60,26 @@ def _(control, ic, mo, trace):
     )
     ic.Problem(_work, _reads.T).check(_clock)
     _names = {i: name for name, [i] in _calls.points()}
+    _flags = {i for _, [i] in _reads.range().points()}
+    _rows = ""
+    for _i in range(6):
+        _row = f.th(f"i = {_i}")
+        if _i in _flags:
+            _row += f.td("Read") + f.td(_names[_i], "done")
+        else:
+            _row += f.td("Skipped", "off") + f.td("Skipped", "off")
+        _rows += f.row(_row)
     mo.vstack(
         [
-            trace(
-                "Potential and executed work",
-                range(6),
-                [
-                    ("Potential", ["•"] * 6),
-                    ("Flag", ["read" if i < result else None for i in range(6)]),
-                    ("Body", [_names.get(i) for i in range(6)]),
-                ],
-                focus={(2, i) for i in range(result)},
+            f.study(
+                f"Which samples run at L = {result}?",
+                f.table(
+                    "Potential and executed work", ["Sample", "Flag", "Body"], _rows
+                ),
+                f"Predicate reads · {len(_flags)} &nbsp; Active samples · {result} "
+                f"&nbsp; Skipped samples · {6 - result}",
             ),
-            mo.md(f"""
-    **{result} predicate reads** for {result} active samples.
-    The other {6 - result} samples never reach a decision.
-
+            mo.md("""
     `keep.then(replace.T)` matches opposite outcomes for the same key.
     Keep[0] excludes Replace[0]. It says nothing about Replace[1].
     A clock of [i,0] for publishing and [i,1] for the chosen operation

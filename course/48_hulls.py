@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(48)
-    return diagrams, ic, mo, page
+    return diagrams, f, ic, mo, page
 
 
 @app.cell
@@ -74,6 +75,50 @@ def _(diagrams, extra, mo, visits, witness):
                 f"One witness has index **{witness[0][1][0]}**. The hull adds **{len(_e)}** positions."
             ),
         ]
+    )
+
+
+@app.cell
+def _(f, ic):
+    _corners = ic.Set("{P[0,0];P[0,3];P[3,0]}")
+    _box = ic.Set("{P[i,j]:0<=i<=3 and 0<=j<=3}")
+    _triangle = _corners.integer_hull()
+    _candidate = ic.Set("{P[3,3]}")
+    assert _triangle == _box & ic.Set("{P[i,j]:i+j<=3}")
+    assert _candidate <= _box and (_candidate & _triangle).is_empty()
+    _inside = {tuple(p) for _, p in _triangle.points()}
+    _observed = {tuple(p) for _, p in _corners.points()}
+    _marks = [
+        f.rect(49, 39, 183, 183, "#edf1ef", "#122f34", 1.8),
+        '<path d="M49 39V222H232Z" fill="#d4ede3" stroke="#006552" stroke-width="2"/>',
+        f.text(25, 16, "j ↑", "bold"),
+        f.text(264, 246, "i →", "bold"),
+        f.text(251, 44, "(3,3)", "warning", "start"),
+    ]
+    for _k in range(4):
+        _marks.append(f.text(49 + 61 * _k, 246, _k))
+        _marks.append(f.text(25, 227 - 61 * _k, _k))
+    for _, [_i, _j] in _box.points():
+        _x = 49 + 61 * _i
+        _y = 222 - 61 * _j
+        if _i == _j == 3:
+            _marks.append(f.dot(_x, _y, 10, "white", "#a12c16", 2))
+            _marks.append(f.text(_x, _y + 5, "×", "warning"))
+        elif (_i, _j) in _inside:
+            _marks.append(f.dot(_x, _y, 5))
+            if (_i, _j) in _observed:
+                _marks.append(f.dot(_x, _y, 10, "none", "#122f34", 2))
+        else:
+            _marks.append(f.dot(_x, _y, 4, "white", "#425e5e", 1.5))
+    f.study(
+        "Does the hull reach the fourth corner of the box?",
+        f.svg(
+            308, 256, "The square includes (3,3) outside the triangle", "".join(_marks)
+        ),
+        f"Rings mark the three observations. The triangular hull has {_triangle.count()} "
+        f"filled points. The box has {_box.count()} points, including the open circles and ×.",
+        "All three observations satisfy i + j ≤ 3. So does every point in their hull. "
+        "At (3,3), the sum is 6. The box admits it because it bounds each coordinate separately.",
     )
 
 

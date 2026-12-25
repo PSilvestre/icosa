@@ -6,9 +6,9 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(72)
@@ -30,8 +30,8 @@ def _(page):
     sequence.
 
     In a **batch** the next edit addresses the draft produced by the previous
-    edit. Moving the first child after the last produces 1, 2, 0. To recover 0, 1,
-    2 we must select draft children 2, 0, 1. Try leaving out that repair.
+    edit. Moving the first child after the last produces A1, A2, A0. To recover
+    A0, A1, A2 we must select draft children 2, 0, 1. Try leaving out that repair.
     """)
 
 
@@ -69,14 +69,18 @@ def _(control, ic, mo):
 
 @app.cell
 def _(after, before, diagrams):
-    _old = [g.filter.points()[0][1][0] for g in before.groups() if g.path]
-    _result = (
-        [g.filter.points()[0][1][0] for g in after.groups() if g.path]
-        if after is not None
-        else _old
-    )
+    def _operations(schedule):
+        return [
+            f"{name}{i}"
+            for g in schedule.groups()
+            if g.path
+            for name, [i] in g.filter.points()
+        ]
+
+    _old = _operations(before)
+    _result = _operations(after) if after is not None else _old
     diagrams.trace(
-        "Child positions in the sequence",
+        "Which operation occupies each child position?",
         ["[0]", "[1]", "[2]"],
         [
             ("Original", _old),
@@ -120,7 +124,7 @@ def _(page):
 @app.cell
 def _(mo):
     answer = mo.ui.radio(
-        ["[0]", "[1]", "[2]"], label="After moving 0 after 2, which path reaches A[0]?"
+        ["[0]", "[1]", "[2]"], label="After moving A0 after A2, which path reaches A0?"
     )
     expected = "[2]"
     mo.as_html(answer)

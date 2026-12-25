@@ -6,12 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures
     import icosa as ic
     import marimo as mo
+    import schedules
     from classroom import Lesson
 
     page = Lesson(5)
-    return ic, mo, page
+    return figures, ic, mo, page, schedules
 
 
 @app.cell
@@ -35,9 +37,10 @@ def _(mo):
         Y[i] = X[i + d]
     ```
 
-    Use mathematical array indices. A negative address is out of bounds.
-    Each column below follows one loop iteration from its counter to the
-    address it asks for. The red crosses flag reads outside the allocation.
+    Here `X` is a mathematical array with addresses 0 through 5. The loop
+    is pseudocode. Python lists count negative indices from the end, but
+    this model has no rule that turns −1 into 5. Trace each visit to the
+    address it requests.
 
     With a shift of one the last visit asks for `X[6]`. With a shift of
     minus one the first visit asks for `X[-1]`. Predict what happens at
@@ -53,19 +56,13 @@ def _(mo):
 
 
 @app.cell
-def _(control, unsafe):
-    from diagrams import trace as _trace
-
-    _bad = {i for _, [i] in unsafe.points()}
-    _trace(
-        "Read requested by each visit",
-        [f"A[{i}]" for i in range(6)],
-        [
-            ("Address", [f"X[{i + control.value}]" for i in range(6)]),
-            ("In bounds", ["×" if i in _bad else "yes" for i in range(6)]),
-        ],
-        errors={(r, i) for i in _bad for r in range(2)},
-    )
+def _(allocated, control, pattern, schedules, visits):
+    _d = control.value
+    _requests = {}
+    for _shift in (_d, -_d if _d else -1):
+        _pairs = pattern.bind(d=_shift).restrict(visits).pairs()
+        _requests[_shift] = {i: j for (_, [i]), (_, [j]) in _pairs}
+    schedules.bounds(_d, _requests, allocated)
 
 
 @app.cell
@@ -84,11 +81,12 @@ def _(mo):
 def _(control, ic, mo):
     visits = ic.Set("{ A[i] : 0 <= i < 6 }")
     allocated = ic.Set("{ X[j] : 0 <= j < 6 }")
-    reads = ic.Relation("[d] -> { A[i] -> X[i+d] }").bind(d=control.value)
+    pattern = ic.Relation("[d] -> { A[i] -> X[i+d] }")
+    reads = pattern.bind(d=control.value)
     outside = reads.image(visits) - allocated
     unsafe = reads.preimage(outside) & visits
     mo.show_code()
-    return outside, reads, unsafe, visits
+    return allocated, outside, pattern, reads, unsafe, visits
 
 
 @app.cell
@@ -102,14 +100,15 @@ def _(control, mo, outside, unsafe):
         f"The loop reaches {_names} outside the array." if _bad else "Every read fits."
     )
     mo.md(f"""
-    **{_result}** The arrows show the requested indices before any bounds
-    check. Negative indices never wrap here.
+    **{_result}** The notebook’s full relation shows every requested address before
+    any bounds check. Its axis extends to the last request, even if that
+    request lies outside the allocation.
     """)
 
 
 @app.cell
-def _(reads, visits):
-    reads.plot(domain=visits).interactive()
+def _(figures, reads, visits):
+    figures.inspect_plot(reads.plot(domain=visits))
 
 
 @app.cell

@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(18)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -122,15 +123,47 @@ def _(mo, photo_mib, storage):
     ```
 
     Peak live storage is **{storage.peak_bytes >> 20} MiB** in
-    **{len(storage.capacities)} slots**. The red dot marks the first peak.
-    Each blue bar lasts through the final read of a photo. When the bar
-    ends, the next decode can reuse that slot.
+    **{len(storage.capacities)} slots**. Each bar starts at a decode and
+    lasts through the final read of a photo. When the bar ends, the next
+    decode can reuse that slot.
     """)
 
 
 @app.cell
-def _(ic, plan, storage):
-    ic.plot(plan, storage).interactive()
+def _(f, photo_mib, storage):
+    _events = [(name, i) for step in storage.steps for (name, [i]), _ in step]
+    _times = {event: t for t, event in enumerate(_events)}
+    _mib = [0] * len(_events)
+    _marks = []
+    for _i in range(4):
+        _start = _times["Decode", _i]
+        _end = _times["Resize", _i]
+        _y = 34 + 30 * _i
+        _marks.append(f.text(53, _y + 15, f"Photo {_i}", "", "end"))
+        _marks.append(
+            f.rect(64 + 36 * _start, _y, 36 * (_end - _start + 1) - 4, 20, "#006552")
+        )
+        for _t in range(_start, _end + 1):
+            _mib[_t] += photo_mib
+    assert max(_mib) << 20 == storage.peak_bytes
+    _peak = _mib.index(max(_mib))
+    _marks.append(f.text(53, 175, "MiB", "bold", "end"))
+    for _t, (_op, _i) in enumerate(_events):
+        _x = 80 + 36 * _t
+        _marks.append(f.text(_x, 18, f"{_op[0]}{_i}"))
+        _marks.append(f.text(_x, 175, _mib[_t], "warning" if _t == _peak else ""))
+    _marks.append(f.dot(80 + 36 * _peak, 187, 4, "#a12c16"))
+    f.study(
+        "When do the most buffers coexist?",
+        f.svg(352, 196, "Photo lifetimes and live MiB by event", "".join(_marks)),
+        f"The dot marks the first peak. {_events[_peak][0]} {_events[_peak][1]} "
+        f"brings live storage to <b>{_mib[_peak]} MiB</b>.",
+    )
+
+
+@app.cell
+def _(f, ic, plan, storage):
+    f.inspect_plot(ic.plot(plan, storage))
 
 
 @app.cell

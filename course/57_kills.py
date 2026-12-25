@@ -6,9 +6,9 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(57)
@@ -73,8 +73,8 @@ def _(diagrams, mode, sources):
         sources[0] if sources else "invalid",
     ]
     diagrams.trace(
-        "A cross means the cell has no live value",
-        ["Init", "Erase", "New", "Reader source"],
+        "× means no live value. Read gives the reader’s source.",
+        ["Init", "Erase", "New", "Read"],
         [("X", _life)],
         errors={(0, i) for i, x in enumerate(_life) if x in ("×", "invalid")},
     )

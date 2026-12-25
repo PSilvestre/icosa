@@ -6,13 +6,15 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
+    import systems
     from classroom import Lesson
     from diagrams import trace
 
     page = Lesson(33)
-    return ic, mo, page, trace
+    return f, ic, mo, page, systems, trace
 
 
 @app.cell
@@ -43,7 +45,7 @@ def _(mo):
 
 
 @app.cell
-def _(control, ic, mo, trace):
+def _(control, f, mo, systems, trace):
     from models import fit as _fit
 
     _cap = 16 * control.value
@@ -67,7 +69,12 @@ def _(control, ic, mo, trace):
         else "Even one vector at N = 4 exceeds the budget."
     )
     _views = [
-        trace("Bytes in use", range(1, 5), _rows, errors=_over),
+        trace(
+            "Bytes in use by input size",
+            [f"N = {n}" for n in range(1, 5)],
+            _rows,
+            errors=_over,
+        ),
         mo.md(f"""
     **{_cap} bytes available.** The smallest reservation found is {_reserved} bytes.
     {_msg}
@@ -81,7 +88,15 @@ def _(control, ic, mo, trace):
     """),
     ]
     if result:
-        _views.append(_clock.plot({"N": 4}).interactive())
+        _views.append(
+            f.study(
+                "When does the next write get a free slot?",
+                systems.allocation("Checked clock at N = 4", _clock.bind(N=4), 64),
+                "Read left to right. W writes a vector and R reads it. "
+                "The highlighted pair shows when vector 0 occupies its slot.",
+            )
+        )
+        _views.append(f.inspect_plot(_clock.plot({"N": 4})))
     mo.vstack(_views)
     return (result,)
 

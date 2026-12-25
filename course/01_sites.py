@@ -6,12 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
+    import foundations
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(1)
-    return ic, mo, page
+    return f, foundations, ic, mo, page
 
 
 @app.cell
@@ -37,7 +39,8 @@ def _(mo):
 
     At four columns, row 1 contains `A[1,0]` through `A[1,3]`. There is no
     `A[1,4]`. Predict which new addresses appear
-    when the width grows to five. In the photo below the last column is green.
+    when the width grows to five. Follow the three new pixels from the right
+    of the photo to the top of the plot.
     """)
 
 
@@ -49,15 +52,11 @@ def _(mo):
 
 
 @app.cell
-def _(columns):
-    from diagrams import trace as _trace
-
-    _trace(
-        "Pixel positions in the photo",
-        range(columns),
-        [(f"Row {i}", [f"{i},{j}" for j in range(columns)]) for i in range(3)],
-        focus={(i, columns - 1) for i in range(3)},
-    )
+def _(columns, foundations, ic, visits):
+    _wider = ic.Set(f"{{ A[i,j] : 0 <= i < 3 and 0 <= j < {columns + 1} }}")
+    _added = _wider - visits
+    assert _added.count() == 3
+    foundations.pixels(visits, _added)
 
 
 @app.cell
@@ -96,9 +95,7 @@ def _(columns, mo, total, visits):
     assert total == 3 * columns
     mo.md(f"""
     Python inserts `{columns}` into the string and turns each doubled brace
-    into a single brace. Each dot stands for one execution of the loop body.
-    The plot uses coordinate order. Read `i` horizontally and `j` vertically,
-    even though a photo viewer normally draws rows from top to bottom.
+    into a single brace. Each filled dot stands for one execution of the loop body.
 
     **3 × {columns} = {total} visits.** Each new column adds three dots.
     The set tells us which visits occur. We can still choose their order.
@@ -106,8 +103,8 @@ def _(columns, mo, total, visits):
 
 
 @app.cell
-def _(visits):
-    visits.plot().interactive()
+def _(f, visits):
+    f.inspect_plot(visits.plot())
 
 
 @app.cell

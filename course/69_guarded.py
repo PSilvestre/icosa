@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(69)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -59,16 +59,26 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(base, cost, diagrams, total):
-    _values = [
-        (name, [q.evaluate([i]) for i in range(8)])
-        for name, q in [("Base", base), ("Extra", cost), ("Total", total)]
-    ]
-    diagrams.trace(
-        "Exact charges by position. Blank cells have no value.",
-        range(8),
-        _values,
-        focus={(2, i) for i in range(8) if total.evaluate([i]) is not None},
+def _(base, cost, f, total):
+    _rows = []
+    for _i in range(8):
+        _cells = f.th(_i)
+        for _charge in (base, cost, total):
+            _value = _charge.evaluate([_i])
+            if _value is None:
+                _cells += f.td("", "off")
+            elif _value == 0:
+                _cells += f.td("0", "done focus")
+            else:
+                _cells += f.td(_value, "now" if _charge is total else "")
+        _rows.append(f.row(_cells))
+    f.study(
+        "Which positions have a total charge?",
+        f.table(
+            "Exact charges by position", ["i", "Base", "Extra", "Total"], "".join(_rows)
+        )
+        + f.key(("Blank · undefined", "off"), ("0 · explicitly free", "done focus")),
+        "A blank contribution leaves the total undefined. An explicit zero keeps the base cost.",
     )
 
 

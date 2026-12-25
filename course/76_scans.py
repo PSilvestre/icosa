@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(76)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -70,19 +70,35 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(diagrams, indices, lanes, n):
-    diagrams.trace(
+def _(f, indices, lanes, n):
+    _shared = lanes[2] & lanes[3]
+    _panels = []
+    for _start in (0, 6):
+        _xs = range(_start, 6 if _start == 0 else n + 1)
+        _rows = []
+        for _label, _hits in [
+            ("Step 2", lanes[2]),
+            ("Step 3", lanes[3]),
+            ("Call", indices),
+        ]:
+            _cells = []
+            for _i in _xs:
+                _marked = _label == "Call" and _i in _shared
+                _cells.append(
+                    f.td("●", "now" if _marked else "")
+                    if _i in _hits
+                    else f.td("", "idle")
+                )
+            _rows.append(f.row(f.th(_label) + "".join(_cells)))
+        _title = f"Samples {_xs[0]}–{_xs[-1]}"
+        _panels.append(
+            f.panel(_title, f.table(_title, ["", *_xs], "".join(_rows), "pipeline"))
+        )
+    f.study(
         "One call per index, even where ranges overlap",
-        range(n + 1),
-        [
-            (label, ["●" if i in hits else None for i in range(n + 1)])
-            for label, hits in [
-                ("Step 2", lanes[2]),
-                ("Step 3", lanes[3]),
-                ("Call", indices),
-            ]
-        ],
-        focus={(2, i) for i in lanes[2] & lanes[3]},
+        f.pair(*_panels),
+        f"At {', '.join(map(str, sorted(_shared)))} both ranges request the same call. "
+        f"The scan makes {len(indices)} calls in total.",
     )
 
 

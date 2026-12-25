@@ -1,194 +1,110 @@
-"""SVG grids, lattice points and relation diagrams for executable chapters."""
+"""Small tables, lattice points and relation diagrams for executable chapters."""
 
 from collections import Counter
 from html import escape
+from math import ceil
 
-import marimo as mo
+import figures as f
 
 
-def trace(caption, columns, rows, *, focus=(), errors=(), ticks=None):
-    """Draw a labelled grid. None leaves a gap. Coordinates are (row, column)."""
+def trace(caption, columns, rows, *, focus=(), errors=(), ticks=None, step=None):
+    """Align values by column. On small screens repeat the labels for wide traces."""
     columns = list(columns)
-    rows = [(label, list(values)) for label, values in rows]
-    labels = [str(x) for x in columns]
-    labels.extend(str(v) for _, row in rows for v in row if v is not None)
-    width = max(50, 16 + 9 * max(map(len, labels)))
-    margin = 24 + 9 * max(len(str(label)) for label, _ in rows)
-    size = margin + width * len(columns)
-    height = 32 + 38 * len(rows)
-    parts = [
-        f'<svg role="img" aria-label="{escape(caption)}" viewBox="0 0 {size} {height}" '
-        f'style="width:{size}px;min-width:{int(size * 0.82)}px;max-width:100%;'
-        'font:14px system-ui;font-variant-numeric:tabular-nums" '
-        'text-anchor="middle" fill="currentColor">'
-    ]
-
-    def text(x, y, value, anchor="middle"):
-        parts.append(
-            f'<text x="{x}" y="{y}" text-anchor="{anchor}">{escape(str(value))}</text>'
-        )
-
-    for col, title in enumerate(columns):
-        text(margin + width * (col + 0.5), 19, title)
-    for i, (label, values) in enumerate(rows):
-        y = 30 + 38 * i
-        text(margin - 12, y + 21, label, "end")
+    rows = [(str(name), list(values)) for name, values in rows]
+    for label, values in rows:
         if len(values) != len(columns):
             raise ValueError(f"{label} needs one value per column")
-        for j, value in enumerate(values):
-            x = margin + width * j
-            if (i, j) in errors:
-                color = "#b63d20"
-            elif (i, j) in focus:
-                color = "#09766e"
-            else:
-                color = None
-            if ticks and (i, j) in ticks:
-                parts.append(f'<g data-step="{ticks[i, j]}">')
-            if color:
-                fill = f'fill="{color}"'
-            else:
-                fill = f'fill-opacity="{0.09 if value is not None else 0.02}"'
-            parts.append(
-                f'<rect x="{x + 2}" y="{y}" width="{width - 4}" height="33" rx="3" {fill}/>'
-            )
-            if value is not None:
-                if color:
-                    parts.append('<g fill="white">')
-                text(x + width / 2, y + 21, value)
-                if color:
-                    parts.append("</g>")
-            if ticks and (i, j) in ticks:
-                parts.append("</g>")
-    parts.append("</svg>")
-    if ticks:
-        return _playback(caption, "".join(parts), height, Counter(ticks.values()))
-    return mo.vstack(
-        [
-            mo.md(f"**{caption}**"),
-            mo.Html('<div style="overflow-x:auto">' + "".join(parts) + "</div>"),
-        ]
-    )
-
-
-def _activity(counts):
-    last = max(counts)
-    if max(counts.values()) == 1:
-        return ""
-    width = 32 * (last + 1)
-    parts = [
-        f'<svg role="img" aria-label="Active operations per step" width="{width}" '
-        f'height="145" viewBox="0 0 {width} 145" font-size="13" text-anchor="middle" fill="currentColor">'
+    size = len(columns)
+    margin = max(len(label) for label, _ in rows) * 8 + 12
+    widths = [
+        max(2, len(str(label)), *(len(str(v[j])) for _, v in rows if v[j] is not None))
+        for j, label in enumerate(columns)
     ]
-    for step in range(last + 1):
-        x = step * 32 + 16
-        h = counts[step] * 84 / max(counts.values())
-        parts.append(
-            f'<g data-step="{step}"><rect x="{x - 13}" y="{112 - h}" width="26" '
-            f'height="{h}" rx="3" fill-opacity=".09"/>'
-            f'<text x="{x}" y="{125 - h}">{counts[step]}</text></g>'
-            f'<text x="{x}" y="133">{step}</text>'
+    blocks = min(size, ceil(sum(9 * w + 6 for w in widths) / max(100, 278 - margin)))
+
+    def cell(i, j, value, time):
+        point = i, j
+        if point in errors:
+            cls = "bad"
+        elif ticks and point in ticks:
+            cls = f.state(ticks[point], time)
+        elif point in focus:
+            cls = "now"
+        else:
+            cls = "idle" if value is None else ""
+        return f.td(escape(str(value)) if value is not None else "", cls)
+
+    def grid(start, end, time):
+        labels = ["", *(escape(str(x)) for x in columns[start:end])]
+        body = "".join(
+            f.row(
+                f.th(escape(name))
+                + "".join(cell(i, j, values[j], time) for j in range(start, end))
+            )
+            for i, (name, values) in enumerate(rows)
         )
-    parts.append("</svg>")
-    return "<div><b>Active operations per step</b><br>" + "".join(parts) + "</div>"
+        return f.table(caption, labels, body, "trace")
 
+    def draw(time):
+        full = grid(0, size, time)
+        if blocks <= 1:
+            return full
+        narrow = "".join(
+            grid(k * size // blocks, (k + 1) * size // blocks, time)
+            for k in range(blocks)
+        )
+        return f'<div class="full">{full}</div><div class="compact">{narrow}</div>'
 
-def _playback(caption, svg, height, counts):
-    activity = _activity(counts)
-    controls = f"""
-    <!doctype html>
-    <style>
-    body {{font:14px system-ui;color:#172135;background:white;margin:0}}
-    header {{display:flex;align-items:center;gap:12px;padding:12px 0}}
-    input {{min-width:40px;flex:1;accent-color:#09766e}}
-    button {{color:inherit;background:white;border:1px solid #879799;border-radius:4px;
-             font:inherit;padding:5px 12px}}
-    .now rect {{fill:#09766e;fill-opacity:1}}
-    .now text {{fill:white}}
-    .past rect {{fill:#09766e;fill-opacity:.16}}
-    main {{display:flex;align-items:center;gap:12px 40px;flex-wrap:wrap}}
-    main div {{max-width:100%;overflow-x:auto}}
-    </style>
-    <strong>{escape(caption)}</strong>
-    <header>
-      <button>Play</button>
-      <input type="range" min="0" max="{max(counts)}" value="0" aria-label="Time step">
-      <output aria-live="polite"></output>
-    </header>
-    <main><div>{svg}</div>{activity}</main>"""
-    script = """
-    <script>
-    if (window.frameElement) {
-        new ResizeObserver(([entry]) => {
-            window.frameElement.style.height = Math.ceil(entry.contentRect.height) + "px";
-        }).observe(document.body);
-    }
-    const slider = document.querySelector("input");
-    const play = document.querySelector("button");
-    let timer;
-    function stop() {
-        clearInterval(timer);
-        timer = null;
-        play.textContent = "Play";
-    }
-    function draw() {
-        const t = slider.valueAsNumber;
-        document.querySelector("output").textContent = "Step " + t + " / " + slider.max;
-        for (const cell of document.querySelectorAll("[data-step]")) {
-            cell.classList.toggle("now", Number(cell.dataset.step) === t);
-            cell.classList.toggle("past", Number(cell.dataset.step) < t);
-        }
-        if (t === Number(slider.max)) stop();
-    }
-    slider.oninput = () => { stop(); draw(); };
-    play.onclick = () => {
-        if (timer) return stop();
-        if (slider.value === slider.max) slider.value = 0;
-        play.textContent = "Pause";
-        draw();
-        timer = setInterval(() => { slider.stepUp(); draw(); }, 750);
-    };
-    draw();
-    </script>"""
-    return mo.iframe(controls + script, height=f"{height + 105}px")
+    title = escape(caption)
+    if not ticks:
+        return f.study(title, draw(None))
+    active = Counter(ticks.values())
+    counts = [active[i] for i in range(max(active) + 1)]
+    frames = []
+    for t, count in enumerate(counts):
+        body = draw(t)
+        if max(counts) > 1:
+            body += f.panel("Active operations per step", f.bars(counts, t))
+        labels = f.key(("Done", "done"), ("Active", "now"), ("Waiting", "idle"))
+        frames.append((body + labels, f"Step {t} · {count} active", ""))
+    return f.study(
+        title, "", step=len(counts) // 2 if step is None else step, frames=frames
+    )
 
 
 def _picture(caption, width, height, marks):
-    title = escape(caption)
-    return mo.Html(
-        f'<div style="overflow-x:auto"><svg role="img" aria-label="{title}" '
-        f'viewBox="0 0 {width} {height}" font-size="14" font-family="system-ui" '
-        'style="max-width:100%;font:14px system-ui" text-anchor="middle" '
-        f'fill="currentColor"><title>{title}</title>{"".join(marks)}</svg></div>'
-    )
+    content = f.svg(width, height, caption, "".join(marks))
+    return f.study(escape(caption), content)
 
 
-def lattice(caption, xs, ys, points, *, axes=("i", "j"), removed=(), project=False):
+def lattice(
+    caption, xs, ys, points, *, axes=("i", "j"), removed=(), project=False, ringed=()
+):
     """Mark included points, counterexamples and optional vertical projections."""
     xs, ys = list(xs), list(ys)
     points, removed = set(points), set(removed)
-    step = min(49, 525 // max(len(xs), len(ys)))
+    step = min(44, 228 // max(1, len(xs) - 1), 300 // max(1, len(ys) - 1))
     top = 43
     floor = top + (len(ys) - 1) * step
-    width = 112 + step * (len(xs) - 1)
+    width = 89 + step * (len(xs) - 1)
     marks = [
-        f'<text x="26" y="18">{escape(axes[1])}</text>',
-        f'<text x="{width - 18}" y="{floor + 28}">{escape(axes[0])}</text>',
+        f.text(18, 18, axes[1] + " ↑", "bold"),
+        f.text(width - 14, floor + 32, axes[0] + " →", "bold"),
     ]
     for j, y in enumerate(reversed(ys)):
         v = top + j * step
-        marks.append(f'<text x="26" y="{v + 5}">{y}</text>')
+        marks.append(f'<text x="18" y="{v + 5}">{y}</text>')
         marks.append(
-            f'<path d="M47 {v}H{width - 36}" stroke="currentColor" opacity=".16"/>'
+            f'<path d="M35 {v}H{width - 22}" stroke="currentColor" opacity=".16"/>'
         )
     for i, x in enumerate(xs):
-        u = 60 + i * step
+        u = 47 + i * step
         marks.append(
             f'<path d="M{u} 30V{floor + 11}" stroke="currentColor" opacity=".16"/>'
         )
         if project and any(px == x for px, _ in points):
             marks.append(
-                f'<rect x="{u - 13}" y="{floor + 15}" width="26" height="23" rx="4" fill="#08786a"/>'
+                f'<rect x="{u - 10}" y="{floor + 15}" width="21" height="23" rx="4" fill="#08786a"/>'
             )
             ink = "white"
         else:
@@ -201,6 +117,10 @@ def lattice(caption, xs, ys, points, *, axes=("i", "j"), removed=(), project=Fal
                     f'<path d="M{u - 5} {v - 5}l10 10m-10 0l10 -10" stroke="#cf502e" stroke-width="3"/>'
                 )
             elif (x, y) in points:
+                if (x, y) in ringed:
+                    marks.append(
+                        f'<circle cx="{u}" cy="{v}" r="10" stroke="#122f34" fill="none" stroke-width="2"/>'
+                    )
                 marks.append(
                     f'<circle cx="{u}" cy="{v}" r="6" fill="#08786a"><title>({x}, {y})</title></circle>'
                 )
@@ -211,13 +131,13 @@ def lattice(caption, xs, ys, points, *, axes=("i", "j"), removed=(), project=Fal
 
 def arrows(caption, columns, links, *, start=None):
     """Draw consecutive relations, highlighting every path from one chosen input."""
-    width = 556
+    width = 308
     height = 52 + 39 * max(len(items) for _, items in columns)
     marks = []
     active = {start} if start is not None else set(columns[0][1])
     previous = {}
     for i, (title, items) in enumerate(columns):
-        x = 68 + i * (width - 136) // (len(columns) - 1)
+        x = 34 + i * (width - 68) // (len(columns) - 1)
         marks.append(f'<text x="{x}" y="20" font-weight="600">{escape(title)}</text>')
         positions = {
             item: (x, 36 + (height - 36) * (2 * j + 1) // (2 * len(items)))
@@ -233,14 +153,14 @@ def arrows(caption, columns, links, *, start=None):
                     reached.add(b)
                 opacity = 1 if a in active else 0.22
                 marks.append(
-                    f'<g opacity="{opacity}" stroke="{color}" stroke-width="2" fill="none">'
-                    f'<path d="M{u + 50} {v}C{u + 94} {v} {x - 94} {w} {x - 53} {w}m-7 -4l7 4 -7 4"/></g>'
+                    f'<g opacity="{opacity}" stroke="{color}" stroke-width="{2.5 if a in active else 1}" fill="none">'
+                    f'<path d="M{u + 29} {v}C{u + 60} {v} {x - 60} {w} {x - 32} {w}m-7 -4l7 4 -7 4"/></g>'
                 )
             active = reached
         for item, (u, v) in positions.items():
             color = "#08786a" if item in active else "currentColor"
             marks.append(
-                f'<rect x="{u - 50}" y="{v - 14}" width="100" height="28" rx="6" fill="{color}" fill-opacity=".09" stroke="{color}"/>'
+                f'<rect x="{u - 29}" y="{v - 14}" width="58" height="28" rx="6" fill="{color}" fill-opacity=".09" stroke="{color}"/>'
             )
             marks.append(f'<text x="{u}" y="{v + 5}">{escape(str(item))}</text>')
         previous = positions

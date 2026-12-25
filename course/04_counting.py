@@ -6,12 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
+    import foundations
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(4)
-    return ic, mo, page
+    return f, foundations, ic, mo, page
 
 
 @app.cell
@@ -41,7 +43,9 @@ def _(mo):
     ```
 
     Read each entry as the number of comparisons completed so far in this
-    scan. The green row is exactly the work added by the newest photograph.
+    scan. In the table, photo index i runs down the rows. In the plot it
+    runs across the page, with j increasing upward. Follow the green row
+    to the rightmost column.
     """)
 
 
@@ -53,21 +57,8 @@ def _(mo):
 
 
 @app.cell
-def _(n):
-    from diagrams import trace as _trace
-
-    _trace(
-        "Comparison number in row order",
-        range(n),
-        [
-            (
-                f"Photo {i}",
-                [i * (i + 1) // 2 + j + 1 if j <= i else None for j in range(n)],
-            )
-            for i in range(n)
-        ],
-        focus={(n - 1, j) for j in range(n)},
-    )
+def _(foundations, n, pairs):
+    foundations.gallery(pairs.bind(N=n), n)
 
 
 @app.cell
@@ -110,8 +101,8 @@ def _(comparisons, control, mo, pairs):
 
 
 @app.cell
-def _(n, pairs):
-    pairs.plot({"N": n}).interactive()
+def _(f, n, pairs):
+    f.inspect_plot(pairs.plot({"N": n}))
 
 
 @app.cell

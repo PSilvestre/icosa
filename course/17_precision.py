@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(17)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -111,8 +112,8 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(domain, result):
-    result.plot(domain=domain).interactive()
+def _(domain, f, result):
+    f.inspect_plot(result.plot(domain=domain))
 
 
 @app.cell

@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(26)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -37,8 +38,9 @@ def _(mo):
     Dividing this address by four leaves the bank number as the remainder.
 
     Without padding, the four addresses are 0, 4, 8 and 12. All four
-    threads ask the same bank for different words. Each mark below
-    represents one request. Find a pitch that gives every bank one request.
+    threads ask the same bank for different words. Each entry below
+    gives the requested word address. Red marks contention. Find a
+    pitch that gives every bank one request.
     """)
 
 
@@ -52,29 +54,33 @@ def _(mo):
 
 
 @app.cell
-def _(pitch, placement):
+def _(loads, pitch, placement):
     from diagrams import trace as _trace
 
     _requests = {(i, b) for (_, [i, _]), (_, [b]) in placement.pairs()}
+    _conflicts = {(i, b) for i, b in _requests if loads[b] > 1}
+    _busy = {(4, b) for b, count in enumerate(loads) if count > 1}
     _trace(
-        "Which bank serves each thread?",
+        f"{max(loads)}-way contention" if _busy else "One request per bank",
         [f"Bank {b}" for b in range(4)],
         [
             (f"Row {i}", [i * pitch if (i, b) in _requests else None for b in range(4)])
             for i in range(4)
-        ],
-        focus=_requests,
+        ]
+        + [("Requests", loads)],
+        focus=_requests - _conflicts,
+        errors=_conflicts | _busy,
     )
 
 
 @app.cell
-def _(control, ic, mo):
+def _(control, f, ic, mo):
     pitch = 4 + control.value
     column = ic.Set("{ Cell[i,0] : 0<=i<4 }")
     address = ic.Relation(f"{{ Cell[i,j] -> Word[{pitch}*i+j] }}")
     bank = ic.Relation("{ Word[w] -> Bank[w%4] }")
     placement = address.then(bank).restrict(source=column)
-    mo.show_code(placement.plot(domain=column).interactive(), position="above")
+    mo.show_code(f.inspect_plot(placement.plot(domain=column)), position="above")
     return address, column, pitch, placement
 
 
@@ -94,6 +100,7 @@ def _(address, column, ic, mo, pitch, placement):
     The bank index repeats every `4 / gcd(pitch, 4)` rows.
     This is a simplified model of distinct addresses with no broadcast.
     """)
+    return (loads,)
 
 
 @app.cell

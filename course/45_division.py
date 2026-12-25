@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(45)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -31,39 +31,77 @@ def _(page):
 
     Adjacent intervals touch, with exactly one endpoint included. They partition
     the integers. Thus a unique q exists, namely the floor of i/s. The remainder
-    is the distance from the left endpoint. Track the column for −1 while changing
-    the width.
+    is the distance from the left endpoint. Find −1 in the table. Read its tile
+    above and its lane on the left. Change the width and follow the same pixel.
     """)
 
 
 @app.cell
 def _(mo):
-    control = mo.ui.slider(2, 4, step=1, value=3, show_value=True, label="Tile width s")
+    control = mo.ui.slider(2, 4, step=1, value=4, show_value=True, label="Tile width s")
     mo.as_html(control)
     return (control,)
 
 
 @app.cell
+def _(control, mo):
+    _limit = 2 * control.value
+    pixel = mo.ui.slider(
+        -_limit, _limit - 1, step=1, value=-1, show_value=True, label="Pixel"
+    )
+    mo.as_html(pixel)
+    return (pixel,)
+
+
+@app.cell
 def _(control, ic, mo):
     s = control.value
-    address = ic.Relation(f"{{ X[i]->T[floor(i/{s}),i%{s}]:-4<=i<=4 }}")
-    bounds = ic.Relation(f"{{ X[i]->T[q,r]:-4<=i<=4 and i={s}q+r and 0<=r<{s} }}")
+    window = f"{-2 * s}<=i<{2 * s}"
+    address = ic.Relation(f"{{ X[i]->T[floor(i/{s}),i%{s}]:{window} }}")
+    bounds = ic.Relation(f"{{ X[i]->T[q,r]:{window} and i={s}q+r and 0<=r<{s} }}")
     assert address == bounds
     assert address.is_injective() and address.is_single_valued()
     slots = {i: (q, r) for (_, [i]), (_, [q, r]) in address.pairs()}
     mo.show_code()
-    return i, slots
+    return address, s, slots
 
 
 @app.cell
-def _(diagrams, i, slots):
-    _xs = range(-4, 5)
-    diagrams.trace(
-        "Quotient and nonnegative remainder",
-        _xs,
-        [("Tile", [slots[i][0] for i in _xs]), ("Lane", [slots[i][1] for i in _xs])],
-        focus={(0, 3), (1, 3)},
+def _(f, pixel, s, slots):
+    _x = pixel.value
+    _q, _r = slots[_x]
+    _pixels = {slot: i for i, slot in slots.items()}
+    _tiles = range(-2, 2)
+    _rows = []
+    for _lane in range(s):
+        _cells = f.th(_lane)
+        for _tile in _tiles:
+            _i = _pixels[_tile, _lane]
+            _style = "done" if _tile == _q or _lane == _r else ""
+            _cells += f.td(f.minus(_i), "now" if _i == _x else _style)
+        _rows.append(f.row(_cells))
+    _table = f.table(
+        "Pixel by tile and lane",
+        ["Lane ↓", *(f"Tile {f.minus(t)}" for t in _tiles)],
+        "".join(_rows),
     )
+    f.study(
+        "Which tile and lane hold this pixel?",
+        f'<div class="bounded">{_table}</div>'
+        + f.key(
+            (f"Tile {f.minus(_q)} · lane {_r}", "now"), ("Same tile or lane", "done")
+        ),
+        f"Tile width s = {s}. Each cell is a pixel index. Floor division rounds down. "
+        f"Pixel {f.minus(_x)} belongs to tile {f.minus(_q)} and lane {_r}. "
+        f"<b>{s} × ({f.minus(_q)}) + {_r} = {f.minus(_x)}.</b>",
+        f"Why can’t tile 0 use lane {s}? Lanes run from 0 to {s - 1}. "
+        f"Pixel {s} starts tile 1 at lane 0.",
+    )
+
+
+@app.cell
+def _(address, f):
+    f.inspect_plot(address.plot())
 
 
 @app.cell

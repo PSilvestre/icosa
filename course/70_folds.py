@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(70)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -29,7 +29,7 @@ def _(page):
     costs N + 4 where its guard holds. They tie at N = 4. Change the start-up cost
     and predict the first strict win.
 
-    The diagrams have one column per size. Ties highlight both plans. A blank
+    The table has one column per size. Ties highlight both plans. A blank
     means a candidate is unavailable.
     """)
 
@@ -62,28 +62,32 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(best, costs, diagrams, mo, scalar, vector):
-    _rows = [
-        (name, [f.evaluate([i]) for i in range(1, 9)])
-        for name, f in [("Scalar", scalar), ("Vector", vector), ("Best", best)]
-    ]
-    mo.vstack(
-        [
-            diagrams.trace(
-                "Ticks per call at each input size",
-                range(1, 9),
-                _rows,
-                focus={
-                    (r, j)
-                    for r in range(2)
-                    for j in range(8)
-                    if _rows[r][1][j] == costs[j]
-                },
-            ),
-            mo.md(
-                f"The worst cost with per-size dispatch is **{best.maximum()} ticks**."
-            ),
-        ]
+def _(best, costs, f, scalar, vector):
+    _rows = []
+    for _label, _plan in [("Scalar", scalar), ("Vector", vector)]:
+        _cells = f.th(_label)
+        for _i, _minimum in enumerate(costs, 1):
+            _price = _plan.evaluate([_i])
+            if _price is None:
+                _cells += f.td("", "off")
+            else:
+                _cells += f.td(_price, "now" if _price == _minimum else "")
+        _rows.append(f.row(_cells))
+    _worst = best.maximum()
+    _rows.append(
+        f.row(
+            f.th("Best")
+            + "".join(f.td(cost, "focus" if cost == _worst else "") for cost in costs)
+        )
+    )
+    f.study(
+        "Which plans have the lowest cost at each size?",
+        f.table("Ticks per call", ["N", *range(1, 9)], "".join(_rows), "pipeline")
+        + f.key(
+            ("Winner", "now"), ("Unavailable", "off"), ("Worst of the best", "focus")
+        ),
+        f"At N = 8 the best available plan takes {_worst} ticks. "
+        "This is the worst cost with per-size dispatch.",
     )
 
 

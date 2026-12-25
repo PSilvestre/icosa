@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(12)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -35,7 +36,7 @@ def _(mo):
     A **partial order** records the promises that hold no matter which
     worker finishes first.
 
-    Read the matrix from row to column. A mark means the row operation
+    Read each matrix from row to column. A mark means the row operation
     must precede the column operation. D and R abbreviate decode and resize.
     Remove the order between photos. Which marks disappear together?
     """)
@@ -51,46 +52,72 @@ def _(mo):
 
 
 @app.cell
-def _(order):
-    from diagrams import trace as _trace
-
+def _(branches, f, selected):
     _names = ["D0", "R0", "D1", "R1"]
-    _index = {
-        (op, i): 2 * i + phase
-        for i in range(2)
-        for phase, op in enumerate(["Decode", "Resize"])
-    }
-    _pairs = {(_index[a, i], _index[b, j]) for (a, [i]), (b, [j]) in order.pairs()}
-    _trace(
-        "Guaranteed order",
-        _names,
-        [
-            (name, ["→" if (r, c) in _pairs else None for c in range(4)])
-            for r, name in enumerate(_names)
-        ],
-        focus=_pairs,
+    _panels = []
+    for _title, _schedule in branches.items():
+        _pairs = {
+            (f"{a[0]}{i}", f"{b[0]}{j}"): i != j
+            for (a, [i]), (b, [j]) in _schedule.order().pairs()
+        }
+        _rows = ""
+        for _source in _names:
+            _row = f.th(_source)
+            for _target in _names:
+                _link = (_source, _target)
+                if _link not in _pairs:
+                    _row += f.td("", "idle")
+                elif _pairs[_link]:
+                    _row += f.td("→", "done focus")
+                else:
+                    _row += f.td("→", "done")
+            _rows += f.row(_row)
+        _panels.append(
+            f.panel(
+                _title + (" · selected" if _title == selected else ""),
+                f.table(_title + " guarantees", ["", *_names], _rows),
+                f"{len(_pairs)} guaranteed pairs",
+            )
+        )
+    f.study(
+        "Which pairs does sequencing add?",
+        f.pair(*_panels),
+        "A row operation must precede every column operation it points to. "
+        "The four boxed arrows cross from photo 0 to photo 1.",
+        "Both matrices require D0 → R0 and D1 → R1. Only the sequence requires R0 → D1.",
     )
 
 
 @app.cell
-def _(control, ic):
+def _(ic):
     _photos = [ic.Set(f"{{ Decode[{i}]; Resize[{i}] }}") for i in range(2)]
     _sites = ic.Set("{ Decode[i] : 0 <= i < 2; Resize[i] : 0 <= i < 2 }")
     _read = ic.Relation("{ Decode[i] -> Resize[i] }").restrict(_sites, _sites)
     _problem = ic.Problem(_sites, _read)
     _clock = ic.Relation("{ Decode[i] -> [i,0]; Resize[i] -> [i,1] }").restrict(_sites)
     _root = ic.Schedule.from_map(_problem, _clock)
-    schedule = _root.edit([ic.Edit.split(_photos, unordered=control.value)])
-    order = schedule.order()
-    _problem.check_order(order)
-    _problem.check(schedule.map())
     _across = _photos[0].product(_photos[1])
-    assert order == (_read if control.value else _read | _across)
-    return order, schedule
+    branches = {}
+    for _title, _free in (("Sequence", False), ("Unordered", True)):
+        _schedule = _root.edit([ic.Edit.split(_photos, unordered=_free)])
+        _order = _schedule.order()
+        _problem.check_order(_order)
+        _problem.check(_schedule.map())
+        assert _order == (_read if _free else _read | _across)
+        branches[_title] = _schedule
+    return (branches,)
 
 
 @app.cell
-def _(mo, order):
+def _(branches, control):
+    selected = "Unordered" if control.value else "Sequence"
+    schedule = branches[selected]
+    order = schedule.order()
+    return order, schedule, selected
+
+
+@app.cell
+def _(mo, order, selected):
     mo.md(f"""
     A *split* groups the operations of a schedule into branches. Each filter
     in `photos` selects both operations on one photo.
@@ -103,15 +130,15 @@ def _(mo, order):
     A sequence puts **every** operation of the first branch before the second.
     Unordered branches retain only the order inside each photo.
 
-    The arrows show the **{len(order.pairs())} guaranteed pairs** from `schedule.order()`.
+    **{selected} branches.** `schedule.order()` returns **{len(order.pairs())} guaranteed pairs**.
     A pair missing in both directions is incomparable. A single trace from
     `schedule.map()` can still choose one direction.
     """)
 
 
 @app.cell
-def _(order):
-    order.plot().interactive()
+def _(f, order):
+    f.inspect_plot(order.plot())
 
 
 @app.cell
@@ -139,11 +166,11 @@ def _(page):
 
 
 @app.cell
-def _(ic, mo, schedule):
+def _(ic, mo, schedule, selected):
     _pair = ic.Relation("{ Resize[0] -> Decode[1] }")
     answer = mo.ui.radio(
         ["Required", "Allowed but optional", "Forbidden"],
-        label="What does this schedule say about running Resize[0] before Decode[1]?",
+        label=f"{selected} branches. Can Resize[0] run before Decode[1]?",
     )
     expected = "Required" if schedule.guarantees(_pair) else "Allowed but optional"
     mo.as_html(answer)

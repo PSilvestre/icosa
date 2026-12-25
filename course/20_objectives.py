@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(20)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -48,15 +49,22 @@ def _(mo):
 
 
 @app.cell
-def _(plan):
-    from diagrams import trace as _trace
-
+def _(control, f, plan):
     _selected = plan.observations["preview"].gap
-    _trace(
-        "Gap for each possible banner position",
-        range(4),
-        [("To first", range(4)), ("To last", reversed(range(4)))],
-        focus={(0, _selected), (1, _selected)},
+    _first = "Reveal" if control.value else "Preview"
+    _rows = []
+    for _goal, _position in [("Preview", 0), ("Reveal", 3)]:
+        _tier = 1 if _goal == _first else 2
+        _cells = "".join(
+            f.td(abs(t - _position), "now" if t == _selected else "") for t in range(4)
+        )
+        _rows.append(f.row(f.th(f"{_goal} · tier {_tier}") + _cells))
+    f.study(
+        f"{_first} has first priority",
+        f.table("Gaps in steps", ["Banner at", *range(4)], "".join(_rows), "order"),
+        f"The banner goes at step {_selected}. Each column gives both gaps in steps.",
+        "Changing tier order changes which gap must reach zero. Raising the weight "
+        "in tier 2 only affects ties left by tier 1.",
     )
 
 
@@ -94,8 +102,8 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(plan):
-    plan.plot().interactive()
+def _(f, plan):
+    f.inspect_plot(plan.plot())
 
 
 @app.cell

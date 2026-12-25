@@ -8,11 +8,11 @@ app = marimo.App(width="medium")
 def _():
     import icosa as ic
     import marimo as mo
-    import diagrams
+    import systems
     from classroom import Lesson
 
     page = Lesson(61)
-    return diagrams, ic, mo, page
+    return ic, mo, page, systems
 
 
 @app.cell
@@ -74,18 +74,12 @@ def _(control, ic, mo):
         assert table[i, j] == max(values[i : j + 1])
     assert len(table) == n * (n + 1) // 2
     mo.show_code()
-    return n, table
+    return table, values
 
 
 @app.cell
-def _(diagrams, n, table):
-    diagrams.trace(
-        "Interval maxima by left endpoint i and right endpoint j",
-        range(n),
-        [(f"i={i}", [table.get((i, j)) for j in range(n)]) for i in range(n)],
-        focus={(i, j) for i, j in table if j - i == 1},
-        ticks={(i, j): j - i for i, j in table},
-    )
+def _(systems, table, values):
+    systems.maxima(values, table)
 
 
 @app.cell
@@ -93,8 +87,9 @@ def _(mo):
     mo.md(r"""
     ## Read the table as a proof
 
-    The main diagonal gives the input. Green cells cover two numbers. M[0,2]
-    combines M[1,2] = 8 and M[0,1] = 3. Their shared element X[1] counts twice,
+    The main diagonal gives the input at step zero. At each step t, the
+    active diagonal covers intervals of length t + 1. M[0,2] combines
+    M[1,2] = 8 and M[0,1] = 3. Their shared element X[1] appears twice,
     which is harmless because max(x,x) = x.
 
     Every read crosses from width j − i − 1 to width j − i. Induction on width

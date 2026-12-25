@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(64)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -60,18 +60,29 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(diagrams, k, pairs, step):
+def _(f, k, pairs, step):
     _swap = {a: b for (a, _), (b, _) in step.pairs()}
     _walk = {a: [a] for a in _swap}
     for _t in range(8):
         for _row in _walk.values():
             _row.append(_swap[_row[-1]])
     assert all(_walk[a][k] == b for (a, _), (b, _) in pairs.pairs())
-    diagrams.trace(
-        "Buffer holding the result after each swap",
-        range(9),
-        [("From " + a, _walk[a]) for a in "AB"],
-        focus={(0, k), (1, k)},
+    _rows = "".join(
+        f.row(
+            f.th(a)
+            + "".join(f.td(value, f.state(t, k)) for t, value in enumerate(_walk[a]))
+        )
+        for a in "AB"
+    )
+    f.study(
+        "Where does each starting buffer lead?",
+        f.table("Buffer after each swap", ["Start", *range(9)], _rows, "pipeline"),
+        f"Step {k} of 8. From A we reach {_walk['A'][k]}. From B we reach {_walk['B'][k]}. "
+        + (
+            "The next column shows one more swap."
+            if k < 8
+            else "Both buffers are back at the start."
+        ),
     )
 
 

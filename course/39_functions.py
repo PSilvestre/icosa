@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
+    import foundations
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(39)
-    return diagrams, ic, mo, page
+    return f, foundations, ic, mo, page
 
 
 @app.cell
@@ -30,7 +31,8 @@ def _(page):
     input set when every input also has at least one image.
 
     Route input i to bin i modulo three. Add a second arrow from input 1. Before
-    you do, find two inputs with a shared destination.
+    you do, find two inputs with a shared destination. Compare with a second
+    device that sends i to 3 − i and disconnects input 3. Which bin is empty?
     """)
 
 
@@ -53,23 +55,37 @@ def _(control, ic, mo):
     assert unique == route.T.is_single_valued()
     assert not unique and onto
     mo.show_code()
-    return onto, route, single, unique
+    return route, single
 
 
 @app.cell
-def _(diagrams, mo, onto, route, single, unique):
-    _edges = [(i, b) for (_, [i]), (_, [b]) in route.pairs()]
-    mo.vstack(
-        [
-            diagrams.arrows(
-                "Routing into bins",
-                [("Inputs", range(4)), ("Bins", range(3))],
-                [_edges],
+def _(f, foundations, ic, route, single):
+    _full = ic.Relation("{I[i]->B[3-i]:0<=i<4}")
+    _short = _full.restrict(ic.Set("{I[i]:i<3}"))
+    assert _short.is_injective() and _short.is_single_valued()
+    assert _full.range() - _short.range() == ic.Set("{B[0]}")
+
+    def _view(label, relation, bins):
+        _edges = {(i, b) for (_, [i]), (_, [b]) in relation.pairs()}
+        return foundations.mapping(label, ("I", range(4)), ("B", range(bins)), _edges)
+
+    f.study(
+        "Which bins have two incoming arrows? Which have none?",
+        f.pair(
+            f.panel(
+                "Collision · input modulo three",
+                _view("Two arrows into bin zero", route, 3),
+                "Inputs 0 and 3 share B[0]. All three bins receive an arrow.",
             ),
-            mo.md(
-                f"Single-valued **{single}** · injective **{unique}** · onto **{onto}**"
+            f.panel(
+                "Missing route · remove input 3",
+                _view("No arrow into bin zero", _short, 4),
+                "Only I[3] could reach B[0]. Its removal leaves the bin empty.",
             ),
-        ]
+        ),
+        f"Modulo routing is {'single-valued' if single else 'no longer single-valued'}, "
+        "onto and non-injective. The restricted route stays single-valued and injective "
+        "but loses coverage of the original target.",
     )
 
 

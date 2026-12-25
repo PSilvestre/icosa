@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import foundations
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(49)
-    return diagrams, ic, mo, page
+    return foundations, ic, mo, page
 
 
 @app.cell
@@ -47,33 +47,19 @@ def _(mo):
 @app.cell
 def _(control, ic, mo):
     s = control.value
-    graph = ic.Relation(f"{{Pixel[i]->Group[floor(i/{s})]:0<=i<=8}}")
+    graph = ic.Relation(f"{{Pixel[i]->Group[floor(i/{s})]:{-s - 1}<=i<=8}}")
     q = {i: j for (_, [i]), (_, [j]) in graph.pairs()}
+    negative = graph.T.image(ic.Set("{Group[-1]}"))
+    assert negative == ic.Set(f"{{Pixel[i]:{-s}<=i<0}}")
     assert graph.is_single_valued()
-    assert all(q[i + s] == q[i] + 1 for i in range(9 - s))
+    assert all(q[i + s] == q[i] + 1 for i in range(-s - 1, 9 - s))
     mo.show_code()
-    return i, q
+    return negative, q, s
 
 
 @app.cell
-def _(diagrams, i, mo, q):
-    mo.vstack(
-        [
-            diagrams.lattice(
-                "One height per pixel",
-                range(9),
-                range(5),
-                set(q.items()),
-                axes=("i", "q"),
-            ),
-            diagrams.trace(
-                "Change since the preceding pixel",
-                range(9),
-                [("Jump", [None] + [q[i] - q[i - 1] for i in range(1, 9)])],
-                focus={(0, i) for i in range(1, 9) if q[i] != q[i - 1]},
-            ),
-        ]
-    )
+def _(foundations, negative, q, s):
+    foundations.stairs(s, q, {i for _, [i] in negative.points()})
 
 
 @app.cell

@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(25)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -36,10 +37,10 @@ def _(mo):
     within each block t, starting at zero. With B threads per block, index
     `B*b + t` skips the earlier blocks and adds the local position.
 
-    The rows below are blocks and the columns are local thread numbers.
-    A green entry names the element that thread doubles. Crosses are
-    threads that launch but must skip the store. Compare block sizes
-    four and five.
+    Rows are blocks and columns are local thread numbers. First read
+    the index each lane computes. Then apply the guard. Crosses mark
+    threads that launch but must skip the store. Compare block sizes four
+    and five.
     """)
 
 
@@ -51,25 +52,34 @@ def _(mo):
 
 
 @app.cell
-def _(active, blocks, threads):
-    from diagrams import trace as _trace
-
+def _(active, blocks, f, lanes, threads):
     _outputs = {tuple(p): j for (_, p), (_, [j]) in active.pairs()}
-    _idle = {(b, t) for b in range(blocks) for t in range(threads)} - _outputs.keys()
-    _trace(
-        "Destination of each launched thread",
-        range(threads),
-        [
-            (f"Block {b}", [_outputs.get((b, t), "×") for t in range(threads)])
-            for b in range(blocks)
-        ],
-        focus=_outputs,
-        errors=_idle,
+
+    def _grid(title, guarded):
+        rows = []
+        for b in range(blocks):
+            cells = []
+            for t in range(threads):
+                if (b, t) in _outputs:
+                    cells.append(f.td(_outputs[b, t], "now" if guarded else "done"))
+                else:
+                    cells.append(f.td("×" if guarded else b * threads + t, "bad"))
+            rows.append(f.row(f.th(b) + "".join(cells)))
+        return f.panel(title, f.table(title, ["b ↓", *range(threads)], "".join(rows)))
+
+    f.study(
+        "Which threads pass the store guard?",
+        f.pair(
+            _grid(f"{lanes.count()} launched lanes", False),
+            _grid(f"{len(_outputs)} lanes that store", True),
+        ),
+        "A launched lane stores only when its index is below 10. "
+        f"The guard excludes {lanes.count() - len(_outputs)} lanes.",
     )
 
 
 @app.cell
-def _(control, ic, mo):
+def _(control, f, ic, mo):
     threads = control.value
     blocks = (10 + threads - 1) // threads
     lanes = ic.Set(f"{{ Lane[b,t] : 0<=b<{blocks} and 0<=t<{threads} }}")
@@ -77,7 +87,7 @@ def _(control, ic, mo):
     active = mapping.restrict(source=lanes)
     assert active.is_injective() and active.is_single_valued()
     assert active.range() == ic.Set("{ X[i] : 0<=i<10 }")
-    mo.show_code(active.plot(domain=lanes).interactive(), position="above")
+    mo.show_code(f.inspect_plot(active.plot(domain=lanes)), position="above")
     return active, blocks, lanes, threads
 
 
@@ -93,7 +103,6 @@ def _(active, blocks, lanes, mo, threads):
     mo.md(
         f"""
     **{blocks} blocks × {threads} threads** gives {idle.count()} idle threads.
-    The source rows with image size zero are the ones rejected by the guard.
     The index map is injective, so each output has a unique writer.
     We assume separate input and output buffers.
     """

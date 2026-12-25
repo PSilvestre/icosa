@@ -6,13 +6,15 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
+    import systems
     from classroom import Lesson
     from diagrams import trace
 
     page = Lesson(34)
-    return ic, mo, page, trace
+    return f, ic, mo, page, systems, trace
 
 
 @app.cell
@@ -42,8 +44,9 @@ def _(mo):
 
 
 @app.cell
-def _(control, ic, mo, trace):
+def _(control, f, ic, mo, systems, trace):
     import json as _json
+
     from models import fusion as _fusion
 
     _spec = _fusion(control.value)
@@ -65,11 +68,29 @@ def _(control, ic, mo, trace):
         ic.Set(_spec["problem"]["domain"]), ic.Relation("{W[i]->R[i]}")
     )
     _clock = ic.Relation(_best["candidate"]["source"]["schedule_map"])
+    _initial = ic.Relation(_seed["source"]["schedule_map"])
+    _problem.check(_initial)
     _problem.check(_clock)
-    _rows = [("Seed", [128, 112]), ("Best", [_peak, int(_best["excess"])])]
+    _baseline = _report["initial"]
+    _rows = [
+        ("Seed", [int(_baseline["scores"][0]), int(_baseline["excess"])]),
+        ("Best", [_peak, int(_best["excess"])]),
+    ]
     _trials = [t["change"]["kind"] for t in _report["trials"]]
     mo.vstack(
         [
+            f.study(
+                "How many writes wait for a read?",
+                f.pair(
+                    systems.allocation("Seed", _initial, 16),
+                    systems.allocation("Best", _clock, 16),
+                ),
+                "Read each order left to right, then continue on the next event row. "
+                "The boxes mark peak live bytes. Follow write W0 and its last read R0.",
+                "Reading each value immediately releases its 16 bytes before the next write."
+                if result
+                else "With zero proposals the best order is the seed. All eight values coexist at W7.",
+            ),
             trace(
                 "Storage cost in bytes",
                 ["Peak", "Excess"],
@@ -91,7 +112,7 @@ def _(control, ic, mo, trace):
     certify a global optimum. Here one live value gives an independent
     16-byte lower bound.
     """),
-            _clock.plot().interactive(),
+            f.inspect_plot(_clock.plot()),
         ]
     )
     return (result,)

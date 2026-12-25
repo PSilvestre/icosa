@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(7)
-    return ic, mo, page
+    return figures, ic, mo, page
 
 
 @app.cell
@@ -60,7 +61,7 @@ def _(slot):
 
     _trace(
         "Snapshot under two execution orders",
-        ["First", "Second", "Third", "Snapshot"],
+        ["1", "2", "3", "Result"],
         [
             ("Original", ["W 10", "Read", "W 20", 10]),
             ("Swapped", ["W 10", "W 20", "Read", 10 if slot else 20]),
@@ -106,15 +107,38 @@ def _(facts, mo, slot):
     assert facts.war.pairs() == ([(("Read", []), ("Last", []))] if slot == 0 else [])
     assert facts.waw.pairs() == ([(("First", []), ("Last", []))] if slot == 0 else [])
     mo.md(f"""
-    **Last writes X[{slot}].** The solid blue arrow shows which write
-    supplies `Read[]`. Give `Last[]` its own slot. The dashed orange
-    and dotted purple arrows disappear. Which value still flows to `Read[]`?
+    **Last writes X[{slot}].** The flow edge stays in both layouts.
+    Give `Last[]` its own slot and follow the other two edges.
+    Which of them disappear?
     """)
 
 
 @app.cell
-def _(facts):
-    facts.plot().interactive()
+def _(facts, figures):
+    _rows = ""
+    for _kind, _relation in (
+        ("Flow", facts.raw),
+        ("Anti", facts.war),
+        ("Output", facts.waw),
+    ):
+        _links = [f"{a} → {b}" for (a, _), (b, _) in _relation.pairs()]
+        _rows += figures.row(
+            figures.th(_kind)
+            + figures.td(
+                ", ".join(_links) if _links else "None", "done" if _links else "off"
+            )
+        )
+    figures.study(
+        "Which operations must stay in order?",
+        figures.table(
+            "Required order by dependence", ["Dependence", "Earlier → later"], _rows
+        ),
+    )
+
+
+@app.cell
+def _(facts, figures):
+    figures.inspect_plot(facts.plot())
 
 
 @app.cell

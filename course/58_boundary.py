@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
+    import figures
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(58)
-    return diagrams, ic, mo, page
+    return diagrams, figures, ic, mo, page
 
 
 @app.cell
@@ -79,6 +80,46 @@ def _(mo):
     because nothing overwrites it. A does not survive. If B were optional, A could
     supply the final version on the path where B skips its store.
 
+    Now let the caller observe four cells. A writes all four, then B
+    overwrites just the even cells. Follow the surviving A writes across
+    the boundary.
+    """)
+
+
+@app.cell
+def _(figures, ic):
+    _clock = ic.Relation("{A[i]->[0,i]:0<=i<4; B[i]->[1,i]:i=0 or i=2}")
+    _writes = ic.Relation("{A[i]->X[i]:0<=i<4; B[i]->X[i]:i=0 or i=2}")
+    _cells = ic.Set("{X[i]:0<=i<4}")
+    _access = ic.Accesses(must_writes=_writes, exit=_cells)
+    _visible = _access.analyze(_clock.domain(), ic.Times(_clock)).live_out
+    assert _visible == ic.Relation("{A[i]->X[i]:i=1 or i=3; B[i]->X[i]:i=0 or i=2}")
+    _last = {i: name for (name, _), (_, [i]) in _visible.pairs()}
+    _stores = {(name, i) for (name, _), (_, [i]) in _writes.pairs()}
+    _rows = ""
+    for _i in range(4):
+        _line = figures.th(f"X[{_i}]")
+        for _writer in ("A", "B"):
+            if (_writer, _i) in _stores:
+                _wins = _last[_i] == _writer
+                _line += figures.td(f"{_writer}[{_i}]", "done focus" if _wins else "")
+            else:
+                _line += figures.td("—", "off")
+        _line += figures.td(f"→ {_last[_i]}[{_i}]", "done")
+        _rows += figures.row(_line)
+    figures.study(
+        "Who supplies each output?",
+        figures.table(
+            "Final writer per cell", ["Cell", "First", "Later", "Exit"], _rows
+        ),
+        "The boxed store supplies the caller. A dash means no later write to this cell.",
+        "A[1] and A[3] survive. The later writes touch other cells.",
+    )
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
     An entry declaration supplies a value when needed. It cannot force every read
     to use that value. A local write before R could replace it. Likewise an exit
     declaration identifies a location, not the particular statement that must

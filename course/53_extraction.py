@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(53)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -35,9 +35,9 @@ def _(page):
     i. Add the condition on i+j. This describes exactly when the body executes.
     The original loop visits those instances in increasing [i,j] order.
 
-    Assume square arrays of side N and distinct storage. Green dots mark executed
-    assignments. Crosses are visits that reached the test and skipped the
-    assignment. Predict whether any read can run past the last column.
+    Assume square arrays of side N and distinct storage. Follow a dot in the
+    assignments grid to the two addresses it reads in the same row of X.
+    Predict whether any read can run past the last column.
     """)
 
 
@@ -60,26 +60,43 @@ def _(control, ic, mo):
     assert body.count() == sum((i + j) % 2 == 0 for i in range(1, n) for j in range(i))
     assert writes.range().count() == body.count()
     mo.show_code()
-    return body, n, reads, test, writes
+    return allocated, body, n, reads, test, writes
 
 
 @app.cell
-def _(body, diagrams, mo, n, reads, test, writes):
+def _(allocated, body, f, n, reads, test, writes):
     _active = {tuple(p) for _, p in body.points()}
     _skip = {tuple(p) for _, p in (test - body).points()}
-    mo.vstack(
-        [
-            diagrams.lattice(
-                "The branch cuts holes in the triangular domain",
-                range(n),
-                range(n),
-                _active,
-                removed=_skip,
-            ),
-            mo.md(
-                f"**{body.count()} assignments** issue **{reads.wrap().count()} reads** and **{writes.range().count()} writes**."
-            ),
-        ]
+    _requested = {tuple(p) for _, p in reads.range().points()}
+    _slots = {tuple(p) for _, p in allocated.points()}
+
+    def _grid(title, points, skipped):
+        rows = ""
+        for i in range(n):
+            cells = f.th(i)
+            for j in range(n + 1):
+                if (i, j) in points:
+                    cells += f.td("●", "done")
+                elif (i, j) in skipped:
+                    cells += f.td("×", "bad")
+                else:
+                    cells += f.td("", "idle" if (i, j) in _slots else "off")
+            rows += f.row(cells)
+        return f.panel(title, f.table(title, ["i ↓", *range(n + 1)], rows, "photo"))
+
+    f.study(
+        "Do both reads fit in X?",
+        f.pair(
+            _grid("Assignments S[i,j]", _active, _skip),
+            _grid("Addresses read in X[i,j]", _requested, set()),
+        )
+        + f.key(
+            ("● Executed or read", "done"), ("× Skipped", "bad"), ("Outside X", "off")
+        ),
+        f"Column j increases to the right. X ends at column {n - 1}. "
+        f"The striped column {n} is outside the allocation.",
+        f"Assignments · {body.count()} &nbsp; Reads · {reads.wrap().count()} "
+        f"&nbsp; Writes · {writes.range().count()}. Every read fits.",
     )
 
 

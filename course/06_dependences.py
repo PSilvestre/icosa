@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(6)
-    return ic, mo, page
+    return figures, ic, mo, page
 
 
 @app.cell
@@ -102,16 +103,16 @@ def _(control, ic, mo):
 def _(control, flow, mo, time):
     assert flow.pairs() == [(("W", [control.value - 1]), ("R", []))]
     mo.md(f"""
-    **R runs at time {time}.** The arrow now connects two operations.
-    It goes from the last write before the read to the read itself.
+    **R runs at time {time}.** The last write before the read supplies its value.
+    In the notebook’s full graph an arrow connects these two operations.
     This is a **flow dependence**, also called read after write (RAW).
     Earlier writes to that slot have already been overwritten.
     """)
 
 
 @app.cell
-def _(flow):
-    flow.plot().interactive()
+def _(figures, flow):
+    figures.inspect_plot(flow.plot())
 
 
 @app.cell

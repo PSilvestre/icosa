@@ -61,8 +61,9 @@ def _(Lesson):
     - [Move a producer](72_rewrites.py), [replicate a read](74_expansion.py) and [insert a private store](75_extension.py).
 
     Predict the result, change a control, then try the exercise.
-    In animated grids, press Play or drag the time slider.
-    In linked plots, click an operation to follow it across views.
+    In animated grids, press Play, step forward or back, or drag the slider.
+    The printed book shows one step with its explanation.
+    Open **Inspect the full Icosa graph** and click an operation to follow its connections.
     Escape clears the selection.
     """)
 

@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(52)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -55,13 +55,25 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(cost, count, diagrams, n):
+def _(cost, count, f, n):
     _ns = range(9)
-    diagrams.trace(
-        "One new odd cost at every other length",
-        _ns,
-        [("Visits", [count(N=i) for i in _ns]), ("Cost", [cost(N=i) for i in _ns])],
-        focus={(0, n), (1, n)},
+    _costs = [cost(N=i) for i in _ns]
+    _added = ["–"] + [_costs[i] - _costs[i - 1] for i in range(1, 9)]
+    _rows = ""
+    for _label, _values in (
+        ("Visits", [count(N=i) for i in _ns]),
+        ("Cost", _costs),
+        ("Added", _added),
+    ):
+        _cells = "".join(
+            f.td(v, "now" if i == n else "") for i, v in enumerate(_values)
+        )
+        _rows += f.row(f.th(_label) + _cells)
+    f.study(
+        "How much work does the next position add?",
+        f.table("Visits and work by length", ["N", *_ns], _rows, "pipeline"),
+        "Added compares each length with the previous one. There is no previous length "
+        "at 0. Length 7 adds seven units, and length 8 adds none.",
     )
 
 

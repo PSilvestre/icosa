@@ -6,9 +6,9 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(60)
@@ -62,8 +62,11 @@ def _(control, ic, mo):
 def _(a, bad, clock, diagrams):
     _stamps = {tuple(p): f"{t},{i}" for (_, p), (_, [t, i]) in clock.pairs()}
     _wrong = {tuple(p) for _, (_, p) in bad.pairs()}
+    _key = "Each cell shows t,i. Green marks t = 1."
+    if _wrong:
+        _key += " Red takes priority at targets of reversed edges."
     diagrams.trace(
-        "Each cell shows t,i. Red marks targets of reversed edges.",
+        _key,
         range(4),
         [(f"i={i}", [_stamps[i, j] for j in range(4)]) for i in range(3)],
         focus={(i, j) for i in range(3) for j in range(4) if a * i + j == 1},
@@ -76,8 +79,7 @@ def _(mo):
     mo.md(r"""
     ## Which constraints survive?
 
-    Green marks the slice t = 1, unless an incoming edge is reversed. At a = 0
-    every column ties. The second coordinate i grows by one on each remaining
+    At a = 0 every column ties. The second coordinate i grows by one on each remaining
     edge. It makes the whole order legal, but we cannot run a column in parallel.
 
     At a = 1 every edge advances the first coordinate. Cells at the same t form a

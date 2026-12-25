@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(55)
-    return diagrams, ic, mo, page
+    return diagrams, f, ic, mo, page
 
 
 @app.cell
@@ -102,6 +103,30 @@ def _(mo):
     instances to compare. For several instances we would also need their original
     order.
     """)
+
+
+@app.cell
+def _(f, ic):
+    _owner = ic.Relation("{L[0]->S[]; L[1]->S[]}")
+    _loads = ic.Relation("{L[i]->X[0]:0<=i<2}")
+    _pairs = _owner.T.then(_loads)
+    assert _pairs == ic.Relation("{S[]->X[0]}")
+    _marks = f.text(65, 17, "In phase order", "bold")
+    _marks += f.text(243, 17, "By owner", "bold")
+    for (_, [_i]), (_, [_j]) in sorted(_loads.pairs()):
+        _y = 44 + 48 * _i
+        _marks += f.rect(6, _y - 16, 120, 32, "#d4ede3")
+        _marks += f.text(66, _y + 5, f"L[{_i}] → X[{_j}]")
+        _marks += f.arrow(130, _y, 180, 68)
+    _marks += f.rect(184, 52, 118, 32, "#d4ede3", "#122f34")
+    _marks += f.text(243, 73, "S[] → X[0]", "bold")
+    f.study(
+        "What survives when both reads belong to S?",
+        f.svg(308, 115, "Two tagged reads merge into one statement access", _marks),
+        "L[0] runs before L[1]. Both read X[0]. Projecting through the owner "
+        "gives the same pair twice, and a relation keeps each pair once.",
+        f"{_loads.wrap().count()} tagged uses → {_pairs.wrap().count()} S-to-X pair.",
+    )
 
 
 @app.cell

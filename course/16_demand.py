@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(16)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -66,8 +67,9 @@ def _(needed):
     _chosen = {
         (r, i) for r, name in enumerate(_layers) for i in range(8) if (name, i) in _kept
     }
+    _counts = [sum(name == layer for name, _ in _kept) for layer in _layers]
     _trace(
-        "Required positions, from result to input",
+        "Required positions · " + " → ".join(map(str, _counts)),
         range(8),
         [
             (name, ["●" if (r, i) in _chosen else None for i in range(8)])
@@ -99,7 +101,7 @@ def _(ic, mo):
 
 
 @app.cell
-def _(control, domain, graph, ic):
+def _(control, domain, f, graph, ic):
     _i = control.value
     needed = graph.solve(ic.Set(f"{{ Out[{_i}] }}"))
     _radius = {"Out": 0, "Mid": 1, "X": 2}
@@ -107,7 +109,7 @@ def _(control, domain, graph, ic):
     assert {(name, j) for name, (j,) in needed.points.points()} == {
         (name, j) for name, r in _radius.items() for j in range(8) if abs(j - _i) <= r
     }
-    needed.plot(domain=domain).interactive()
+    f.inspect_plot(needed.plot(domain=domain))
     return (needed,)
 
 

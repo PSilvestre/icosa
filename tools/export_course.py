@@ -54,12 +54,18 @@ def main():
             for path in [
                 COURSE / "classroom.py",
                 COURSE / "diagrams.py",
+                COURSE / "figures.py",
+                COURSE / "foundations.py",
+                COURSE / "schedules.py",
+                COURSE / "systems.py",
+                COURSE / "public" / "figures.css",
                 COURSE / "models.py",
                 COURSE / "playground.py",
                 *(COURSE / "public").glob("*.js"),
             ]:
                 archive.write(path, path.relative_to(COURSE))
         shutil.copy(wheel, output)
+        shutil.copy(COURSE / "public" / "figures.css", output)
         shutil.copy(COURSE / "public" / "farkas.js", output / "farkas.mjs")
         catalog = {"version": version, "wheel": wheel.name, "chapters": render(output)}
         (output / "book.json").write_text(json.dumps(catalog, ensure_ascii=False))

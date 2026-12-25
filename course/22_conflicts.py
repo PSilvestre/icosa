@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(22)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -104,7 +105,7 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(control, ic, problem):
+def _(control, f, ic, problem):
     conflict = problem.diagnose_cycle()
     assert (conflict is not None) == control.value
     if conflict is None:
@@ -116,16 +117,19 @@ def _(control, ic, problem):
         _edges = conflict.witnesses
         assert len(_edges) == 3
         assert all(edge.before == _edges[i - 1].after for i, edge in enumerate(_edges))
-    conflict.plot().interactive()
+    f.inspect_plot(conflict.plot())
     return (conflict,)
 
 
 @app.cell
 def _(conflict, mo):
     if conflict.kind == "cycle":
-        _message = """
-        **A concrete cycle rules out every strict order.** Follow the arrows
-        until you get back to the starting update. Each step must increase
+        _edges = conflict.witnesses
+        _path = [_edges[0].before, *(edge.after for edge in _edges)]
+        _walk = " → ".join(f"U[{i}]" for _, [i] in _path)
+        _message = f"""
+        **A concrete cycle rules out every strict order.** Follow
+        `{_walk}` back to the starting update. Each step must increase
         time, which would place that update before itself.
         """
     else:

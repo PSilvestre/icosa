@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(11)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -44,9 +45,8 @@ def _(mo):
         resize(i)
     ```
 
-    These are alternatives. Compare how long the first photo waits in
-    each. In the trace, D means decode and R means resize. Green follows
-    the same photo through both phases.
+    Compare how long the first photo waits in each loop. In the traces,
+    D means decode and R means resize. The boxes follow photo 0.
     """)
 
 
@@ -58,53 +58,73 @@ def _(mo):
 
 
 @app.cell
-def _(visits):
-    from diagrams import trace as _trace
-
-    _trace(
-        "One event per position in the execution",
-        range(len(visits)),
-        [("Event", [s[0] + s[-2] for s in visits])],
-        focus={(0, i) for i, s in enumerate(visits) if s.endswith("[0]")},
+def _(cases, f, selected):
+    _rows = ""
+    for _name, (_, _visits, _peak) in cases.items():
+        _events = "".join(
+            f.td(event, "done focus" if event in ("D0", "R0") else "")
+            for event in _visits
+        )
+        _gap = _visits.index("R0") - _visits.index("D0") - 1
+        _rows += f.panel(
+            _name + (" · selected" if _name == selected else ""),
+            f.table(_name + " order", list(range(len(_visits))), f.row(_events)),
+            f"{_gap} intervening operations · {_peak} MiB peak",
+        )
+    f.study(
+        "How long does photo 0 wait?",
+        _rows,
+        "Each column is one operation. Each decode holds 128 MiB until its resize finishes.",
+        "Distribution keeps all four decoded photos at once. Fusion needs room for one.",
     )
 
 
 @app.cell
-def _(control, ic):
+def _(ic):
     _sites = ic.Set("{ Decode[i] : 0 <= i < 4; Resize[i] : 0 <= i < 4 }")
     _read = ic.Relation("{ Decode[i] -> Resize[i] }")
-    _problem = ic.Problem(_sites, _read)
-    _distributed = "{ Decode[i] -> [0,i]; Resize[i] -> [1,i] }"
-    _fused = "{ Decode[i] -> [i,0]; Resize[i] -> [i,1] }"
-    clock = ic.Relation(_fused if control.value else _distributed).restrict(_sites)
-    _problem.check(clock)
-    _ordered = sorted(clock.pairs(), key=lambda pair: pair[1][1])
-    visits = [f"{name}[{i}]" for (name, [i]), _ in _ordered]
-    _gaps = [
-        visits.index(f"Resize[{i}]") - visits.index(f"Decode[{i}]") for i in range(4)
-    ]
-    assert _gaps == [1 if control.value else 4] * 4
-    return clock, visits
+    _problem = ic.Problem(_sites, [ic.Rule.before("read", _read)])
+    cases = {}
+    for _name, _rule in (
+        ("Distributed", "{ Decode[i] -> [0,i]; Resize[i] -> [1,i] }"),
+        ("Fused", "{ Decode[i] -> [i,0]; Resize[i] -> [i,1] }"),
+    ):
+        _clock = ic.Relation(_rule).restrict(_sites)
+        _problem.check(_clock)
+        _plan = ic.Schedule.from_map(_problem, _clock).instantiate()
+        _memory = _plan.memory({"Decode": (128 << 20, ["read"])})
+        _peak = _memory.peak_bytes >> 20
+        _ordered = sorted(_clock.pairs(), key=lambda pair: pair[1][1])
+        _visits = [f"{op[0]}{i}" for (op, [i]), _ in _ordered]
+        _gaps = [_visits.index(f"R{i}") - _visits.index(f"D{i}") for i in range(4)]
+        assert _gaps == [1 if _name == "Fused" else 4] * 4
+        assert _peak == (128 if _name == "Fused" else 512)
+        cases[_name] = _clock, _visits, _peak
+    return (cases,)
 
 
 @app.cell
-def _(control, mo, visits):
+def _(cases, control):
+    selected = "Fused" if control.value else "Distributed"
+    clock, visits, _ = cases[selected]
+    return clock, selected, visits
+
+
+@app.cell
+def _(control, mo, selected):
     _order = "i, phase" if control.value else "phase, i"
-    _trace = " → ".join(f"`{visit}`" for visit in visits)
     mo.md(f"""
     Phase 0 decodes and phase 1 resizes. **Distribution** gives each phase
     its own loop over photos. **Fusion** puts both operations inside one loop.
     In both cases `problem.check(clock)` enforces `Decode[i] → Resize[i]`.
 
-    Read the timestamps in `[{_order}]` order. Follow photo 0 along this trace.
-
-    {_trace}
+    **{selected} order.** Read the timestamps in `[{_order}]` order.
     """)
 
 
 @app.cell
-def _(clock):
-    clock.plot().interactive()
+def _(clock, f):
+    f.inspect_plot(clock.plot())
 
 
 @app.cell
@@ -128,12 +148,12 @@ def _(page):
 
 
 @app.cell
-def _(mo, visits):
+def _(mo, selected, visits):
     answer = mo.ui.radio(
         ["0", "1", "2", "3"],
-        label="How many other operations run between Decode[0] and Resize[0]?",
+        label=f"{selected} order. How many operations run between Decode[0] and Resize[0]?",
     )
-    expected = str(visits.index("Resize[0]") - visits.index("Decode[0]") - 1)
+    expected = str(visits.index("R0") - visits.index("D0") - 1)
     mo.as_html(answer)
     return answer, expected
 

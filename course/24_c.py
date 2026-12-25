@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(24)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -70,11 +71,11 @@ def _(widths):
 
 
 @app.cell
-def _(control, ic, mo):
+def _(control, f, ic, mo):
     triangle = ic.Set("[N] -> { Cell[i,j] : 0 <= j <= i < N }").bind(N=control.value)
     by_row = ic.Relation("{ Cell[i,j] -> ByRow[j,i] }")[triangle]
     widths = {i: count for (i,), count in by_row.histogram(1)}
-    mo.show_code(triangle.plot(), position="above")
+    mo.show_code(f.inspect_plot(triangle.plot()), position="above")
     return triangle, widths
 
 

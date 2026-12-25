@@ -6,9 +6,9 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(44)
@@ -86,9 +86,9 @@ def _(mo):
     mo.md(r"""
     ## Check the extremes independently
 
-    The address i + d increases with d. Its minimum is i − r and its maximum is i
-    + r. The two checks i − r ≥ 0 and i + r ≤ 6 give exactly the interval tested
-    by the assertion.
+    The address $i + d$ increases with $d$. It runs from $i - r$ to $i + r$.
+    The two checks $i - r \ge 0$ and $i + r \le 6$ give exactly the interval
+    tested by the assertion.
 
     Projecting the **valid** pairs instead would give centres with at least one
     valid read. At radius two, even centre zero can read offset zero. It still

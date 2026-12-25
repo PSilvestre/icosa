@@ -6,9 +6,9 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(66)
@@ -67,11 +67,12 @@ def _(convex, diagrams, mo, samples, visible):
     mo.vstack(
         [
             diagrams.lattice(
-                "Dots belong to the integer hull. Crosses are added by the affine hull.",
+                "Rings mark observations. Dots form the integer hull. Crosses extend it to the affine hull.",
                 range(5),
                 range(10),
                 _segment,
                 axes=("x", "y"),
+                ringed=_observed,
                 removed=_points(visible) - _segment,
             ),
             mo.md(

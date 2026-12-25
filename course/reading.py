@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import icosa as ic
 from bs4 import BeautifulSoup
-
 from classroom import LESSONS, ORDER, filename
 
 SLUGS = {filename(n): LESSONS[n - 1][0] for n in ORDER}
@@ -22,8 +21,17 @@ def _label(widget):
 
 
 def _illustrations(doc):
+    for element in doc.select("details[data-inspection], style[data-figures]"):
+        element.decompose()
     for frame in doc.select("iframe"):
         contents = _fragment(frame["srcdoc"])
+        study = contents.select_one(".ic-figure")
+        if study:
+            study.select_one(".playback").decompose()
+            for other in study.select("[data-frame][hidden]"):
+                other.decompose()
+            frame.replace_with(study)
+            continue
         charts = contents.select("svg")
         if not charts:
             raise ValueError("A notebook frame needs a printable diagram")
@@ -31,6 +39,8 @@ def _illustrations(doc):
             frame.insert_before(chart)
         frame.decompose()
     for chart in doc.select("svg"):
+        if chart.find_parent(class_="ic-figure"):
+            continue
         chart.attrs.pop("style", None)
         if "width" not in chart.attrs:
             chart["width"] = chart["viewBox"].split()[2]

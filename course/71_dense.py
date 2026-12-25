@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(71)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -29,7 +29,8 @@ def _(page):
     argument for each writer.
 
     Read the matrix one column at a time. A mark identifies a writer supplying
-    that reader. Vary the number of workers and look at the diagonal first.
+    that reader. Follow the boxed column to see how many writers supply
+    R[1]. How many would remain if it read only its matching cell?
     """)
 
 
@@ -62,16 +63,22 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(diagrams, flow, n):
+def _(f, flow, n):
     _links = {(i, j) for (_, [i]), (_, [j]) in flow.pairs()}
-    diagrams.trace(
-        f"{len(_links)} flow pairs. Green marks the {n} matching indices.",
-        [f"R{j}" for j in range(n)],
-        [
-            (f"W{i}", ["●" if (i, j) in _links else None for j in range(n)])
-            for i in range(n)
-        ],
-        focus={(i, i) for i in range(n)},
+    _rows = ""
+    for _i in range(n):
+        _row = f.th(f"W{_i}")
+        for _j in range(n):
+            _mark = "◆" if _i == _j else "●"
+            _row += f.td(
+                _mark if (_i, _j) in _links else "", "done focus" if _j == 1 else ""
+            )
+        _rows += f.row(_row)
+    f.study(
+        "Which writers supply R[1]?",
+        f.table("Writers by reader", ["", *(f"R{j}" for j in range(n))], _rows),
+        f"Both ● and ◆ are flow pairs. The {n} diamonds mark matching indices.",
+        f"R[1] needs all {n} writers. The whole matrix contains {len(_links)} pairs.",
     )
 
 
@@ -93,6 +100,27 @@ def _(mo):
     improvement large dense flows can exhaust a budget. A timeout says nothing
     about whether a particular value has a writer.
     """)
+
+
+@app.cell
+def _(f, ic):
+    _row = ic.Set("{X[i]:0<=i<7}")
+    _written = ic.Set("{X[i]:0<=i<3; X[i]:4<=i<7}")
+    _missing = _row - _written
+    assert _missing == ic.Set("{X[3]}")
+    _holes = {i for _, [i] in _missing.points()}
+    _cells = "".join(
+        f.td("×", "bad focus") if i in _holes else f.td("✓", "done") for i in range(7)
+    )
+    f.study(
+        "What if the writers leave a gap?",
+        f.table("Seven required cells", list(range(7)), f.row(_cells)),
+        "In this separate row of seven cells, ✓ marks a definite store. "
+        "The reader requires all seven cells.",
+        "× X[3] must come from the caller. Taking the hull of the stores "
+        "would fill this gap and hide the missing input.",
+        problem=True,
+    )
 
 
 @app.cell

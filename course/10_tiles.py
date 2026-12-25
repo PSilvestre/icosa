@@ -6,12 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures
     import icosa as ic
     import marimo as mo
+    import schedules
     from classroom import Lesson
 
     page = Lesson(10)
-    return ic, mo, page
+    return figures, ic, mo, page, schedules
 
 
 @app.cell
@@ -103,8 +105,8 @@ def _(b, mo, tiles):
 
 
 @app.cell
-def _(tiles):
-    tiles.plot().interactive()
+def _(figures, tiles):
+    figures.inspect_plot(tiles.plot())
 
 
 @app.cell
@@ -114,41 +116,61 @@ def _(mo):
 
     The example above works because neither tile index ever decreases along
     an edge. Change the stencil so each cell reads both diagonal neighbours
-    in the preceding row. With width two, (0,1) must precede (1,2), while
-    (0,2) must precede (1,1). The left tile needs the right and the right
-    tile needs the left. The original points still admit a row scan.
+    in the preceding row when present. Arrows run from writer to reader.
+    The tile at the arrowhead waits for the tile at its tail. When an
+    internal boundary exists, follow the two arrows that cross it.
+    Can either tile finish first?
 
     Skew the column to `i+j` before dividing it into blocks. Along the two
-    diagonal directions this sum increases by two or stays constant. Neither
-    tile coordinate can go backwards. The compiler can now complete tiles
-    in order. Acyclic points alone were insufficient to justify whole tiles.
+    diagonal directions this sum increases by two or stays constant.
     """)
 
 
 @app.cell
-def _(b, ic, mo, tiles):
+def _(b, diagonals, schedules, skewed, tiles):
+    schedules.tiles(b, tiles, skewed, diagonals)
+
+
+@app.cell
+def _(b, ic, tiles):
     _cells = tiles.domain()
-    _diagonals = ic.Relation("{ A[i,j] -> A[i+1,j+1]; A[i,j] -> A[i+1,j-1] }").restrict(
+    diagonals = ic.Relation("{ A[i,j] -> A[i+1,j+1]; A[i,j] -> A[i+1,j-1] }").restrict(
         _cells, _cells
     )
-    _skewed = ic.Relation(
+    skewed = ic.Relation(
         f"{{ A[i,j] -> Tile[floor(i/{b}),floor((i+j)/{b})] }}"
     ).restrict(_cells)
-    _views = []
-    for _name, _group in [("Square", tiles), ("Skewed", _skewed)]:
+    cycle = None
+    for _name, _group in [("Square", tiles), ("Skewed", skewed)]:
         _blocks = _group.range()
-        _arrows = _group.T.then(_diagonals).then(_group) - _blocks.identity()
+        _arrows = _group.T.then(diagonals).then(_group) - _blocks.identity()
         _problem = ic.Problem(_blocks, _arrows)
         _cycle = _problem.diagnose_cycle()
         assert (_cycle is not None) == (_name == "Square" and b < 4)
         if _cycle is None:
             _clock = ic.Relation("{ Tile[i,j] -> [i,j] }").restrict(_blocks)
             _problem.check(_clock)
-            _view = mo.md("**Checked.** Tile row then tile column respects every edge.")
         else:
-            _view = _cycle.plot().interactive()
-        _views.append(mo.vstack([mo.md(f"**{_name} tiles of width {b}**"), _view]))
-    mo.vstack(_views)
+            cycle = _cycle
+    return cycle, diagonals, skewed
+
+
+@app.cell
+def _(cycle, mo):
+    _result = (
+        "The square tiles form a cycle even though the original points admit a row scan."
+        if cycle is not None
+        else "There is only one square tile, so there is no cycle between tiles."
+    )
+    mo.md(f"""
+    **{_result}** Icosa checks all 16 cells. After skewing, tile row then
+    tile column respects every edge between distinct tiles.
+    """)
+
+
+@app.cell
+def _(cycle, figures):
+    figures.inspect_plot(cycle.plot()) if cycle is not None else None
 
 
 @app.cell

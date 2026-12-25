@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(2)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -56,26 +57,30 @@ def _(mo):
 
 
 @app.cell
-def _(stride, visits):
-    from diagrams import trace as _trace
-
+def _(f, sampled, stride, visits):
     _seen = {tuple(p) for _, p in visits.points()}
-    _cut = {(1, 4)} if 4 % stride == 0 else set()
-    _trace(
-        "Columns reached by the loop",
-        range(9),
-        [
-            (
-                f"Row {i}",
-                [
-                    "●" if (i, j) in _seen else "×" if (i, j) in _cut else None
-                    for j in range(9)
-                ],
-            )
-            for i in range(3)
-        ],
-        focus=_seen,
-        errors=_cut,
+    _cut = {tuple(p) for _, p in (sampled - visits).points()}
+
+    def _cell(i, j):
+        if (i, j) in _cut:
+            return f.td("×", "bad focus")
+        return f.td("●", "done") if (i, j) in _seen else f.td("", "off")
+
+    _rows = "".join(
+        f.row(f.th(i) + "".join(_cell(i, j) for j in range(9))) for i in range(3)
+    )
+    f.study(
+        f"Which pixels survive a stride of {stride}?",
+        f.table("Samples by row and column", ["i ↓", *range(9)], _rows, "photo")
+        + f.key(
+            ("● Sampled", "done"), ("× Rejected", "bad"), ("Skipped column", "off")
+        ),
+        f"The stride reaches {sampled.count()} pixels. "
+        + (
+            "The test rejects A[1,4]."
+            if _cut
+            else "Column 4 is skipped before the test."
+        ),
     )
 
 
@@ -113,8 +118,8 @@ def _(mo, sampled, stride, visits):
 
 
 @app.cell
-def _(visits):
-    visits.plot().interactive()
+def _(f, visits):
+    f.inspect_plot(visits.plot())
 
 
 @app.cell

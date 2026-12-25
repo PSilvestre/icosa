@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(65)
-    return diagrams, ic, mo, page
+    return diagrams, f, ic, mo, page
 
 
 @app.cell
@@ -46,7 +47,7 @@ def _(mo):
 def _(control, ic, mo):
     i = control.value
     blocks = ic.Relation("{X[i]->B[j]:3j<=i<=3j+2}")
-    ((spaces, params, pieces),) = blocks.basic_pieces()
+    ((_spaces, params, pieces),) = blocks.basic_pieces()
     ((locals_, guards),) = pieces
     assert not locals_ and not params
     assert all(test == "ge" for test, _, _ in guards)
@@ -96,6 +97,24 @@ def _(mo):
     dependent tests and retain the guards. A local without a definition is an
     existential witness. Substituting zero for it would change the question.
     """)
+
+
+@app.cell
+def _(f, ic):
+    _a = ic.Set("{A[i]:false}")
+    _b = ic.Set("{B[]}")
+    assert _a.is_empty() and _b.count() == 1
+    f.study(
+        "Does a space with no coordinates have no visits?",
+        f.table(
+            "Visit counts by space",
+            ["Space", "Coordinates", "Visits"],
+            f.row(f.th("A[i]") + f.td("One") + f.td(_a.count(), "off"))
+            + f.row(f.th("B[]") + f.td("None") + f.td(_b.count(), "now")),
+        ),
+        "A[i] has a test that is always false, so no i qualifies. "
+        "B[] needs no coordinate and names one visit.",
+    )
 
 
 @app.cell

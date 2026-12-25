@@ -63,7 +63,7 @@ def _(control, ic, mo, trace):
     mo.vstack(
         [
             trace(
-                "Cycle edges only",
+                f"Cycle edges only · N = {_n}",
                 range(_n),
                 [
                     (f"U[{i}]", [_edges.get((i, j)) for j in range(_n)])

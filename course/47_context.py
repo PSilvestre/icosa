@@ -6,21 +6,21 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(47)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
 def _(page):
     page.intro(r"""
     A caller only passes indices from 0 to 4. Inside the callee a test accepts
-    indices from 0 through 3. Can the generated code safely replace the test by i
-    < 4?
+    indices from 0 through 3. Can the generated code safely replace the test by
+    $i < 4$?
 
     ## State the promise before dropping a bound
 
@@ -56,17 +56,35 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(context, diagrams, extra, original, shortcut):
-    _sets = [context, original & context, shortcut & context]
+def _(context, extra, f, ic, original, shortcut):
+    _window = ic.Set("{X[i]:-1<=i<=4}")
+    _allowed = {i for _, [i] in context.points()}
+    _long = {i for _, [i] in original.points()}
+    _short = {i for _, [i] in (shortcut & _window).points()}
+    _bad = {i for _, [i] in extra.points()}
     _rows = []
-    for _name, _s in zip(["Caller", "Original", "Shorter"], _sets):
-        _points = {i for _, [i] in _s.points()}
-        _rows.append((_name, ["●" if i in _points else None for i in range(-1, 5)]))
-    diagrams.trace(
-        "Behaviour within the caller's promise",
-        range(-1, 5),
-        _rows,
-        errors={(2, i + 1) for _, [i] in extra.points()},
+    for _i in range(-1, 5):
+        _rows.append(
+            f.row(
+                f.th(f.minus(_i))
+                + (f.td("Inside", "done") if _i in _allowed else f.td("Outside", "off"))
+                + f.td("True" if _i in _long else "False")
+                + f.td("True" if _i in _short else "False", "bad" if _i in _bad else "")
+            )
+        )
+    f.study(
+        "Where must the tests agree?",
+        f.table(
+            "Predicate values",
+            ["i", "Promise", "0 ≤ i &lt; 4", "i &lt; 4"],
+            "".join(_rows),
+        ),
+        "At −1 the original test fails and the shorter test passes. The promise "
+        "determines whether that difference matters.",
+        "The caller excludes −1, so the shorter test is safe."
+        if extra.is_empty()
+        else "The caller admits −1. The shorter test is unsafe.",
+        problem=not extra.is_empty(),
     )
 
 

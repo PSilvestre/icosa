@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(68)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -65,21 +65,22 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(diagrams, mo, n, step, window):
-    _points = {(x, i) for _, [i, x] in window.points()}
-    mo.vstack(
-        [
-            diagrams.lattice(
-                "Columns read on each row",
-                range(10),
-                range(4),
-                _points,
-                axes=("x", "i"),
-            ),
-            mo.md(
-                f"Row 0 starts at **{n}** and row 1 starts at **{(n + 2) % 4}**. Both advance by **{step}**."
-            ),
-        ]
+def _(f, n, step, window):
+    _points = {tuple(p) for _, p in window.points()}
+    _rows = []
+    for _i in range(4):
+        _cells = "".join(
+            f.td("●", "done") if (_i, x) in _points else f.td("", "idle")
+            for x in range(10)
+        )
+        _rows.append(f.row(f.th(_i) + _cells))
+    f.study(
+        "Which columns x does each row read?",
+        f.table("Sensor reads", ["i ↓", *range(10)], "".join(_rows), "photo"),
+        "Rows i increase downward and columns x run to the right, "
+        "as in the next chapter’s triangle.",
+        f"Row 0 starts at {n} and row 1 starts at {(n + 2) % 4}. "
+        f"Both advance by {step} columns.",
     )
 
 

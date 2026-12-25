@@ -6,12 +6,16 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures
     import icosa as ic
     import marimo as mo
+    import schedules
     from classroom import Lesson
 
     page = Lesson(9)
-    return ic, mo, page
+    names = ("Row order", "Reverse columns", "Interchange", "Skew + interchange")
+    formulas = ("i,j", "i,-j", "j,i", "i+j,i")
+    return figures, formulas, ic, mo, names, page, schedules
 
 
 @app.cell
@@ -35,49 +39,48 @@ def _(mo):
     An outer loop over increasing columns would visit column 0 first.
 
     The **timestamp** is a pair. Compare its first entries, then compare
-    the second entries only on a tie. The grid below gives the visit number
-    after sorting the nine timestamps. In the notebook, press Play.
-    Compare the two cells above under each traversal.
+    the second entries only on a tie. Each grid shows the visit numbers
+    after sorting all nine timestamps. The arrows point from a writer to
+    a reader. Follow the arrow from P at (0,1) to C at (1,0).
     """)
 
 
 @app.cell
-def _(mo):
-    control = mo.ui.slider(0, 3, step=1, value=0, show_value=True, label="Traversal")
-    _key = "0 · Row order / 1 · Reverse columns / 2 · Interchange / 3 · Skew then interchange"
+def _(mo, names):
+    control = mo.ui.slider(0, 3, step=1, value=2, show_value=True, label="Traversal")
+    _key = " / ".join(f"{i} · {name}" for i, name in enumerate(names))
     mo.vstack([mo.md(_key), control])
     return (control,)
 
 
 @app.cell
-def _(clock):
-    from diagrams import trace as _trace
-
-    _order = sorted(clock.pairs(), key=lambda pair: pair[1][1])
-    _rank = {tuple(p): k for k, ((_, p), _) in enumerate(_order)}
-    _trace(
-        "Visit number by row and column",
-        range(3),
-        [(f"Row {i}", [_rank[i, j] for j in range(3)]) for i in range(3)],
-        ticks=_rank,
-    )
+def _(control, edges, formulas, names, schedules, times):
+    schedules.orders(control.value, names, formulas, times, edges)
 
 
 @app.cell
-def _(control, ic):
+def _(formulas, ic):
     _grid = ic.Set("{ A[i,j] : 0 <= i < 3 and 0 <= j < 3 }")
-    _edges = ic.Relation("{ A[i,j] -> A[i+1,j-1] }").restrict(_grid, _grid)
-    formula = ("i,j", "i,-j", "j,i", "i+j,i")[control.value]
-    clock = ic.Relation(f"{{ A[i,j] -> [{formula}] }}").restrict(_grid)
-    _backward = _edges - clock.lex_less_than(clock)
-    _times = {tuple(p): t for (_, p), (_, t) in clock.pairs()}
-    _source = _times[0, 1]
-    _target = _times[1, 0]
-    delta = [b - a for a, b in zip(_source, _target, strict=True)]
-    assert delta == ([1, -1], [1, 1], [-1, 1], [0, 1])[control.value]
-    assert len(_backward.pairs()) == (4 if delta < [0, 0] else 0)
-    if _backward.is_empty():
-        ic.Problem(_grid, _edges).check(clock)
+    edges = ic.Relation("{ A[i,j] -> A[i+1,j-1] }").restrict(_grid, _grid)
+    traversals = []
+    times = []
+    for _k, _formula in enumerate(formulas):
+        _clock = ic.Relation(f"{{ A[i,j] -> [{_formula}] }}").restrict(_grid)
+        _backward = edges - _clock.lex_less_than(_clock)
+        _times = {tuple(p): t for (_, p), (_, t) in _clock.pairs()}
+        _delta = [b - a for a, b in zip(_times[0, 1], _times[1, 0], strict=True)]
+        assert _delta == ([1, -1], [1, 1], [-1, 1], [0, 1])[_k]
+        assert len(_backward.pairs()) == (4 if _delta < [0, 0] else 0)
+        if _backward.is_empty():
+            ic.Problem(_grid, edges).check(_clock)
+        traversals.append((_clock, _delta, _formula))
+        times.append(_times)
+    return edges, times, traversals
+
+
+@app.cell
+def _(control, traversals):
+    clock, delta, formula = traversals[control.value]
     return clock, delta, formula
 
 
@@ -98,8 +101,8 @@ def _(delta, formula, mo):
 
 
 @app.cell
-def _(clock):
-    clock.plot().interactive()
+def _(clock, figures):
+    figures.inspect_plot(clock.plot())
 
 
 @app.cell
@@ -129,10 +132,10 @@ def _(page):
 
 
 @app.cell
-def _(delta, mo):
+def _(control, delta, mo, names):
     answer = mo.ui.radio(
         ["First coordinate", "Second coordinate", "Neither, this order is illegal"],
-        label="Which coordinate first puts the producer before its consumer?",
+        label=f"In {names[control.value]}, which coordinate first puts P before C?",
     )
     expected = "Neither, this order is illegal"
     if delta[0] > 0:

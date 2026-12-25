@@ -6,12 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
+    import systems
     from classroom import Lesson
 
     page = Lesson(21)
-    return ic, mo, page
+    return f, ic, mo, page, systems
 
 
 @app.cell
@@ -35,9 +37,8 @@ def _(mo):
     step and one resize step, even if the last batch is short.
 
     The **ceiling** of N divided by w counts those batches. Compare
-    neighbouring widths below. A cross marks a wider choice with the
-    same duration as a narrower one. Green marks the first width to
-    reach a new duration.
+    neighbouring widths. Minimise time within 512 MiB, breaking ties in
+    favour of less memory. Does the fastest batch overall fit?
     """)
 
 
@@ -49,20 +50,25 @@ def _(mo):
 
 
 @app.cell
-def _(costs):
-    from diagrams import trace as _trace
-
-    _bad = {(2, w - 1) for w, (t, _) in costs.items() if w > 1 and costs[w - 1][0] == t}
-    _trace(
-        "Batch width versus time and storage",
-        costs.keys(),
-        [
-            ("Ticks", [t for t, _ in costs.values()]),
-            ("MiB", [m for _, m in costs.values()]),
-            ("Frontier", ["×" if (2, j) in _bad else "●" for j in range(len(costs))]),
-        ],
-        errors=_bad,
-        focus={(2, j) for j in range(len(costs))} - _bad,
+def _(costs, f, systems, winner):
+    _n = len(costs)
+    _tie = next(w for w in range(2, _n + 1) if costs[w][0] == costs[w - 1][0])
+    _ticks, _mib = costs[winner]
+    _over = " Both exceed 512 MiB." if costs[_tie - 1][1] > 512 else ""
+    f.study(
+        "Which batch width wins?",
+        systems.frontier(
+            costs,
+            512,
+            across=("Ticks", range(2, 21, 2)),
+            up=("MiB", range(128, 1281, 128)),
+        ),
+        "● On the frontier, no narrower width is as fast. ○ A narrower width ties. "
+        "Widths above the dashed line exceed 512 MiB. The ring marks the best choice within budget.",
+        f"<b>{_n} photos · w{winner} wins</b> at {_ticks} ticks and {_mib} MiB. "
+        f"Widths {_tie - 1} and {_tie} both take {costs[_tie][0]} ticks, "
+        f"but width {_tie} costs 128 MiB extra.{_over} The fastest overall, w{_n}, "
+        f"takes two ticks and needs {costs[_n][1]} MiB.",
     )
 
 
@@ -87,26 +93,24 @@ def _(ic, mo):
 
 
 @app.cell
-def _(batches, control, ic):
+def _(batches, control, f, ic):
     _n = control.value
     costs = {w: (2 * batches[w](N=_n), 128 * w) for w in range(1, _n + 1)}
     for _width, (_ticks, _mib) in costs.items():
         _sizes = [min(_width, _n - i) for i in range(0, _n, _width)]
         assert (_ticks, _mib) == (2 * len(_sizes), 128 * max(_sizes))
-    ic.tradeoffs(costs.values(), x_label="ticks", y_label="peak MiB").interactive()
-    return (costs,)
+    winner = min((w for w, (_, mib) in costs.items() if mib <= 512), key=costs.get)
+    f.inspect_plot(ic.tradeoffs(costs.values(), x_label="ticks", y_label="peak MiB"))
+    return costs, winner
 
 
 @app.cell
-def _(costs, mo):
-    _table = " · ".join(f"{w} → {ticks}" for w, (ticks, _) in costs.items())
-    mo.md(f"""
-    **Width → ticks** {_table}
-
+def _(mo):
+    mo.md("""
     A point **dominates** another if it costs no more on either axis and
-    less on at least one. The line connects the nondominated choices,
-    the **Pareto frontier**. Look for points directly above it. They cost
-    extra memory for the same time. These times come from our two-tick model.
+    less on at least one. The filled dots form the **Pareto frontier**.
+    An open dot directly above a filled dot costs extra memory for the same
+    time. These times come from our two-tick model.
     """)
 
 
@@ -120,6 +124,9 @@ def _(mo):
     ticks but reserves twice as much as width four. Neither dominates the
     other. A compiler can keep the frontier and postpone that decision
     until it knows how much memory the target machine offers.
+
+    With nine photos, widths three and four both take six ticks. Width
+    three wins on memory, 384 versus 512 MiB.
     """)
 
 
@@ -132,9 +139,8 @@ def _(page):
 
 
 @app.cell
-def _(costs, mo):
-    _feasible = [w for w, (_, mib) in costs.items() if mib <= 512]
-    expected = str(min(_feasible, key=costs.__getitem__))
+def _(mo, winner):
+    expected = str(winner)
     answer = mo.ui.radio(
         ["1", "2", "3", "4"],
         label="Which width is fastest within 512 MiB? Break ties with lower memory.",

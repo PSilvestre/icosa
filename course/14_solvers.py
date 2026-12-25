@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(14)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -49,36 +50,60 @@ def _(mo):
 
 
 @app.cell
-def _(times):
-    from diagrams import trace as _trace
-
-    _t = {p: ts[0] for p, ts in times.items()}
-    _trace(
-        "First coordinate of the checked schedule",
-        range(3),
-        [(f"Row {i}", [_t[i, j] for j in range(3)]) for i in range(3)],
-        focus={p for p, t in _t.items() if t == _t[0, 0]},
+def _(f, solutions, solver):
+    _panels = []
+    for _name, (_, _times) in solutions.items():
+        _rows = ""
+        for _i in range(3):
+            _cells = f.th(_i)
+            for _j in range(3):
+                _t = _times[_i, _j][0]
+                _cells += f.td(_t, "done focus" if _t == _times[0, 0][0] else "")
+            _rows += f.row(_cells)
+        _a = _times[1, 0][0] - _times[0, 0][0]
+        _b = _times[0, 1][0] - _times[0, 0][0]
+        _panels.append(
+            f.panel(
+                _name.title() + (" · selected" if _name == solver else ""),
+                f.table(_name + " first coordinate", ["i ↓", 0, 1, 2], _rows),
+                f"Down +{_a} · Right +{_b}",
+            )
+        )
+    f.study(
+        "Where does the first coordinate tie?",
+        f.pair(*_panels),
+        "Column j runs across each grid. Boxes mark cells that share their "
+        "first time coordinate with A[0,0]. Compare the full times to resolve a tie.",
     )
 
 
 @app.cell
-def _(control, ic):
-    solver = "feautrier" if control.value else "pluto"
+def _(ic):
     _problem = ic.Problem.parse(
         "domain={A[i,j] : 0<=i<3 and 0<=j<3}\n"
         "right={A[i,j]->A[i,j+1]}\n"
         "down={A[i,j]->A[i+1,j]}"
     )
-    result = _problem.solve(solver)
-    _problem.check(result)
-    times = {tuple(p): t for (_, p), (_, t) in result.map().pairs()}
-    assert len(times) == 9
-    for _i in range(3):
-        for _j in range(3):
-            if _i > 0:
-                assert times[_i - 1, _j] < times[_i, _j]
-            if _j > 0:
-                assert times[_i, _j - 1] < times[_i, _j]
+    solutions = {}
+    for _name in ("pluto", "feautrier"):
+        _result = _problem.solve(_name)
+        _problem.check(_result)
+        _times = {tuple(p): t for (_, p), (_, t) in _result.map().pairs()}
+        assert len(_times) == 9
+        for _i in range(3):
+            for _j in range(3):
+                if _i > 0:
+                    assert _times[_i - 1, _j] < _times[_i, _j]
+                if _j > 0:
+                    assert _times[_i, _j - 1] < _times[_i, _j]
+        solutions[_name] = _result, _times
+    return (solutions,)
+
+
+@app.cell
+def _(control, solutions):
+    solver = "feautrier" if control.value else "pluto"
+    result, times = solutions[solver]
     return result, solver, times
 
 
@@ -88,7 +113,7 @@ def _(mo, solver, times):
     _b = times[0, 1][0] - times[0, 0][0]
     assert min(_a, _b) >= 0
     mo.md(f"""
-    The chosen coefficients are **a = {_a}** and **b = {_b}**.
+    {solver.title()} chose **a = {_a}** and **b = {_b}**.
     They give a delay of {_a} downwards and {_b} to the right.
 
     Both solvers build *affine* time coordinates such as `2*i + j + 1`.
@@ -102,13 +127,13 @@ def _(mo, solver, times):
     |---|---|---|
     | `{times[0, 0]}` | `{times[0, 1]}` | `{times[1, 0]}` |
 
-    The trace below uses the whole tuple to settle ties. Try both solvers.
+    The notebook’s full graph uses the whole tuple to settle ties. Try both solvers.
     """)
 
 
 @app.cell
-def _(result):
-    result.plot().interactive()
+def _(f, result):
+    f.inspect_plot(result.plot())
 
 
 @app.cell
@@ -138,13 +163,13 @@ def _(page):
 
 
 @app.cell
-def _(mo, times):
+def _(mo, solver, times):
     _start = times[0, 0][0]
     _right = times[0, 1][0] > _start
     _down = times[1, 0][0] > _start
     answer = mo.ui.radio(
         ["Neither", "Right only", "Down only", "Both"],
-        label="Which edges from A[0,0] does the first time coordinate carry?",
+        label=f"Which edges from A[0,0] does {solver.title()} carry in the first coordinate?",
     )
     if _right:
         expected = "Both" if _down else "Right only"

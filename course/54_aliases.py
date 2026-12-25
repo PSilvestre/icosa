@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(54)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -64,15 +64,25 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(diagrams, reads, writes):
+def _(f, reads, writes):
     _w = {x: i for (_, [i]), (_, [x]) in writes.pairs()}
     _r = {x: i for (_, [i]), (_, [x]) in reads.pairs()}
     _common = set(_w) & set(_r)
-    diagrams.trace(
-        "W and R indices by physical byte",
-        range(9),
-        [("W", [_w.get(x) for x in range(9)]), ("R", [_r.get(x) for x in range(9)])],
-        focus={(row, x) for row in (0, 1) for x in _common},
+    _rows = ""
+    for _name, _ops in (("W", _w), ("R", _r)):
+        _rows += f.row(
+            f.th(_name)
+            + "".join(
+                f.td(_ops.get(x, ""), "done focus" if x in _common else "")
+                for x in range(9)
+            )
+        )
+    f.study(
+        "Which accesses share a byte?",
+        f.table("Writer and reader indices by byte", ["", *range(9)], _rows, "photo"),
+        "Each column is a physical byte. The two rows give the indices of its writer "
+        "and reader. Boxes mark a shared byte.",
+        f"{len(_common)} shared bytes. R[3] reads byte {max(_r)}.",
     )
 
 

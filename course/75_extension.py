@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(75)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -58,25 +58,46 @@ def _(control, ic, mo):
     writes = ic.Relation("{S[]->T[]}")
     effects = ic.Accesses(must_writes=writes).analyze(larger, candidate.times)
     place = ic.Relation("{[]->S[]}")
-    result = bound.extend(candidate, place, 0, effects).schedule
+    extended = bound.extend(candidate, place, 0, effects)
+    result = extended.schedule
     assert result.guarantees(rule)
     assert bound.schedule.map().domain() == work
     problem.check(result)
+    marked = extended.edit([ic.Edit.mark("status")])
+    problem.check(marked.schedule)
+    assert marked.schedule.order() == result.order()
+    assert marked.schedule.map() == result.map()
+    assert marked.effects.live_out == extended.effects.live_out
     mo.show_code()
-    return (result,)
+    return bound, marked, writes
 
 
 @app.cell
-def _(diagrams, result):
-    _events = {t: name for (name, _), (_, [t]) in result.map().pairs()}
-    diagrams.trace(
-        "One new store, placed at the root",
-        ["Tick 0", "Tick 1"],
-        [
-            ("Operation", [_events[t] for t in range(2)]),
-            ("Writes", ["T" if _events[t] == "S" else None for t in range(2)]),
-        ],
-        focus={(1, t) for t, name in _events.items() if name == "S"},
+def _(bound, f, marked, writes):
+    _panels = []
+    for _title, _bound in (("Original", bound), ("Extended", marked)):
+        _schedule = _bound.schedule
+        _map = sorted(_schedule.map().pairs(), key=lambda pair: pair[1][1])
+        _rows = "".join(
+            f.row(f.th(f"{name}[]") + f.td(time, "done focus" if name == "S" else ""))
+            for (name, _), (_, time) in _map
+        )
+        _pairs = [f"{a}[] → {b}[]" for (a, _), (b, _) in _schedule.order().pairs()]
+        _panels.append(
+            f.panel(
+                _title,
+                f.table(_title + " time map", ["Operation", "Time"], _rows),
+                "Guaranteed order · " + (", ".join(_pairs) or "No pairs"),
+            )
+        )
+    (_source, _), (_target, _) = writes.pairs()[0]
+    _marks = ", ".join(name for _, name in marked.schedule.groups()[0].marks)
+    f.study(
+        "What does the new statement change?",
+        f.pair(*_panels),
+        f"<b>Memory effect</b> · {_source}[] writes {_target}[]. "
+        f"<b>Tree mark</b> · <code>{_marks}</code> names the group.",
+        "The mark leaves the time map, guaranteed order and checked store intact.",
     )
 
 

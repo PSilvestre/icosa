@@ -6,13 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(63)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -65,15 +65,25 @@ def _(control, ic, mo):
 
 
 @app.cell
-def _(diagrams, k, local, out):
-    diagrams.trace(
-        "Inputs after the transfer and final outputs",
-        range(8),
-        [
-            (name, [data.get(i) for i in range(8)])
-            for name, data in zip(["D0", "D1", "Y"], [*local, out])
-        ],
-        focus={(0, k), (1, k), (2, k - 1)},
+def _(f, k, local, out):
+    _styles = {(0, k): "read", (1, k): "done", (2, k - 1): "now"}
+    _rows = []
+    for _r, (_name, _data) in enumerate(
+        zip(["D0", "D1", "Y"], [*local, out], strict=True)
+    ):
+        _cells = "".join(
+            f.td(_data[i], _styles.get((_r, i), "")) if i in _data else f.td("", "off")
+            for i in range(8)
+        )
+        _rows.append(f.row(f.th(_name) + _cells))
+    f.study(
+        "Which output needs a copy?",
+        f.table(
+            "Inputs after transfer and final outputs", ["i", *range(8)], "".join(_rows)
+        )
+        + f.key(("Original", "done"), ("Remote copy", "read"), ("Output", "now")),
+        f"D1 sends X[{k}] = {local[1][k]} to D0. The copy supplies "
+        f"<b>Y[{k - 1}] = {local[0][k - 1]} + {local[0][k]} = {out[k - 1]}</b>.",
     )
 
 
@@ -82,8 +92,7 @@ def _(mo):
     mo.md(r"""
     ## Why one transfer suffices
 
-    Green shows the original value, its copy and the output that needs it. On
-    device 0 the largest index read is k. On device 1 the smallest possible read
+    On device 0 the largest index read is k. On device 1 the smallest possible read
     is k. At k = 7 device 1 produces no outputs but still supplies the final
     input.
 

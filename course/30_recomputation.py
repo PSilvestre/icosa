@@ -6,12 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
+    import systems
     from classroom import Lesson
 
     page = Lesson(30)
-    return ic, mo, page
+    return f, ic, mo, page, systems
 
 
 @app.cell
@@ -73,15 +75,29 @@ def _(required, width):
 
 
 @app.cell
-def _(control, ic, mo):
-    width = control.value
-    groups = ic.Relation(f"{{ Y[i] -> Tile[floor(i/{width})] : 0<=i<8 }}")
+def _(ic, mo):
     reads = ic.Relation("{ Y[i] -> Mid[i]; Y[i] -> Mid[i+1] }")
-    required = groups.T.then(reads)
+    plans = {}
+    costs = {}
+    for _w in range(1, 9):
+        _groups = ic.Relation(f"{{ Y[i] -> Tile[floor(i/{_w})] : 0<=i<8 }}")
+        _need = _groups.T.then(reads)
+        plans[_w] = _need
+        _extra = _need.wrap().count() - _need.range().count()
+        _peak = _need.fibers(["tile"]).cardinality().maximum()
+        costs[_w] = _extra, _peak
+    mo.show_code()
+    return costs, plans
+
+
+@app.cell
+def _(control, costs, plans):
+    width = control.value
+    required = plans[width]
     shared = required.range().count()
     independent = required.wrap().count()
-    slots = required.fibers(["tile"]).cardinality().maximum()
-    mo.show_code()
+    _extra, slots = costs[width]
+    assert independent - shared == _extra
     return independent, required, shared, slots, width
 
 
@@ -109,8 +125,28 @@ def _(independent, mo, shared, slots, width):
 
 
 @app.cell
-def _(required):
-    required.plot().interactive()
+def _(costs, f, systems, width):
+    _extra, _slots = costs[width]
+    _status = "fits" if _slots <= 5 else "exceeds the cap"
+    f.study(
+        "Which tile width wins with five slots?",
+        systems.frontier(
+            costs,
+            5,
+            across=("Extra", range(8)),
+            up=("slots", range(1, 10)),
+            selected=width,
+        ),
+        "Each dot names a width. ● marks the frontier. ○ means a narrower width repeats the same work. "
+        "The dashed line is the five-slot budget. The box marks your extra square operations.",
+        f"Width {width} needs {_slots} slots and {_status}. It repeats {_extra} square operations. "
+        "The ring marks width 4. It repeats just one square and uses all five slots.",
+    )
+
+
+@app.cell
+def _(f, required):
+    f.inspect_plot(required.plot())
 
 
 @app.cell

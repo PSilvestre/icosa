@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(29)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -35,8 +36,8 @@ def _(mo):
     samples supply two neighbouring outputs but need only one copy
     inside the tile. The same scalar Bias contributes to every output.
 
-    Each row below represents a tile. Green marks a required input.
-    Read a column vertically to see where sharing crosses a tile boundary.
+    Each column below represents a tile. Read across a row to see which
+    tiles need the same input. Compare a boundary sample with Bias.
     """)
 
 
@@ -50,20 +51,31 @@ def _(mo):
 
 
 @app.cell
-def _(footprint, width):
-    from diagrams import trace as _trace
-
+def _(f, footprint, width):
     _used = {
         (t, p[0] if name == "X" else 9) for (_, [t]), (name, p) in footprint.pairs()
     }
-    _trace(
-        "Distinct inputs per tile",
-        [*range(9), "Bias"],
-        [
-            (f"Tile {t}", ["●" if (t, i) in _used else None for i in range(10)])
-            for t in range((8 + width - 1) // width)
-        ],
-        focus=_used,
+    _tiles = range((8 + width - 1) // width)
+    _rows = []
+    for _i in range(10):
+        _count = sum((t, _i) in _used for t in _tiles)
+        _cells = "".join(
+            f.td("●", "now" if _count > 1 else "done")
+            if (t, _i) in _used
+            else f.td("", "idle")
+            for t in _tiles
+        )
+        _rows.append(f.row(f.th(f"X[{_i}]" if _i < 9 else "Bias") + _cells))
+    f.study(
+        "Which inputs occur in several tiles?",
+        f.table(
+            "Distinct inputs by tile",
+            ["Input", *(f"Tile {t}" for t in _tiles)],
+            "".join(_rows),
+            "cost",
+        )
+        + f.key(("One tile", "done"), ("Shared", "now")),
+        "A boundary sample supplies two neighbours. Bias supplies every tile.",
     )
 
 
@@ -109,8 +121,8 @@ def _(footprint, mo, size, width):
 
 
 @app.cell
-def _(footprint):
-    footprint.plot().interactive()
+def _(f, footprint):
+    f.inspect_plot(footprint.plot())
 
 
 @app.cell

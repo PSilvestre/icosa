@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(8)
-    return ic, mo, page
+    return figures, ic, mo, page
 
 
 @app.cell
@@ -88,7 +89,8 @@ def _(clock, control, missing, mo, problem):
         (_a, [_i]), (_b, [_j]) = missing.pairs()[0]
         _result = f"Illegal. A[{_i}] must run strictly before A[{_j}]."
     mo.md(f"""
-    **{_result}** Follow each arrow from an iteration to its time.
+    **{_result}** In the notebook’s full graph, follow A[2] to time {control.value}.
+    Compare its position with the times of A[1] and A[3].
     A schedule assigns one timestamp to every iteration.
     For a tuple of times, compare coordinates from left to right until they differ.
     This is *lexicographic order*.
@@ -99,8 +101,8 @@ def _(clock, control, missing, mo, problem):
 
 
 @app.cell
-def _(clock):
-    clock.plot().interactive()
+def _(clock, figures):
+    figures.inspect_plot(clock.plot())
 
 
 @app.cell

@@ -8,9 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from bs4 import BeautifulSoup
-
 from book import render
+from bs4 import BeautifulSoup
 from classroom import LESSONS, ORDER, filename
 
 HERE = Path(__file__).parent
@@ -95,7 +94,49 @@ class Course(unittest.TestCase):
                 doc = BeautifulSoup(chapter["body"], "html5lib")
                 self.assertIsNotNone(doc.h2)
                 self.assertIsNotNone(doc.select_one(".setting"))
-                self.assertTrue(doc.svg or doc.select_one("[data-farkas]"))
+                self.assertIsNotNone(
+                    doc.select_one("svg, .ic-figure table, [data-farkas]")
+                )
+                self.assertIsNone(
+                    doc.select_one(
+                        ".playback, [data-frame][hidden], style[data-figures]"
+                    )
+                )
+                if chapter["slug"] in ("waves", "ranges"):
+                    active = doc.select("table td.now")
+                    counts = doc.select(".bars b")
+                    tallest = max(int(bar.text) for bar in counts)
+                    self.assertEqual(
+                        len(active), 4 if chapter["slug"] == "waves" else 3
+                    )
+                    self.assertEqual(
+                        len(active), int(doc.select_one(".bars .now").text)
+                    )
+                    heights = [
+                        float(bar["style"].split(":")[1].removesuffix("px"))
+                        for bar in counts
+                    ]
+                    for height, bar in zip(heights, counts, strict=True):
+                        self.assertAlmostEqual(
+                            height / max(heights), int(bar.text) / tallest, places=5
+                        )
+                if chapter["slug"] == "quasi":
+                    self.assertEqual(
+                        [v.text for v in doc.select("td.focus")], ["−3", "−2", "−1"]
+                    )
+                    self.assertIn("pixel 0", doc.select_one(".note").text)
+                if chapter["slug"] == "streaming":
+                    batch, stream = doc.select("table.stream")
+                    self.assertEqual(len(stream.select("td[colspan='2']")), 5)
+                    for schedule in [batch, stream]:
+                        self.assertEqual(
+                            [
+                                cell.text
+                                for cell in schedule.select("tr:last-child td")
+                                if cell.text
+                            ],
+                            ["13", "10", "17", "20", "29"],
+                        )
                 self.assertIsNone(doc.select_one("script, iframe, marimo-ui-element"))
                 links = {a["data-chapter"] for a in doc.select("a[data-chapter]")}
                 self.assertTrue(links)
@@ -125,6 +166,37 @@ class Course(unittest.TestCase):
                 if chapter["slug"] == "solvers":
                     for column in result["comparison"]:
                         self.assertEqual(len(column["times"]), 9)
+
+    def test_diagram_controls(self):
+        def display(lesson, **settings):
+            defs = {
+                name: SimpleNamespace(value=value) for name, value in settings.items()
+            }
+            outputs, _ = notebook(lesson).run(defs=defs)
+            markup = "".join(getattr(output, "text", "") for output in outputs)
+            return BeautifulSoup(markup, "html5lib")
+
+        for width in (2, 3, 4):
+            doc = display(10, control=width)
+            if width == 4:
+                self.assertIsNone(doc.select_one("table[aria-label='Tile edges']"))
+                self.assertIn("fits inside T0", doc.get_text())
+            else:
+                self.assertIn(f"[0,{width}] → [1,{width - 1}]", doc.get_text())
+                self.assertIn("T1 → T0", doc.get_text())
+                self.assertIn("T1 → T1", doc.get_text())
+
+        self.assertIn("P[0,4]", display(46, transpose=True).select_one(".note").text)
+        self.assertIn(
+            "tile 1 and lane 1", display(45, pixel=5).select_one(".note").text
+        )
+        for left in (True, False):
+            doc = display(15, control=4, left=left)
+            playback = BeautifulSoup(doc.select_one("iframe")["srcdoc"], "html5lib")
+            counts = [
+                len(frame.select("td.now")) for frame in playback.select("[data-frame]")
+            ]
+            self.assertEqual(counts, [1, 2, 3, 4, 3, 2, 1] if left else [4, 4, 4, 4])
 
     def test_links(self):
         self.assertEqual(sorted(ORDER), list(range(1, len(LESSONS) + 1)))

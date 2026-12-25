@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import diagrams
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
     from classroom import Lesson
 
     page = Lesson(50)
-    return diagrams, ic, mo, page
+    return diagrams, f, ic, mo, page
 
 
 @app.cell
@@ -29,8 +30,9 @@ def _(page):
     region has an affine expression and an explicit **guard**, the condition under
     which that expression applies.
 
-    Widen the left guard to include 0 and then 1. Predict when the graph will
-    first have two heights above one input.
+    Let k be the last input covered by the left rule. Widen its guard to
+    include 0 and then 1. Predict when the graph will first have two heights
+    above one input.
     """)
 
 
@@ -61,7 +63,7 @@ def _(control, ic, mo):
     assert graph.domain() == ic.Set("{P[i]:-2<=i<=5}")
     assert graph.is_single_valued() == (k <= 0)
     mo.show_code()
-    return conflict, graph
+    return conflict, graph, inside, k
 
 
 @app.cell
@@ -82,6 +84,38 @@ def _(conflict, diagrams, graph, mo):
                 f"**{len(_bad)}** inputs have conflicting answers. Crosses mark both answers at such an input."
             ),
         ]
+    )
+
+
+@app.cell
+def _(f, ic, inside, k):
+    _rows = []
+    for _bound in (0, 1):
+        _left = ic.Relation(f"{{P[i]->X[0]:-2<=i<={_bound}}}")
+        _point = ic.Set(f"{{P[{_bound}]}}")
+        _a = _left.image(_point)
+        _b = inside.image(_point)
+        _answers = _a | _b
+        _rows.append(
+            f.row(
+                f.th(f"k = {_bound}")
+                + f.td(_a.points()[0][1][0])
+                + f.td(_b.points()[0][1][0])
+                + f.td(
+                    "Agreement" if _a == _b else "Conflict",
+                    "done" if _a == _b else "bad",
+                )
+            )
+        )
+        assert _answers.count() == _bound + 1
+    f.study(
+        "What happens at the last input i = k of the left rule?",
+        f.table(
+            "Overlap at the boundary",
+            ["Input", "Left", "Identity", "Result"],
+            "".join(_rows),
+        ),
+        f"The graph uses k = {f.minus(k)}. At k = −1 the guards do not overlap.",
     )
 
 
@@ -108,8 +142,8 @@ def _(mo):
     ## Combining two results at one input
 
     Suppose the clamped address is f(i) and the position within a two-pixel
-    block is g(i) = i mod 2. At i = 5 they give 3 and 1. Their **sum** gives
-    4. Their **range product** keeps both results in the pair (3,1).
+    block is g(i) = i mod 2. At i = 5 they give 3 and 1. Their **sum** is 4.
+    Their **range product** keeps both results in the pair (3,1).
     Multiplying the values would give 3 and lose the lane.
 
     To construct either the sum or the pair, intersect each guard of f with

@@ -6,13 +6,14 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
-    import diagrams
+    import schedules
     from classroom import Lesson
 
     page = Lesson(73)
-    return diagrams, ic, mo, page
+    return f, ic, mo, page, schedules
 
 
 @app.cell
@@ -29,8 +30,7 @@ def _(page):
     band 0 contains i and band 1 contains j.
 
     Tiling band 1 with width w adds the tile number floor(j/w) before j. Compare
-    the new clock with the old one for columns 1 and 2. Try a width that does not
-    divide five.
+    columns 1 and 2. Now merge the two bands. Does the tile number disappear?
     """)
 
 
@@ -64,21 +64,49 @@ def _(control, ic, mo):
     assert tiled.map() == ic.Relation(
         f"{{P[i,j]->[i,floor(j/{w}),j]}}"
     ).restrict(work)
+    merged = tiled.rewrite([ic.Rewrite.merge_bands([], 0)])
+    p.check(merged)
+    assert merged.map() == tiled.map()
+    assert [band.levels for band in merged.groups()[0].bands] == [range(3)]
     mo.show_code()
-    return (tiled,)
+    return merged, tiled
 
 
 @app.cell
-def _(diagrams, tiled):
-    _t = {tuple(p): stamp for (_, p), (_, stamp) in tiled.map().pairs()}
-    diagrams.trace(
-        "Time coordinates · row, tile, column",
-        range(5),
-        [
-            (f"i={i}", [",".join(map(str, _t[i, j])) for j in range(5)])
-            for i in range(3)
-        ],
-        focus={(i, j) for (i, j), (_, tile, _) in _t.items() if tile % 2 == 1},
+def _(f, merged, schedules, tiled):
+    _panels = []
+    for _name, _schedule in (("Tiled", tiled), ("Merged", merged)):
+        _times = {tuple(p): t for (_, p), (_, t) in _schedule.map().pairs()}
+        _bands = _schedule.groups()[0].bands
+        _groups = " · ".join(
+            f"[{band.levels.start},{band.levels.stop})" for band in _bands
+        )
+        _rows = ""
+        for _j in range(5):
+            _cells = f.th(_j)
+            for _i in range(3):
+                _t = _times[_i, _j]
+                _cells += f.td(schedules.stamp(_t, 1), "done" if _t[1] % 2 else "")
+            _rows += f.row(_cells)
+        _count = "1 band" if len(_bands) == 1 else f"{len(_bands)} bands"
+        _panels.append(
+            f.panel(
+                f"{_name} · {_count} · {len(_times[0, 0])} coordinates",
+                f.table(
+                    _name + " timestamps",
+                    ["j ↓", "i = 0", "i = 1", "i = 2"],
+                    _rows,
+                    "photo",
+                ),
+                f"Band ranges {_groups}",
+            )
+        )
+    f.study(
+        "What changes when the bands merge?",
+        f.pair(*_panels),
+        "Follow j down a column for a fixed image row i. Each timestamp gives "
+        "[row, tile, column]. The box marks the tile number.",
+        "Two bands become one. Every timestamp keeps all three coordinates.",
     )
 
 

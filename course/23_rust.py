@@ -6,12 +6,13 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    import figures as f
     import icosa as ic
     import marimo as mo
     from classroom import Lesson
 
     page = Lesson(23)
-    return ic, mo, page
+    return f, ic, mo, page
 
 
 @app.cell
@@ -41,8 +42,8 @@ def _(mo):
 
     A compiler still has to turn an ordering relation into executable loop
     bounds. This step is called **lowering**. Follow the scan to see which
-    index the generated loop visits at each step. The values stay in their
-    original array positions.
+    index the generated loop visits at each step. Each column keeps its
+    array index. Step 0 visits the rightmost column.
     """)
 
 
@@ -54,17 +55,19 @@ def _(mo):
 
 
 @app.cell
-def _(order, size):
+def _(order, size, sums):
     from diagrams import trace as _trace
 
     _trace(
-        "Execution moving through the output array",
+        "Array index across · step counts visits",
         range(size),
         [
             ("Input", range(1, size + 1)),
-            ("Sum", [sum(range(i + 1, size + 1)) for i in range(size)]),
+            ("Step", [order.index(i) for i in range(size)]),
+            ("Sum", sums),
         ],
-        ticks={(1, i): t for t, i in enumerate(order)},
+        ticks={(2, i): t for t, i in enumerate(order)},
+        step=1,
     )
 
 
@@ -79,10 +82,10 @@ def _(ic, mo):
 
 
 @app.cell
-def _(control, schedule):
+def _(control, f, schedule):
     size = control.value
     plan = schedule.instantiate({"N": size})
-    plan.plot()
+    f.inspect_plot(plan.plot())
     return plan, size
 
 
@@ -116,13 +119,14 @@ def _(mo, plan, size):
     _sums = [0] * (size + 1)
     for _i in order:
         _sums[_i] = _i + 1 + _sums[_i + 1]
-    assert _sums[:-1] == [sum(range(i + 1, size + 1)) for i in range(size)]
+    sums = _sums[:-1]
+    assert sums == [sum(range(i + 1, size + 1)) for i in range(size)]
     mo.md(f"""
     Icosa emits visits to `Sum[i]`. Your callback supplies the arithmetic.
     Replaying the same checked order on inputs 1 through {size} gives
-    `{_sums[:-1]}`. Binding `N` specializes the code to this size.
+    `{sums}`. Binding `N` specializes the code to this size.
     """)
-    return (order,)
+    return order, sums
 
 
 @app.cell
