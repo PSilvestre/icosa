@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Lexicographic tiers of named soft rules. Costs add within a tier.
 /// An empty plan keeps the scheduler's defaults. An explicit plan scores
-/// only the listed preferences. Every required order still applies.
+/// only the listed preferences, and has to list the goals of [`Self::near`]
+/// and [`Self::align`]. Every required order still applies.
 ///
 /// ```
 /// use icosa::{Goals, Problem, Solver, schedule::AffineOptions};
@@ -125,14 +126,16 @@ impl Goals {
         Self::default()
     }
 
-    /// Prefer short gaps on these pairs for this solve. The goal name is `near`.
+    /// Prefer short gaps on these pairs for this solve. The goal name is `near`, and a plan
+    /// with tiers has to list it.
     #[must_use]
     pub fn near(mut self, pairs: Relation) -> Self {
         self.preferences.push(Rule::near("near", pairs));
         self
     }
 
-    /// Prefer equal steps on these pairs for this solve. The goal name is `align`.
+    /// Prefer equal steps on these pairs for this solve. The goal name is `align`, and a plan
+    /// with tiers has to list it.
     #[must_use]
     pub fn align(mut self, pairs: Relation) -> Self {
         self.preferences.push(Rule::align("align", pairs));
@@ -229,6 +232,10 @@ impl Goals {
                     return Err(invalid(format!("zero weight or duplicate goal {name}")));
                 }
             }
+        }
+        let unlisted = |rule: &&Rule| self.explicit() && !weights.contains_key(&rule.name);
+        if let Some(rule) = self.preferences.iter().find(unlisted) {
+            return Err(invalid(format!("no tier lists the goal {}", rule.name)));
         }
         let extra = scoped(domain, rules, self.preferences.iter().cloned())?;
         let mut result = Vec::with_capacity(rules.len() + extra.len());

@@ -339,7 +339,7 @@ fn exhausted_limits_never_report_a_fit() -> Result<()> {
 
     let request = Request::default();
     request.run(|| run(&strategy, LIMIT))?;
-    assert!(request.count(Work::MemoryEvent) > 0);
+    assert!(request.count(Work::Caller) > 0);
     let starved = Request::new(Some(request.total() / 2), None);
     assert!(matches!(starved.run(|| run(&strategy, LIMIT)), Err(Error::Limit(_))));
     Ok(())

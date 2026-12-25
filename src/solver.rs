@@ -313,8 +313,8 @@ impl Formula {
         }
     }
 
-    // The reader consumes each partial conjunction. Reuse its row when
-    // there is no disjunction or independent local scope to distribute.
+    // Reuse the row when there is no disjunction or independent local
+    // scope to distribute.
     pub(crate) fn conjoin(mut self, mut other: Self) -> Result<Self> {
         // A true guard leaves even a union intact. Keep the same piece
         // limit and ordering without rebuilding each normalized clause.

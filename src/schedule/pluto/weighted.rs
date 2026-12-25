@@ -1,7 +1,7 @@
 //! Split only additive objectives. Inside a large connected component,
 //! fix a direction and optimize one offset ceiling per named rule.
 use super::links::{Link, required, restrict};
-use super::route::{CLUSTER, DEPTH, Pass, Solver, Start, fits, gives_way};
+use super::route::{CLUSTER, DEPTH, Pass, Solver, Start, fits, gives_way, is_spent};
 use super::{Candidate, Kind, Next, Row, Solved, explain, groups, place, stalled, width};
 use crate::{
     Cap, Error, Int, Result,
@@ -147,10 +147,9 @@ impl Solver<'_> {
         }
         restrict(&mut links, &[])?;
         for row in &mut solved.rows {
-            const CAPS: &[Cap] = &[Cap::ComponentDirections, Cap::ClockFeasibilityChecks];
             let fitted = match self.priced(dims, &links, Direction::Proposal(&*row)) {
-                // The orders are met, so a spent budget only leaves offsets as they are.
-                Err(error) if error.hit_cap(CAPS) => None,
+                // The orders are met, so without an answer the offsets stay as they are.
+                Err(error) if gives_way(&error) || is_spent(&error) => None,
                 fitted => fitted?,
             };
             if let Some((_, fitted)) = fitted {

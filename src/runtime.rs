@@ -52,7 +52,8 @@ work_events! {
     Elimination => "eliminations",
     Region => "regions",
     Scan => "scans",
-    MemoryEvent => "memory_events",
+    /// One event of a loop outside this crate, for its own [`charge`] calls.
+    Caller => "caller",
     Refinement => "refinements",
     ScalarFallback => "scalar_fallbacks",
     /// One started block of 64 input bytes passed to the lexer.
@@ -74,6 +75,8 @@ struct State {
     exhausted: AtomicBool,
     deadline: Option<Instant>,
     limit: Option<usize>,
+    /// Whether nobody reads the counters, so that they can depend on the workers.
+    uncounted: bool,
     total: AtomicUsize,
     counts: [AtomicUsize; EVENTS],
     workspace: Usage,
@@ -140,6 +143,13 @@ impl Request {
         Self { state: Arc::new(state), ..Self::default() }
     }
 
+    /// A request that only cancels. Its searches can probe candidates in parallel, as
+    /// without a request, so its counters depend on the workers.
+    pub fn uncounted() -> Self {
+        let state = State { uncounted: true, ..State::default() };
+        Self { state: Arc::new(state), ..Self::default() }
+    }
+
     /// Set the maximum live bytes of the workspace account, for this request and
     /// its clones. `None` restores the default of 128 MiB. Retries and workers
     /// share the account. It covers:
@@ -148,11 +158,12 @@ impl Request {
     ///   including branch copies.
     /// - Counts, sums and bounds of counts: cones, hulls, moment tables, shared
     ///   floors and the values of an evaluation.
+    /// - The arrays that a caller declares with [`Workspace`].
     ///
     /// Nothing else counts toward the limit or reports
     /// [`Limit::Workspace`]: not the other set and relation operations,
-    /// [`crate::Simplex::new`], [`crate::Polyhedron::simplex`] or the heap digits
-    /// of large integers. Bound those with a work allowance or a deadline.
+    /// [`crate::Simplex::new`], [`crate::Polyhedron::simplex`], the terms of
+    /// polynomials or the heap digits of large integers. Bound those with a work allowance or a deadline.
     #[must_use]
     pub fn with_workspace_limit(self, bytes: impl Into<Option<usize>>) -> Self {
         self.state.workspace.set_limit(bytes.into());
@@ -197,7 +208,8 @@ impl Request {
     ///
     /// Under a request, a search for the first witness visits its candidates
     /// in order on one thread, so the charged work is reproducible. The same
-    /// search without a request can probe candidates in parallel.
+    /// search without a request, or under [`Request::uncounted`], can probe
+    /// candidates in parallel.
     pub fn run<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         if active() || self.state.started.swap(true, Relaxed) {
             return Err(invalid("requests cannot be nested or reused"));
@@ -231,9 +243,9 @@ pub(crate) fn region() -> Result<()> {
 /// use icosa::{Error, Request, runtime::{Limit, Work, charge}};
 ///
 /// let request = Request::new(Some(10), None);
-/// let result = request.run(|| (0..4).try_for_each(|_| charge(Work::MemoryEvent, 3)));
+/// let result = request.run(|| (0..4).try_for_each(|_| charge(Work::Caller, 3)));
 /// assert_eq!(result, Err(Error::Limit(Limit::Work)));
-/// assert_eq!(request.count(Work::MemoryEvent), 10);
+/// assert_eq!(request.count(Work::Caller), 10);
 /// ```
 pub fn charge(work: Work, units: usize) -> Result<()> {
     ACTIVE.with_borrow(|r| r.as_ref().map_or(Ok(()), |r| r.charge(work, units)))
@@ -337,14 +349,28 @@ fn bytes(cells: usize) -> Result<usize> {
     cells.checked_mul(size_of::<Int>()).ok_or(Error::ALLOCATION)
 }
 
-/// One backing store. Derived stores share the account and own their reservations.
+/// Bytes that count toward the [workspace limit](Request::with_workspace_limit) of the active
+/// request until this value is dropped. Without a request, the default limit applies to each
+/// value alone.
+///
+/// ```
+/// use icosa::{Request, runtime::Workspace};
+/// let request = Request::default().with_workspace_limit(64);
+/// let result = request.run(|| Workspace::new()?.include::<u64>(100));
+/// assert!(result.is_err());
+/// ```
 #[derive(Debug, Default)]
-pub(crate) struct Workspace {
+pub struct Workspace {
     request: Option<Request>,
     bytes: usize,
 }
 
 impl Workspace {
+    /// An empty account.
+    pub fn new() -> Result<Self> {
+        Self::for_model(0)
+    }
+
     /// Reject a model that cannot fit even its initial table.
     pub(crate) fn for_model(min_cells: usize) -> Result<Self> {
         let request = current().unwrap_or_default();
@@ -362,8 +388,8 @@ impl Workspace {
         self.request.is_some()
     }
 
-    /// Charge an additional array to this model, rounding up to integer cells.
-    pub(crate) fn include<T>(&mut self, count: usize) -> Result<()> {
+    /// Reserve an array of `count` items. Fails with [`Limit::Workspace`] if it does not fit.
+    pub fn include<T>(&mut self, count: usize) -> Result<()> {
         let extra = count.checked_mul(size_of::<T>()).ok_or(Error::ALLOCATION)?;
         let bytes = self.bytes.checked_add(extra).ok_or(Error::ALLOCATION)?;
         self.resize(bytes.div_ceil(size_of::<Int>()))
@@ -553,22 +579,25 @@ fn large(n: usize) -> bool {
 
 /// The result of every item, or the error of the first item that fails.
 ///
-/// Every item runs, also after a failure, and a stopped request decides the error.
-/// So neither the error nor the charge depends on the workers.
+/// Under a request every item runs, also after a failure, and a stopped request decides the
+/// error. So neither the error nor the charge depends on the workers.
 pub(crate) fn map<T: Send, U: Send>(
     items: impl ExactSizeIterator<Item = T>,
     f: impl Fn(T) -> Result<U> + Sync,
 ) -> Result<Vec<U>> {
-    let run = || -> Vec<Result<U>> {
-        #[cfg(feature = "parallel")]
-        if large(items.len()) {
-            let jobs: Vec<_> = items.collect();
-            let active = current();
-            return jobs.into_par_iter().map(|x| scope(active.clone(), || f(x))).collect();
-        }
-        items.map(f).collect()
-    };
-    let results = run();
+    #[cfg(feature = "parallel")]
+    if large(items.len()) {
+        let jobs: Vec<_> = items.collect();
+        let active = current();
+        let run = |x| scope(active.clone(), || f(x));
+        let results: Vec<_> = jobs.into_par_iter().map(run).collect();
+        check()?;
+        return results.into_iter().collect();
+    }
+    if !active() {
+        return items.map(f).collect();
+    }
+    let results: Vec<_> = items.map(f).collect();
     check()?;
     results.into_iter().collect()
 }
@@ -579,7 +608,9 @@ pub(crate) fn first<T: Send, U: Send>(
 ) -> crate::Result<Option<U>> {
     // Charge only the inspected prefix. Speculative probes could spend
     // a finite allowance beyond an already conclusive answer.
-    if active() {
+    let request = current();
+    let counted = |r: &Request| r.local.is_some() || !r.state.uncounted;
+    if request.as_ref().is_some_and(counted) {
         let mut visits = Traversal::default();
         for item in items {
             visits.step()?;
@@ -601,7 +632,7 @@ pub(crate) fn first<T: Send, U: Send>(
         return items
             .collect::<Vec<_>>()
             .into_par_iter()
-            .find_map_first(|x| scope(None, || probe(x)))
+            .find_map_first(|x| scope(request.clone(), || probe(x)))
             .transpose();
     }
     items.find_map(probe).transpose()
@@ -610,9 +641,10 @@ pub(crate) fn first<T: Send, U: Send>(
 /// What stopped an operation before it could decide the result. A request shares its work
 /// allowance across all solver retries.
 ///
-/// [`Work`](Self::Work), [`Workspace`](Self::Workspace) and [`Allocation`](Self::Allocation) are
-/// resources of the whole request. No set or relation operation absorbs them. Every fusion mode
-/// but [`Fusion::Joint`](crate::schedule::Fusion::Joint) can answer a workspace limit with
+/// [`Work`](Self::Work) is a resource of the whole request. No operation absorbs it. A closed
+/// count or sum can answer [`Workspace`](Self::Workspace) or [`Allocation`](Self::Allocation)
+/// with another method, and reports it only if no method finishes. Every fusion mode but
+/// [`Fusion::Joint`](crate::schedule::Fusion::Joint) can answer a workspace limit with
 /// components. An operation can absorb a cap that it expects and try another proof, so a cap
 /// reaches the caller only when no alternative remains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]

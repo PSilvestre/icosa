@@ -1,7 +1,7 @@
 //! Diagnose a cycle and compare two checked schedules under a buffer limit.
 use icosa::schedule::{CheckedPlan, ConflictKind, SharedCache, Step};
-use icosa::{Goals, Name, Problem, Result, Schedule, Values, schedule::SharedOptions};
-use icosa_planning::memory::Memory;
+use icosa::{Goals, Name, Problem, Schedule, Values, schedule::SharedOptions};
+use icosa_planning::memory::{Error, Memory};
 use icosa_planning::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 
 const MIB: u64 = 1 << 20;
@@ -21,7 +21,7 @@ fn strategy(early: u32, late: u32) -> SharedOptions {
     }
 }
 
-fn report(label: &str, plan: &CheckedPlan, model: &Memory, expected: u128) -> Result<()> {
+fn report(label: &str, plan: &CheckedPlan, model: &Memory, expected: u128) -> Result<(), Error> {
     let usage = model.measure(plan)?;
     let peak = usage.peak_bytes() / u128::from(MIB);
     assert_eq!(usage.peak_bytes(), expected * u128::from(MIB));
@@ -34,7 +34,7 @@ fn report(label: &str, plan: &CheckedPlan, model: &Memory, expected: u128) -> Re
     Ok(())
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<(), Error> {
     let values = Values::new();
     let cyclic: Problem = format!("{PIPELINE}\nwrap = {{ P[3] -> P[0] }}").parse()?;
     let conflict = cyclic.diagnose_cycle(&values, 16)?.expect("cycle through all producers");
@@ -74,6 +74,6 @@ fn main() -> Result<()> {
 }
 
 #[test]
-fn reproduce_buffer_costs() -> Result<()> {
+fn reproduce_buffer_costs() -> Result<(), Error> {
     main()
 }

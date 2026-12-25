@@ -56,7 +56,7 @@ impl Proof {
             if let LoopIndex::Parameter(_) = x {
                 size.slope += scale;
             } else {
-                let index = &self.indices[&x];
+                let index = self.indices.get(&x)?;
                 size.slope += &index.slope * &scale;
                 size.offset += &index.offset * &scale;
             }
@@ -126,7 +126,8 @@ impl Proof {
 impl LoopNode {
     /// An `n` such that a run of `nodes` in `i64` cannot overflow if every parameter lies in
     /// `-n..=n`. This covers each product, each sum of terms in any order and each index one
-    /// step past its range. `None` if there is no proof for any `n`.
+    /// step past its range. `None` if there is no proof for any `n`,
+    /// or if `nodes` read the index of a loop around them.
     pub fn parameter_limit(nodes: &[Self]) -> Option<i64> {
         let mut proof = Proof { limit: i64::MAX.into(), indices: BTreeMap::new() };
         proof.nodes(nodes)?;

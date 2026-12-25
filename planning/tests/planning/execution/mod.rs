@@ -246,7 +246,8 @@ fn a_family_is_searched_for_slots_before_goals() -> Result<()> {
 }
 
 #[test]
-fn affine_search_enforces_pool_capacity_and_minimizes_live_bytes() -> Result<()> {
+fn affine_search_enforces_pool_capacity_and_minimizes_live_bytes()
+-> std::result::Result<(), icosa_planning::memory::Error> {
     let model = Memory::new().buffer("P", 128, ["read"]);
     let context = "{[]}".parse()?;
     let strategy = SharedOptions { max_offset: 3, ..SharedOptions::default() };

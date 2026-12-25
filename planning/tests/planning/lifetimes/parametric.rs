@@ -42,7 +42,7 @@ fn certify_capacity_regions_and_recover_a_peak_without_replay() -> Result<()> {
     assert!(profile.set_capacity("missing", None).is_err());
     let request = Request::new(Some(50_000), None);
     let peak = request.run(|| profile.peak("device"))?.unwrap();
-    assert_eq!(request.count(Work::MemoryEvent), 0);
+    assert_eq!(request.count(Work::Caller), 0);
     check_peak(&peak)
 }
 
@@ -213,6 +213,6 @@ fn symbolic_schedule_search_never_materializes_the_stream() -> Result<()> {
     let (choice, excess) = front.best(&[])?;
     assert_eq!(choice.peaks[&nm("device")], 8.into());
     assert_eq!(excess, Int::ZERO);
-    assert_eq!(req.count(Work::MemoryEvent), 0);
+    assert_eq!(req.count(Work::Caller), 0);
     Ok(())
 }

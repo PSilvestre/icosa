@@ -36,7 +36,7 @@ use super::{
     envelope::{interval, progression},
 };
 use crate::name::Var;
-use crate::runtime::{region, with_budget};
+use crate::runtime::{Limit, region, with_budget};
 use crate::{Cap, Error, Int, Result};
 use num_integer::Integer;
 use num_traits::{One, Zero};
@@ -95,7 +95,8 @@ impl<'a, T> Proof<'a, T> {
 }
 
 /// Run the proofs in turn under growing allowances. The total work stays within a constant
-/// factor of the cheapest proof, and a short first proof runs once.
+/// factor of the cheapest proof, and a short first proof runs once. A proof that needs more
+/// memory than the request allows ends alone, and its error stands if no other proof finishes.
 fn race<T>(mut allowance: usize, mut proofs: Vec<Proof<'_, T>>) -> Result<T> {
     let mut failure = None;
     loop {
@@ -105,6 +106,9 @@ fn race<T>(mut allowance: usize, mut proofs: Vec<Proof<'_, T>>) -> Result<T> {
                 Ok(Some(Some(value))) => return Ok(value),
                 Ok(Some(None)) => (),
                 Ok(None) => open.push(proof),
+                Err(error @ Error::Limit(Limit::Workspace { .. } | Limit::Allocation)) => {
+                    failure = Some(error);
+                }
                 Err(error) if inconclusive(&error) => failure = failure.or(Some(error)),
                 Err(error) => return Err(error),
             }

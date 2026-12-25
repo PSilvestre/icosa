@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-icosa = { path = "..", default-features = false }
+icosa.workspace = true
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true

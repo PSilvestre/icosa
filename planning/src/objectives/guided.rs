@@ -5,8 +5,8 @@ use super::{
     Assessment, Candidate, Focus, Objectives, Prepared, Progress, Source, Transformation, Verdict,
 };
 use crate::invalid;
-use icosa::runtime::{charge, with_budget};
-use icosa::{Name, Problem, Relation, Result, Schedule, Set, Space, runtime::Work, schedule::Kind};
+use icosa::runtime::{Work, Workspace, charge, with_budget};
+use icosa::{Name, Problem, Relation, Result, Schedule, Set, Space, schedule::Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -75,7 +75,10 @@ impl Objectives {
         if search.tile_sizes.iter().any(|&s| s < 2) {
             return Err(invalid("tile sizes must be at least two"));
         }
-        let prepared = self.prepare(problem)?;
+        let prepared = self.prepare(problem, &[])?;
+        // The best assessment and the one of a trial.
+        let mut space = Workspace::new()?;
+        prepared.reserve(&mut space, 2)?;
         let (schedule, best) = prepared.seed(seed)?;
         let mut result = Optimization {
             baseline: Progress::from(&best),
@@ -86,7 +89,7 @@ impl Objectives {
             stop: Stop::Attempts,
         };
         if search.attempts > 0 {
-            let run = || prepared.improve(search, schedule, &mut result);
+            let run = || prepared.improve(search, schedule, &mut result, &mut space);
             result.stop = if let Some(budget) = search.work_budget {
                 with_budget(budget, run)?.unwrap_or(Stop::WorkBudget)
             } else {
@@ -166,13 +169,15 @@ impl Prepared<'_> {
         search: &Search,
         mut best: Schedule,
         result: &mut Optimization,
+        space: &mut Workspace,
     ) -> Result<Stop> {
         charge(Work::Region, 1)?;
         let domain = self.problem.domain();
         let hard = self.rules.values().filter(|r| r.kind() == Kind::Before).map(|r| r.pairs());
         let graph = Predecessors::new(hard.chain(self.holds.iter()));
         'restart: while result.trials.len() < search.attempts {
-            let focus = self.focus(&result.best)?;
+            space.include::<Focus>(1)?;
+            let focus = self.focus(&result.best, best.times())?;
             let priority = focus.priority(domain);
             let incumbent = result.best_trial;
             result.focus.insert(incumbent, focus);
@@ -189,6 +194,7 @@ impl Prepared<'_> {
                 let (axes, phases) = moves::axes(base);
                 for change in proposals(search, &priority, &axes, &phases) {
                     charge(Work::Region, 1)?;
+                    space.include::<Trial>(1)?;
                     let trial = result.trials.len() + 1;
                     let next = graph.apply(base, &change);
                     let (verdict, accepted) = self.trial(next, &result.best)?;

@@ -1,8 +1,9 @@
 use super::{Edit, compare, intervening};
-use icosa::{Name, Point, Result};
+use icosa::{Name, Point};
+use icosa_planning::memory::Error;
 
 #[test]
-fn mirrored_and_reordered_preferences_keep_the_same_winner() -> Result<()> {
+fn mirrored_and_reordered_preferences_keep_the_same_winner() -> Result<(), Error> {
     let base = compare(Edit::Base)?;
     assert_eq!(base.score, [0, 2]);
     assert_eq!(base.memory.peak_bytes(), 192);
@@ -18,7 +19,7 @@ fn mirrored_and_reordered_preferences_keep_the_same_winner() -> Result<()> {
 }
 
 #[test]
-fn distinguish_a_better_score_from_an_invalidated_clock() -> Result<()> {
+fn distinguish_a_better_score_from_an_invalidated_clock() -> Result<(), Error> {
     for (edit, previous, score, peak) in [
         (Edit::Weight, Some([0, 6]), [0, 4], 320),
         (Edit::Align, Some([1, 2]), [0, 4], 320),
@@ -34,7 +35,7 @@ fn distinguish_a_better_score_from_an_invalidated_clock() -> Result<()> {
 }
 
 #[test]
-fn ready_order_changes_work_and_live_bytes_at_equal_tick_cost() -> Result<()> {
+fn ready_order_changes_work_and_live_bytes_at_equal_tick_cost() -> Result<(), Error> {
     for (edit, work, peak) in [(Edit::Base, 2, 192), (Edit::Tie, 4, 128)] {
         let run = compare(edit)?;
         assert_eq!(run.previous, Some(run.score));

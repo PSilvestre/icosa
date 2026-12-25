@@ -357,10 +357,12 @@ impl Formula {
     }
 
     /// The points of `self` outside each guard, whose locals are floors in every clause of
-    /// `self`. One unit for each pair of a clause and a guard. `None` without enough units.
+    /// `self`. One unit for each pair of a clause and a guard. `None` without enough units or
+    /// with more than `most` clauses after a guard.
     fn without_guards<'a>(
         mut self,
         guards: impl IntoIterator<Item = &'a Clause>,
+        most: usize,
         meter: &mut Meter<'_>,
     ) -> Result<Option<Self>> {
         for guard in guards {
@@ -376,29 +378,45 @@ impl Formula {
                     Some(false) => next.push(prefix),
                     met => next.extend(Self::cut(prefix, guard, met.is_some())?.0),
                 }
+                if next.len() > most {
+                    return Ok(None);
+                }
             }
             self.0 = next;
         }
         Ok(Some(self))
     }
 
-    /// Whether some point of `self` is outside each guard. No guard has a local. The search goes
-    /// depth first, so that one such point ends it.
+    /// Whether some point of `self` is outside each guard. No guard has a local.
     pub(super) fn escapes(&self, guards: &[&Clause]) -> Result<bool> {
         let mut visits = Traversal::default();
-        let mut pending: Vec<(Clause, usize)> =
-            self.0.iter().rev().map(|row| (row.clone(), 0)).collect();
-        'clauses: while let Some((row, first)) = pending.pop() {
+        for row in &self.0 {
+            if Self::clause_escapes(row, guards, &mut visits)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    // Depth first, so that one point outside ends the search. Without splits the search visits
+    // each guard once. Each split can double the rest of it, so only splits count to the cap.
+    fn clause_escapes(row: &Clause, guards: &[&Clause], visits: &mut Traversal) -> Result<bool> {
+        let mut splits = MAX_PIECES;
+        let mut pending = vec![(row.clone(), 0)];
+        'parts: while let Some((row, first)) = pending.pop() {
             for (i, &guard) in guards.iter().enumerate().skip(first) {
                 visits.step()?;
                 if implies(&row, guard) {
-                    continue 'clauses;
+                    continue 'parts;
                 }
                 let met = difference::intersects(&row, guard);
                 if met != Some(false) {
                     let outside = Self::cut(row, guard, met.is_some())?.0;
+                    splits = splits
+                        .checked_sub(outside.len().saturating_sub(1))
+                        .ok_or(Error::cap(Cap::PresburgerExpansion))?;
                     pending.extend(outside.into_iter().rev().map(|part| (part, i + 1)));
-                    continue 'clauses;
+                    continue 'parts;
                 }
             }
             if joint_feasible(&row, &[])? {
@@ -410,10 +428,11 @@ impl Formula {
 
     /// The points of `self` outside `other`, where each local of `other` is a floor. A floor has
     /// a value everywhere, so its tests can be negated. A local of `self` only asserts that a
-    /// point exists, so it needs no definition. `None` without enough units.
+    /// point exists, so it needs no definition. `None` as for `without_guards`.
     pub(super) fn without_defined(
         mut self,
         other: Self,
+        most: usize,
         meter: &mut Meter<'_>,
     ) -> Result<Option<Self>> {
         let mut pending = vec![(other, SHARED_FLOORS)];
@@ -426,14 +445,15 @@ impl Formula {
                 pending.extend(other.0.into_iter().rev().map(alone));
                 continue;
             };
-            let Some(rest) = prefix.without_guards(&tests, meter)? else { return Ok(None) };
+            let Some(rest) = prefix.without_guards(&tests, most, meter)? else { return Ok(None) };
             self = rest.canonical();
         }
         Ok(Some(self))
     }
 
     /// The points of `self` outside `other`. One unit for each comparison of two clauses and for
-    /// each clause of `other` whose locals need a definition. `None` without enough units.
+    /// each clause of `other` whose locals need a definition. `None` without enough units, or
+    /// when the result needs more than `MAX_PIECES` clauses beyond those of `self`.
     pub(crate) fn without_bounded(&self, other: &Self, units: &mut usize) -> Result<Option<Self>> {
         self.without(other, &mut Meter::new(units))
     }
@@ -442,17 +462,18 @@ impl Formula {
         if self.0.is_empty() || self.0 == other.0 {
             return Ok(Some(Self::default()));
         }
+        let most = self.0.len().saturating_add(MAX_PIECES);
         if !other.has_locals() {
             if other.0.len() > 1
                 && meter.covers(other.0.len())
                 && let Some(ranges) = other.coalesced_equalities()?
             {
-                return self.clone().without_guards(&ranges.0, meter);
+                return self.clone().without_guards(&ranges.0, most, meter);
             }
-            return self.clone().without_guards(&other.0, meter);
+            return self.clone().without_guards(&other.0, most, meter);
         }
         let plain = other.0.iter().filter(|row| !quantified(row));
-        let Some(rest) = self.clone().without_guards(plain, meter)? else { return Ok(None) };
+        let Some(rest) = self.clone().without_guards(plain, most, meter)? else { return Ok(None) };
         if rest.0.is_empty() {
             return Ok(Some(rest));
         }
@@ -460,14 +481,15 @@ impl Formula {
         if !meter.take(hidden.len())? {
             return Ok(None);
         }
-        rest.without_defined(Self(hidden).defined()?, meter)
+        rest.without_defined(Self(hidden).defined()?, most, meter)
     }
 
-    /// The points of `self` outside `other`. Only the request limits the comparisons.
+    /// The points of `self` outside `other`. Only the request limits the comparisons. A cap
+    /// limits the clauses that the subtraction adds.
     pub(crate) fn minus(&self, other: &Self) -> Result<Self> {
         let mut unlimited = usize::MAX;
         let rest = self.without_bounded(other, &mut unlimited)?;
-        Ok(rest.expect("fewer comparisons than the address space"))
+        rest.ok_or(Error::cap(Cap::PresburgerExpansion))
     }
 
     pub(crate) fn is_subset(&self, other: &Self) -> Result<bool> {

@@ -5,7 +5,7 @@ use icosa::{
     Error, Goals, Name, Problem, Request, Result, Solver, Values, runtime::Work,
     schedule::SharedOptions,
 };
-use icosa_planning::memory::{Memory, MemoryPlan};
+use icosa_planning::memory::{self, Memory, MemoryPlan};
 
 const BASE: &str = "domain={P[i]:0<=i<5; R[i]:0<=i<5}
 read={P[i]->R[i]}
@@ -74,7 +74,7 @@ struct Report {
     memory: MemoryPlan,
 }
 
-fn compare(edit: Edit) -> Result<Report> {
+fn compare(edit: Edit) -> std::result::Result<Report, memory::Error> {
     let mut cache = SharedCache::default();
     let base = Edit::Base.problem()?;
     let original = base.shared_clock_cached(&Edit::Base.strategy(), &mut cache)?;
@@ -93,7 +93,7 @@ fn compare(edit: Edit) -> Result<Report> {
     let previous = match problem.check_clock(original) {
         Ok(schedule) => Some(edit.score(&schedule.instantiate(&params, LIMIT)?)),
         Err(Error::Violation(_)) => None,
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
     let plan = reused.instantiate(&params, LIMIT)?;
     let memory = Memory::new().buffer("P", 64, ["read"]);
@@ -116,7 +116,7 @@ fn intervening(plan: &CheckedPlan, observation: &Observation) -> usize {
     position(a).abs_diff(position(b)) - 1
 }
 
-fn main() -> Result<()> {
+fn main() -> std::result::Result<(), memory::Error> {
     use Edit::{Align, Base, Bound, Mirror, Place, Reorder, Tie, Weight};
     println!("edit cold/warm [distance, feasibility] old->new [miss, weighted ticks] peak clock");
     println!("Witnesses show occupied steps / intervening events.");

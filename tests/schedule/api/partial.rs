@@ -1,7 +1,8 @@
 use crate::pluto;
 use icosa::schedule::Clock;
 use icosa::{
-    Edit, Error, Name, Problem, Relation, Result, Schedule, algebra::Flow, schedule::AffineOptions,
+    Edit, Error, Name, Problem, Relation, Result, Schedule, Solver, algebra::Flow,
+    schedule::AffineOptions,
 };
 
 fn clock(names: &[&str]) -> Clock {
@@ -42,6 +43,21 @@ fn unordered_children_erase_only_equal_prefix_ties() -> Result<()> {
     assert!(left.guarantees(&"{A[-1]->B[0]}".parse()?).is_err());
     let each = unordered(&left, 1, &[&["A".into()], &["B".into()]])?;
     assert!(each.order(None)?.is_equal(&prefix)?);
+    Ok(())
+}
+
+#[test]
+fn changed_levels_agree_on_their_kind_where_statements_tie() -> Result<()> {
+    let p: Problem = "domain={ A[i]:0<=i<4; B[i]:0<=i<4 }\nr={ B[i]->B[i+1] }".parse()?;
+    let schedule = p.solve(&Solver::default())?;
+    let mixed = schedule.relevel(|space, levels| {
+        levels[0].unordered = space.name() == Name::from("A");
+    });
+    let Err(Error::Invalid(message)) = mixed else { panic!("A and B tie before level 0") };
+    assert!(message.contains("kind differs"), "{message}");
+    let same = schedule.relevel(|_, _| ())?;
+    let read = Schedule::from_json(&same.to_json()?)?;
+    assert!(read.order(None)?.is_equal(&same.order(None)?)?);
     Ok(())
 }
 

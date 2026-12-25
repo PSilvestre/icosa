@@ -448,7 +448,7 @@ fn work_limits_and_cancellation_are_inconclusive() -> Result<()> {
     let (answer, full) = controlled(|| retention(&case, STREAM)?.check(&n(8), 1, 64))?;
     assert!(matches!(answer, RetentionCheck::Fits(_)));
     // 8 acquires and 8 holds.
-    assert!(full.count(Work::MemoryEvent) >= 16);
+    assert!(full.count(Work::Caller) >= 16);
     // The sweep itself charges, even with a prepared model.
     let retention = retention(&case, STREAM)?;
     let swept = Request::new(Some(0), None).run(|| retention.check(&n(8), 1, 64));

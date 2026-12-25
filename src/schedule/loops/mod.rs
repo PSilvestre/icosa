@@ -460,6 +460,13 @@ impl Times {
     }
 
     fn checked(self) -> Result<Self> {
+        self.check_instances()?;
+        self.check_kinds()?;
+        Ok(self)
+    }
+
+    /// Each instance is in one entry.
+    fn check_instances(&self) -> Result<()> {
         let mut visits = Traversal::default();
         for entries in self.groups() {
             for (i, a) in entries.iter().enumerate() {
@@ -472,8 +479,11 @@ impl Times {
                 }
             }
         }
+        Ok(())
+    }
 
-        // Entries that can tie must agree on the kind of their next level.
+    /// Entries that can tie agree on the kind of their next level.
+    fn check_kinds(&self) -> Result<()> {
         let mut forms = BTreeMap::<_, Vec<_>>::new();
         for entry in self.entries() {
             let unordered: smallvec::SmallVec<[bool; 8]> =
@@ -498,7 +508,7 @@ impl Times {
                 }
             }
         }
-        Ok(self)
+        Ok(())
     }
 
     /// Every entry, by statement.

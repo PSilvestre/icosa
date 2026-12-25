@@ -293,21 +293,30 @@ fn weak_list_order_charges_the_equal_prefix() {
 #[test]
 fn a_hull_bounds_each_output_axis_and_knows_when_it_is_exact() -> Result<()> {
     let window: Relation = "{ A[i] -> B[j] : 0 <= i < 4 and i <= j <= i + 2 }".parse()?;
-    let (axes, exact) = window.hull()?;
-    assert!(exact);
+    let hull = window.hull()?;
+    assert!(hull.exact());
     let at = |f: &icosa::algebra::Piecewise, i: i64| -> Result<Option<Point>> {
         f.evaluate(&Point::new("A", vec![Int::from(i)]), &Values::new())
     };
-    assert_eq!(at(axes[0].lower(), 3)?.map(|p| p.coordinates), Some(vec![Int::from(3)]));
-    assert_eq!(at(axes[0].upper(), 3)?.map(|p| p.coordinates), Some(vec![Int::from(5)]));
+    assert_eq!(at(&hull.lower()[0], 3)?.map(|p| p.coordinates), Some(vec![Int::from(3)]));
+    assert_eq!(at(&hull.upper()[0], 3)?.map(|p| p.coordinates), Some(vec![Int::from(5)]));
     let triangle: Relation =
         "{ A[i] -> B[j, k] : 0 <= i < 4 and 0 <= j and 0 <= k and j + k <= i }".parse()?;
-    let (axes, exact) = triangle.hull()?;
-    assert_eq!(axes.len(), 2);
-    assert!(!exact, "the box holds j = k = i, which the triangle does not");
+    let hull = triangle.hull()?;
+    assert_eq!((hull.lower().len(), hull.upper().len()), (2, 2));
+    assert!(!hull.exact(), "the box holds j = k = i, which the triangle does not");
     let shared: Relation = "{ A[i] -> B[i] : 0 <= i < 4; A[i] -> C[i+1] : 3 <= i < 6 }".parse()?;
     assert!(matches!(shared.hull(), Err(Error::Invalid(_))));
     Ok(())
+}
+
+#[test]
+fn spaces_that_merge_leave_no_copies() -> Result<()> {
+    let both: Set = "{ A[i] : 0 <= i < 3; B[i] : 0 <= i < 3; C[i] : i = 7 }".parse()?;
+    let merged = both.rename("B".into(), "A".into())?;
+    assert_eq!(merged.piece_count(), 2);
+    assert_eq!(merged.union(&Set::default()), merged);
+    same(&merged, "{ A[i] : 0 <= i < 3; C[7] }")
 }
 
 #[test]

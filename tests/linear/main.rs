@@ -5,7 +5,7 @@ mod integer_search;
 mod support;
 
 use icosa::{
-    Error, Int, Point, Result, Set, Values,
+    Error, Int, Point, Request, Result, Set, Values,
     optimization::{Matrix, Optimum, Polyhedron, Rational, Simplex},
     runtime::Context,
 };
@@ -55,6 +55,25 @@ fn lattice_operations_preserve_the_integer_solution_space() -> Result<()> {
     assert_eq!(a.multiply(&k)?, Matrix::zeros(2, 2));
     assert!(a.solve(&v(&[2, 3]))?.is_some());
     assert!(a.solve(&v(&[2, 4]))?.is_none());
+    Ok(())
+}
+
+#[test]
+fn row_operations_charge_the_size_of_their_values() -> Result<()> {
+    let work = |scale: Int| -> Result<usize> {
+        let mut m = Matrix::zeros(8, 8);
+        for i in 0..8 {
+            for (j, x) in m[i].iter_mut().enumerate() {
+                *x = &scale * ((i * i * 7 + i * j * 5 + j * 11) % 19);
+            }
+        }
+        let request = Request::default();
+        request.run(|| m.hermite())?;
+        Ok(request.total())
+    };
+    // A common factor changes no quotient.
+    let (narrow, wide) = (work(1.into())?, work(Int::from(1) << 6400_usize)?);
+    assert!(narrow > 0 && wide > 2 * narrow, "{narrow} and {wide}");
     Ok(())
 }
 

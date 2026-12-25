@@ -34,8 +34,8 @@ pub(crate) fn detached<T: Send>(
 }
 
 /// Like `detached`, for work that can take long. It has a request on every thread, so its
-/// limits do not depend on the thread. A signal can stop it on the main thread. Short work
-/// finishes on this thread. Longer work starts again on a helper thread.
+/// limits do not depend on the thread. A signal can stop it on the main thread, where short
+/// work finishes on this thread and longer work starts again on a helper thread.
 pub(crate) fn searching<T: Send>(
     py: Python<'_>,
     operation: impl Fn() -> rs::Result<T> + Send + Sync,
@@ -43,11 +43,14 @@ pub(crate) fn searching<T: Send>(
     if INSIDE.get() {
         return detached(py, operation);
     }
+    let request = rs::Request::uncounted();
+    if !receives_signals(py)? {
+        return detached(py, || request.run(operation));
+    }
     if let Some(value) = detached(py, || rs::runtime::with_budget(SHORT, &operation))? {
         return Ok(value);
     }
-    let request = rs::Request::default();
-    interruptible(py, &request, || request.run(operation))?.map_err(error)
+    polled(py, &request, || request.run(operation))?.map_err(error)
 }
 
 /// Release the interpreter lock during `operation`, which starts `request` itself.
@@ -88,10 +91,10 @@ fn polled<T: Send>(
             let worker = thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work)?;
             let mut raised = None;
             while finished.recv_timeout(POLL) == Err(RecvTimeoutError::Timeout) {
-                // Later signals mean the same. Take them here, not in the caller's cleanup.
+                // Take every signal here, not in the caller's cleanup. The last one decides.
                 if let Err(signal) = Python::attach(|py| py.check_signals()) {
                     request.cancel();
-                    raised.get_or_insert(signal);
+                    raised = Some(signal);
                 }
             }
             let value = worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -100,19 +103,19 @@ fn polled<T: Send>(
     })
 }
 
-/// Marks this thread as inside a request until it is dropped.
-struct Inside;
+/// Marks this thread as inside a request until it is dropped. A waiting pool thread can run
+/// another request, so the earlier mark comes back.
+struct Inside(bool);
 
 impl Inside {
     fn enter() -> Self {
-        INSIDE.set(true);
-        Self
+        Self(INSIDE.replace(true))
     }
 }
 
 impl Drop for Inside {
     fn drop(&mut self) {
-        INSIDE.set(false);
+        INSIDE.set(self.0);
     }
 }
 

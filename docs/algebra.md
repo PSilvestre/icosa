@@ -149,8 +149,9 @@ empty fiber has no value. A nonempty fiber without an extremum yields
 `Error::Unbounded`. `first` and `last` leave such a fiber out. A piece without
 an extremum matters only where no other piece has a better output.
 `Set::lex_min`, `count` and `sum` take fixed parameter values.
-`map.hull()?` returns the `AxisBounds` of each output axis and whether the box
-that they span is the relation itself.
+`map.hull()?` returns a `Hull`. Its `lower` and `upper` hold one function of the input
+for each output axis, and `exact` tells whether the box that they span is the
+relation itself.
 
 | Question | Query |
 |---|---|

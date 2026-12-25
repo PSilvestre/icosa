@@ -30,11 +30,21 @@ pub(super) const CLUSTER: usize = 4;
 
 const SPENT: &str = "the coefficient model spent its share of the work";
 
-/// Whether another search can still settle the problem. Work, memory, cancellation and the
-/// budget of the solve end every search.
+/// Whether [`Solver::budget`] ran out.
+pub(super) fn is_spent(error: &Error) -> bool {
+    error.hit_cap(&[
+        Cap::AffineRows,
+        Cap::AffineRankBranches,
+        Cap::ComponentDirections,
+        Cap::ClockFeasibilityChecks,
+    ])
+}
+
+/// Whether another search can still settle the problem. The work of the request, cancellation
+/// and the budget of the solve end every search.
 pub(super) fn gives_way(error: &Error) -> bool {
-    const CAPS: &[Cap] = &[Cap::SimplexPivots, Cap::IntegerBranches, Cap::ComponentRecursion];
-    matches!(error, Error::Stalled | Error::Limit(Limit::Workspace { .. })) || error.hit_cap(CAPS)
+    matches!(error, Error::Stalled | Error::Limit(Limit::Workspace { .. } | Limit::Cap(_)))
+        && !is_spent(error)
 }
 
 /// How a component search starts.
@@ -245,10 +255,11 @@ impl Solver<'_> {
         let (mut failed, mut spent) = (false, false);
         self.merged = false;
         for (i, &(search, merge)) in searches.iter().enumerate() {
-            if !merge && !self.merged && self.undecided == 0 {
+            let last = last && i + 1 == searches.len();
+            let differs = merge || self.merged || last && self.undecided > 0;
+            if !differs {
                 continue;
             }
-            let last = last && i + 1 == searches.len();
             misses.enter(search.strategy(), merge);
             let result = match search {
                 Search::Unit => self.unit(dims, links),

@@ -27,6 +27,7 @@ use std::{path::PathBuf, sync::Arc};
 fn error(e: draw::Error) -> PyErr {
     match e {
         draw::Error::Engine(e) => crate::error(e),
+        draw::Error::Memory(e) => crate::diagnostics::memory_error(e),
         draw::Error::Invalid(reason) => PyValueError::new_err(reason),
         draw::Error::Io(e) => e.into(),
         draw::Error::Export(reason) => crate::diagnostics::Error::new_err(reason),

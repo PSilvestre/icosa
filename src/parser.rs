@@ -245,7 +245,8 @@ impl<'a> Parser<'a> {
 
     fn guard(&mut self) -> Result<Formula> {
         let mut result = Formula::default();
-        for clause in self.alternatives(Self::condition, Definitions::conjunction)? {
+        let all = |terms: Vec<_>| Definitions::conjunction(terms.into_iter().map(Ok));
+        for clause in self.alternatives(Self::condition, all)? {
             result.append(clause);
         }
         if self.eat("implies") {
@@ -327,19 +328,23 @@ impl<'a> Parser<'a> {
     }
 
     fn comparison(&mut self) -> Result<Formula> {
-        let mut links = Vec::new();
+        let (mut orders, mut atoms) = (Vec::new(), Vec::new());
         let compared = self.chain(&COMPARISONS, |left, op, right| {
-            links.push(if op.starts_with("<<") || op.starts_with(">>") {
-                list_order(left, op, right)?
+            if op.starts_with("<<") || op.starts_with(">>") {
+                orders.push(list_order(left, op, right)?);
             } else {
-                Formula::all(compare_lists(left, op, right)?)
-            });
+                atoms.extend(compare_lists(left, op, right)?);
+            }
             Ok(())
         })?;
         if !compared {
             return Err(self.unexpected("a comparison"));
         }
-        Ok(Definitions::conjunction(links)?.ordered())
+        let atoms = Formula::all(atoms);
+        if orders.is_empty() {
+            return Ok(atoms);
+        }
+        Ok(Definitions::conjunction(orders.into_iter().chain([atoms]).map(Ok))?.ordered())
     }
 
     /// Visit each link of a chain such as `0 <= i, j < N`. False if there is no operator.

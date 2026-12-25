@@ -245,7 +245,7 @@ Otherwise the search returns `Error::Invalid`.
 The active `Request` bounds the work of `usage`, `reserved` and `weighted`. A maximum over unbounded
 parameters can fail with `Error::Unbounded` or `Error::Unsupported`. `check`
 and a serial machine cap enumerated points per binding with `limit` and
-charge `Work::MemoryEvent` for each event they sweep. Their byte totals
+charge `Work::Caller` for each event they sweep. Their byte totals
 and memory-time use checked `u128` arithmetic. An overflow returns
 `Error::Invalid`. Symbolic counts use unbounded integers.
 

@@ -173,7 +173,7 @@ fn saved(text: &str, opts: &Options) -> icosa::Result<()> {
     }
     let case = Case::from_json(text)?;
     println!("captured = {}", case.icosa);
-    println!("running = {}", env!("CARGO_PKG_VERSION"));
+    println!("running = {}", icosa::VERSION);
     settings(&case, opts, false);
     report(&case, opts)
 }

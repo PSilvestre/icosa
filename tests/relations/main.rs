@@ -13,7 +13,7 @@ use icosa::{
     algebra::{Tuple, Wrapped, set, tuple},
     optimization::Polyhedron,
     runtime::{Limit, Work},
-    schedule::{Kind, LoopIndex},
+    schedule::Kind,
 };
 use std::ops::RangeInclusive;
 use support::{same, stops};
@@ -1012,21 +1012,32 @@ fn explicit_parameters_and_piece_local_coordinates() -> Result<()> {
 }
 
 #[test]
-fn expressions_keep_their_values_and_relations_through_text() -> Result<()> {
+fn expressions_read_from_text() -> Result<()> {
     let [i, j] = ["i", "j"].map(Expr::var);
     let n = Expr::param("N");
-    let write = |x: &Expr| serde_json::to_string(x).expect("an expression over names");
-    for slot in [
-        &i * 3 - &j + 7,
-        (i.clone().floor_div(3) * 2 + &n).floor_div(5) % 4,
-        (&i + i.clone().floor_div(4) - &j) % 7,
-        i.min(&n).max(&j * -1),
-        n.min(&i - 2).floor_div(3) + (&j % 2).max(&i),
-        Expr::constant(Int::from(1) << 80usize) - &n * 2,
-        Expr::from(Affine::parameter("j".into()) * Int::from(-2) + Affine::parameter("i".into())),
+    let [first, second] = ["i", "j"].map(|name| Affine::parameter(name.into()));
+    for (slot, text) in [
+        (&i * 3 - &j + 7, r#"{"sum":[["3",I],["-1",J],["1",{"linear":["7",[]]}]]}"#),
+        (
+            (i.clone().floor_div(3) * 2 + &n).floor_div(5) % 4,
+            r#"{"modulo":[{"floor":[{"sum":[["2",{"floor":[I,"3"]}],["1",N]]},"5"]},"4"]}"#,
+        ),
+        (
+            (&i + i.clone().floor_div(4) - &j) % 7,
+            r#"{"modulo":[{"sum":[["1",I],["1",{"floor":[I,"4"]}],["-1",J]]},"7"]}"#,
+        ),
+        (i.min(&n).max(&j * -1), r#"{"maximum":[{"minimum":[I,N]},{"sum":[["-1",J]]}]}"#),
+        (
+            Expr::constant(Int::from(1) << 80usize) - &n * 2,
+            r#"{"sum":[["1",{"linear":["1208925819614629174706176",[]]}],["-2",N]]}"#,
+        ),
+        (Expr::from(second * Int::from(-2) + first), r#"{"linear":["0",[["i","1"],["j","-2"]]]}"#),
     ] {
-        let read: Expr = serde_json::from_str(&write(&slot)).expect("a written expression");
-        assert_eq!(write(&read), write(&slot));
+        let text = text
+            .replace('I', r#"{"linear":["0",[["i","1"]]]}"#)
+            .replace('J', r#"{"linear":["0",[["j","1"]]]}"#)
+            .replace('N', r#"{"parameter":"N"}"#);
+        let read: Expr = serde_json::from_str(&text).expect(&text);
         assert_eq!(read.to_string(), slot.to_string());
         for [a, b, c] in grid([-7..=7, -3..=3, -2..=2], |_| true) {
             let values = at([("i", a), ("j", b), ("N", c)]);
@@ -1062,9 +1073,6 @@ fn expression_text_is_checked() {
     ] {
         assert!(read(bad).is_err(), "{bad}");
     }
-    // Only names have a text form.
-    let coordinate = Expr::from(LoopIndex::Coordinate(0).affine());
-    assert!(serde_json::to_string(&coordinate).is_err());
 }
 
 #[test]

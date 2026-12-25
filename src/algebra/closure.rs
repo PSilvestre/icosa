@@ -117,11 +117,12 @@ impl Relation {
 }
 
 impl Closure {
-    /// Positive-length paths, exact when [`Self::try_exact`] completes within `budget`.
-    /// Otherwise a cover: every pair of a start and an end of an edge. If each edge increases
-    /// lexicographically, the cover holds only increasing pairs and proves that no path returns.
+    /// Positive-length paths, exact when [`Self::try_exact`] completes within `budget` and the
+    /// fixed caps of the solver. Otherwise a cover: every pair of a start and an end of an edge.
+    /// If each edge increases lexicographically, the cover holds only increasing pairs and proves
+    /// that no path returns.
     pub fn compute(edges: &Relation, budget: usize) -> Result<Self> {
-        if let Some(paths) = Self::try_exact(edges, budget)? {
+        if let Some(paths) = optional_proof(Self::try_exact(edges, budget))? {
             let simple = optional_proof(paths.simplify().map(Some))?;
             return Ok(Self { relation: simple.unwrap_or(paths), exact: true });
         }

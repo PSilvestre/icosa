@@ -29,7 +29,7 @@ assert_eq!(memory.measure(&plan)?.peak_bytes(), 1024);
 let out = memory.schedule(&problem, &Values::new(), 16)?;
 assert_eq!(out.peak_bytes(), 128);
 assert_eq!(out.capacities(), [128]);
-# Ok::<(), icosa::Error>(())
+# Ok::<(), icosa_planning::memory::Error>(())
 ```
 
 Every A produces 128 bytes. Executing each B immediately after its A lets
@@ -44,7 +44,8 @@ For a parameterized size, use
 `Memory::new().buffer_expr("A", Expr::var("N") * 16, ["read"]).with_budget(4096)`.
 Supply `N` in the plan parameters. Each A gets the same number of bytes.
 The budget caps the sum of all slot capacities, including idle slots.
-Both analysis and scheduling return `Error::MemoryBudget` if no candidate fits.
+Measurement, analysis and scheduling return `memory::Error::Budget` if no plan fits.
+Every other error is `memory::Error::Icosa`.
 
 Among the orders it tries, the scheduler prefers a lower peak and then
 a smaller pool. It can trade parallelism for memory. A failed search
@@ -92,14 +93,14 @@ original problem.
 `with_budget` limits total reserved bytes for every entry point. A candidate
 within budget always wins over one outside it. Among fitting plans prefer
 lower peak, then lower reserved bytes, keeping the baseline on equal cost.
-If none fits, `Error::MemoryBudget` reports the cap and the smallest pool
+If none fits, `memory::Error::Budget` reports the cap and the smallest pool
 tried. A lower peak can require a larger pool. Stop early when reserved bytes
 reach the largest sum of input and output bytes required by any one event.
 Both ordering and slot selection are heuristics. The scheduler does not
 optimize soft goals or prove that a memory cap is infeasible.
 
 The enumeration limit applies independently to domain size and total rule
-pairs. A request charges one `Work::MemoryEvent` per greedy selection and
+pairs. A request charges one `Work::Caller` per greedy selection and
 per event in each allocation pass. Building the allocation graph charges
 traversal work for nodes and selected read pairs. A new measurement of a
 checked plan skips enumeration and validation.

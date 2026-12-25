@@ -197,10 +197,7 @@ fn long_sums_take_no_stack() -> Result<()> {
             right = &x * (k % 3) + &right;
         }
         let at = Values::from([("x".into(), 2.into())]);
-        let text = serde_json::to_string(&left).expect("an expression over names");
-        let read: Expr = serde_json::from_str(&text).expect("a written expression");
-        assert_eq!(read.to_string(), left.to_string());
-        for sum in [&left, &left.clone(), &right, &read] {
+        for sum in [&left, &left.clone(), &right] {
             assert_eq!(sum.evaluate(&at)?, Int::from(199_999));
             same(&tuple("A", [&x]).to(tuple("B", [sum]), [])?, "{ A[x] -> B[99999x + 1] }")?;
         }
@@ -234,7 +231,6 @@ fn deep_nesting_is_an_error() -> Result<()> {
         let deep = (0..100_000).fold(x.clone(), |e, _| (e + 7).floor_div(2));
         assert!(matches!(deep.evaluate(&at), Err(Error::Invalid(_))));
         assert!(matches!(set([tuple("A", [&deep])], []), Err(Error::Invalid(_))));
-        assert!(serde_json::to_string(&deep).is_err());
         assert!(deep.to_string().contains("nesting"));
         let guard = (0..100_001).fold(x.ge(0), |p, _| !p);
         assert!(guard.to_string().contains("nesting"));
@@ -251,6 +247,10 @@ fn shared_operands_are_read_once() -> Result<()> {
     let at = Values::from([("x".into(), 3.into())]);
     let doubled = (0..100).fold(x.clone(), |e, _| &e + &e);
     assert_eq!(doubled.evaluate(&at)?, Int::from(3) << 100_usize);
+    let step = &x * 2 + 1;
+    let mixed = &step + &step - (&x - 4) + &x * 2 - &x * 2;
+    assert_eq!(mixed.evaluate(&at)?, Int::from(15));
+    same(&tuple("A", [&x]).to(tuple("B", [&mixed]), [])?, "{ A[x] -> B[3x + 6] }")?;
     let least = (0..60).fold(x.clone(), |e, _| e.min(&e + 1).max(&e - 1));
     assert_eq!(least.evaluate(&at)?, Int::from(3));
     let guard = (0..60).fold(x.ge(0), |p, _| p.clone() & (p | x.ge(5)));
@@ -262,24 +262,6 @@ fn a_shared_expression_has_no_endless_text() {
     let x = Expr::var("x");
     let shared = (0..50).fold(x.clone(), |e, _| e.clone().floor_div(2) + e % 3);
     assert!(shared.to_string().contains("too long"));
-    assert!(serde_json::to_string(&shared).is_err());
     let guard = (0..60).fold(x.ge(0), |p, _| p.clone() & (p | x.ge(5)));
     assert!(guard.to_string().contains("too long"));
-}
-
-#[test]
-fn every_written_expression_reads_back() -> Result<()> {
-    let x = Expr::var("x");
-    let at = Values::from([("x".into(), 1_000_000.into())]);
-    let mut nested = x.clone();
-    let mut written = 0;
-    for level in 0..100 {
-        nested = (&nested + level).floor_div(2);
-        let Ok(text) = serde_json::to_string(&nested) else { break };
-        let copy: Expr = serde_json::from_str(&text).unwrap();
-        assert_eq!(copy.evaluate(&at)?, nested.evaluate(&at)?);
-        written += 1;
-    }
-    assert!((20..100).contains(&written), "{written} levels");
-    Ok(())
 }

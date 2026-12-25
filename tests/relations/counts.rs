@@ -126,6 +126,21 @@ fn projected_intervals_preserve_exclusions_on_visible_and_hidden_axes() -> Resul
 }
 
 #[test]
+fn an_empty_axis_decides_the_count_next_to_an_unbounded_one() -> Result<()> {
+    let gaps = "0<=z<=20 and exists(e: 0<=e<=6 and 0<=z-3*e<=1)";
+    for (tests, expected) in [
+        ("x>=0 and 0<=y<=50 and y%4=1 and y%6=0", Ok(0.into())),
+        ("x>=0 and x%2!=0 and x%2!=1 and 0<=y<=50", Ok(0.into())),
+        ("x>=0 and 0<=y<=50 and y%4=1", Err(Error::Unbounded)),
+    ] {
+        let set: Set = format!("{{ A[x,y,z] : {tests} and {gaps} }}").parse()?;
+        assert_eq!(set.count(&Values::new()), expected, "{tests}");
+        assert_eq!(set.sum(1, &Values::new()), expected, "{tests}");
+    }
+    Ok(())
+}
+
+#[test]
 fn interval_counts_split_around_excluded_points() -> Result<()> {
     let set: Set = "{ A[i] : 0<=i<2048 and i!=555 and exists(q : 256*q<=i<=256*q+99) }".parse()?;
     assert!(with_budget(1, || set.cardinality())?.is_none());

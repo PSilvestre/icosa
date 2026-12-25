@@ -140,7 +140,6 @@ pub fn diagnostic(error: &Failure, limit: usize) -> Result<Figure> {
         }
         Failure::Exhausted => "Clock family exhausted",
         Failure::Limit(_) | Failure::Cancelled | Failure::Deadline => "Undecided",
-        Failure::MemoryBudget { .. } => "Memory budget exceeded",
         Failure::Stalled => "Affine search stalled",
         _ => return Err(Error::Invalid("expected a scheduling diagnostic".into())),
     };

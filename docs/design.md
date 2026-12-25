@@ -70,7 +70,7 @@ Algebra and solving
 | `algebra/space/coordinates.rs`, `algebra/space/endpoints.rs` | Selection and comparison of coordinates. Products, restriction, projection and composition of tuple spaces. |
 | `algebra/space/functions.rs`, `algebra/space/points.rs` | Partial functions, extrema and axis bounds. Samples and enumeration. |
 | `algebra/space/view.rs` | Borrowed access to stored pieces inside the crate |
-| `algebra/image.rs` | Substitution of affine outputs in compositions and image tests |
+| `algebra/space/image.rs` | Substitution of affine outputs in compositions and image tests |
 | `algebra/{shape,builder,interchange}.rs` | Tuple spaces, typed construction, import and export of constraints |
 | `algebra/piece.rs` | The conjunctions of a set or relation in executable form |
 | `algebra/cardinality.rs`, `algebra/quasipolynomial.rs`, `algebra/extrema/` | Guarded counts, moments and quasipolynomials. Vertices, affine hulls and strides. |
@@ -195,7 +195,7 @@ search is greedy across rows. It gives no optimum for the whole schedule.
 3. Components: shared loops, scalar cuts and offsets on the dependence graph, first with one inner order for all outer steps, then without.
 4. If there are preferences, the same list for the required orders alone. The offsets are then fitted to the preferences.
 
-A search gives way when it stalls, reaches the pivot or branch cap, or does not fit the [workspace](configuration.md#solver-workspace). A dense model that another attempt follows gets 8,192 work units. Each unit of `budget` pays for at most 1,024 units of a dense model. Request work, cancellation and a spent `budget` end the solve. If every search fails, the first limit is reported, otherwise a stall.
+A search gives way when it stalls, reaches a fixed cap other than `budget`, or does not fit the [workspace](configuration.md#solver-workspace). A dense model that another attempt follows gets 8,192 work units. Each unit of `budget` pays for at most 1,024 units of a dense model. Request work, cancellation and a spent `budget` end the solve. If every search fails, the first limit is reported, otherwise a stall.
 
 `Fusion::Joint` uses only 1 and 2. `Separate` starts at 3 with a scalar cut, and so does `Auto` when every producer must finish before any consumer. Fusion joins at most 64 statements, a weighted scalar row keeps at most 4 together, and components nest at most 64 deep. Rows from components are not Pluto's: they can cut a tileable band that the dense model keeps.
 

@@ -1,8 +1,9 @@
-use super::{form, names, points, same, stops};
+use super::{form, names, plain, points, same, stops};
 use icosa::algebra::Dim::{Input, Local};
 use icosa::{
-    Point, Request, Result, Set, Space, Values,
+    Error, Point, Request, Result, Set, Space, Values,
     algebra::{BasicPiece, Test},
+    runtime::Limit,
 };
 
 #[test]
@@ -97,6 +98,51 @@ fn subtraction_of_many_disjoint_pieces_is_limited_only_by_the_request() -> Resul
     assert_eq!(wide.difference(&others)?, wide);
     assert!(!wide.is_subset(&others)?);
     stops(100, || wide.difference(&others));
+    Ok(())
+}
+
+/// The names of `n` axes, and `lo <= x <= hi` for each of them.
+fn ranges(n: usize, lo: i32, hi: i32) -> (String, Vec<String>) {
+    let names: Vec<_> = (0..n).map(|i| format!("x{i}")).collect();
+    let bounds = names.iter().map(|x| format!("{lo}<={x}<={hi}")).collect();
+    (names.join(","), bounds)
+}
+
+#[test]
+fn a_complement_with_exponentially_many_pieces_ends_at_a_cap() {
+    let (axes, strips) = ranges(40, 0, 1);
+    let outside = format!("{{ [{axes}] : not ({}) }}", strips.join(" or ")).parse::<Set>();
+    assert!(matches!(outside, Err(Error::Limit(Limit::Cap(_)))));
+}
+
+#[test]
+fn a_subset_test_with_exponentially_many_parts_ends_at_a_cap() -> Result<()> {
+    let (axes, sides) = ranges(19, 0, 3);
+    let (_, mut guards) = ranges(17, 1, 2);
+    // Together these four guards cover everything, but no cheap test sees it.
+    for x in ["x17<=1", "x17>=2"] {
+        guards.extend(["x18<=1", "x18>=2"].map(|y| format!("({x} and {y})")));
+    }
+    let cube: Set = format!("{{ [{axes}] : {} }}", sides.join(" and ")).parse()?;
+    let cover: Set = format!("{{ [{axes}] : {} }}", guards.join(" or ")).parse()?;
+    assert!(matches!(cube.is_subset(&cover), Err(Error::Limit(Limit::Cap(_)))));
+    Ok(())
+}
+
+#[test]
+fn a_union_above_the_cap_on_added_pieces_can_still_be_split() -> Result<()> {
+    let n = 65_600;
+    let piece = |k: i32| {
+        plain(vec![
+            (form(-5 * k, &[(Input(0), 1)]), Test::Nonnegative),
+            (form(5 * k + 3, &[(Input(0), -1)]), Test::Nonnegative),
+        ])
+    };
+    let intervals = points(1, (0..n).map(piece))?;
+    let middle: Set = "{ A[i] : 1<=i<=2 }".parse()?;
+    let rest = intervals.difference(&middle)?;
+    assert_eq!(rest.piece_count(), usize::try_from(n).unwrap() + 1);
+    assert!(rest.is_subset(&"{ A[i] : i<=0 or i>=3 }".parse()?)?);
     Ok(())
 }
 

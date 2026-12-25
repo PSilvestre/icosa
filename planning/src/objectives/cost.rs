@@ -99,6 +99,9 @@ impl Cost {
 impl Tier {
     /// The goals of a family, one tier for each priority. An alignment costs its miss, and any
     /// other goal costs `distance` of its rule, for example [`Metric::Gap`] or [`Metric::Work`].
+    ///
+    /// The tiers can name goals of `family` that are not rules of the problem. Rank them with
+    /// that family among the candidates.
     pub fn goals(
         problem: &Problem,
         family: &SharedOptions,

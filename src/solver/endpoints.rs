@@ -1,11 +1,11 @@
 //! The lexicographic optimum of a union, for all values of the other variables. Each clause has
 //! an optimum on every region of these variables. Then the regions of different clauses compete.
 use super::linear::{coordinates, mirror, regions, split_exclusions};
-use super::{Affine, Atom, Clause, Formula, joint_feasible, local_index, locals};
+use super::{Affine, Atom, Clause, Formula, MAX_PIECES, joint_feasible, local_index, locals};
 use super::{next_index, rename, temporary_index, witnesses};
 use crate::name::Var;
 use crate::runtime::Meter;
-use crate::{Error, Result};
+use crate::{Cap, Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The optimum of one part of the union. In `row` the first `bounded` axes have their optimum.
@@ -99,7 +99,8 @@ impl Formula {
 
     /// The first tuple of axes in lexicographic order, or the last one, in each fiber. At the
     /// first difference of two candidates the better value wins, and without a difference the
-    /// candidate that stops earlier. Only the request limits the comparisons.
+    /// candidate that stops earlier. Only the request limits the comparisons. A cap limits the
+    /// clauses that each candidate leaves.
     pub(crate) fn optimum(&self, axes: &[Var], first: bool, require_bound: bool) -> Result<Self> {
         let mut found = self.candidates(axes, first)?;
         let contested = |found: &[Candidate]| found.iter().any(|c| c.source != found[0].source);
@@ -129,8 +130,8 @@ impl Formula {
                 let equal = rival.bounded < own.bounded || tie;
                 let entries = &beaten[..own.bounded.min(rival.bounded) + usize::from(equal)];
                 let worse = Self(entries.iter().flat_map(|f| f.0.iter().cloned()).collect());
-                let rest = std::mem::take(left).without_defined(worse, &mut meter)?;
-                *left = rest.expect("fewer comparisons than the address space");
+                let rest = std::mem::take(left).without_defined(worse, MAX_PIECES, &mut meter)?;
+                *left = rest.ok_or(Error::cap(Cap::PresburgerExpansion))?;
             }
         }
         let mut graph = Self::default();

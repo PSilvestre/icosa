@@ -4,7 +4,7 @@ use super::{Buffers, Problem, loops, memory_model};
 use crate::{
     Point, Relation, Set, Values,
     analysis::storage::Times,
-    diagnostics::DependenceWitness,
+    diagnostics::{DependenceWitness, memory_error},
     notebook, plot, point,
     request::{detached, searching},
     values,
@@ -368,7 +368,8 @@ impl CheckedPlan {
         budget_bytes: Option<u128>,
     ) -> PyResult<MemoryPlan> {
         let model = memory_model(buffers, budget_bytes);
-        searching(py, || model.measure(&self.0)).map(MemoryPlan)
+        let plan = searching(py, || Ok(model.measure(&self.0)))?;
+        plan.map(MemoryPlan).map_err(memory_error)
     }
 
     /// Check order only at this plan's parameter assignment.

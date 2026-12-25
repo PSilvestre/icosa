@@ -4,6 +4,7 @@ mod candidates;
 mod capture;
 mod cost;
 mod evidence;
+mod execution;
 mod finite;
 mod frontier;
 mod gaps;
@@ -22,14 +23,15 @@ pub use candidates::{Candidate, Progress, Rejection, Source, Verdict};
 pub use capture::RankingFile;
 use cost::Readings;
 pub use cost::{Cost, Metric, Tier};
+use execution::Evaluator;
 pub use frontier::{Choice, Frontier};
 use gaps::TickGaps;
 pub use guided::{Optimization, Search, Stop, Trial};
-use icosa::{
-    Int, Name, Point, Problem, Relation, Result, Rule, Set, Space, Values, schedule::Kind,
-};
+use icosa::runtime::Workspace;
+use icosa::schedule::{Kind, Times};
+use icosa::{Int, Name, Point, Problem, Relation, Result, Rule, Set, Space, Values};
 pub use moves::Transformation;
-use serial::Costs;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What runs the instances of a schedule.
@@ -185,6 +187,39 @@ impl Assessment {
     }
 }
 
+/// An [`Assessment`] without its name and map.
+struct Measured {
+    observations: Vec<Measurement>,
+    scores: Vec<Int>,
+    terms: Vec<Vec<Int>>,
+    witnesses: Vec<Option<usize>>,
+    violations: Vec<CapacityViolation>,
+    excess: Int,
+    serial: Option<SerialSummary>,
+}
+
+impl Measured {
+    /// The order of [`Assessment::key`].
+    fn key(&self) -> (&Int, &[Int]) {
+        (&self.excess, &self.scores)
+    }
+
+    fn named(self, name: String, schedule_map: Relation) -> Assessment {
+        let Self { observations, scores, terms, witnesses, violations, excess, serial } = self;
+        Assessment {
+            name,
+            schedule_map,
+            observations,
+            scores,
+            terms,
+            witnesses,
+            violations,
+            excess,
+            serial,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Ranking {
     /// The name of the first candidate.
@@ -211,6 +246,7 @@ struct Prepared<'a> {
     problem: &'a Problem,
     model: &'a Objectives,
     storage: Option<&'a Model>,
+    /// The rules of the problem and the goals of the families.
     rules: BTreeMap<Name, &'a Rule>,
     /// Parameters of the domain and rules.
     parameters: BTreeSet<Name>,
@@ -221,16 +257,21 @@ struct Prepared<'a> {
     cases: Vec<Binding>,
     /// Present with storage in symbolic mode.
     endpoints: Option<Endpoints<'a>>,
+    /// Accounts for `cases`.
+    space: Workspace,
 }
 
 impl Objectives {
     /// Rank in declaration order. The first feasible minimum wins exact ties.
-    /// A failed work limit aborts the whole operation, including family search.
+    /// A failed work or workspace limit aborts the whole operation, including family search.
+    /// A tier can name a rule of the problem or a goal of a ranked family.
     pub fn rank(&self, problem: &Problem, candidates: &[Candidate]) -> Result<Ranking> {
-        self.prepare(problem)?.compare(candidates)
+        let goals = Candidate::goals(candidates, problem)?;
+        self.prepare(problem, &goals)?.compare(candidates)
     }
 
-    fn prepare<'a>(&'a self, problem: &'a Problem) -> Result<Prepared<'a>> {
+    /// Metrics can name the rules of the problem and `goals`.
+    fn prepare<'a>(&'a self, problem: &'a Problem, goals: &'a [Rule]) -> Result<Prepared<'a>> {
         if self.tiers.is_empty() || region(&self.context)?.is_empty()? {
             return Err(invalid("expected cost tiers and a nonempty parameter context"));
         }
@@ -239,17 +280,19 @@ impl Objectives {
         for tier in &self.tiers {
             tier.prepare(&mut metrics, !matches!(self.machine, Machine::Symbolic))?;
         }
-        let parameters = problem.rules().iter().flat_map(|r| r.pairs().parameters());
+        let rules = problem.rules().iter().chain(goals);
+        let parameters = rules.clone().flat_map(|r| r.pairs().parameters());
         let mut prepared = Prepared {
             problem,
             model: self,
             storage,
-            rules: problem.rules().iter().map(|r| (r.name(), r)).collect(),
+            rules: rules.map(|r| (r.name(), r)).collect(),
             parameters: problem.domain().parameters().iter().chain(parameters).copied().collect(),
             metrics,
             holds: storage.map(|s| storage_orders(problem, s)).transpose()?,
             cases: Vec::new(),
             endpoints: None,
+            space: Workspace::new()?,
         };
         for m in &prepared.metrics {
             prepared.validate(m)?;
@@ -281,7 +324,9 @@ impl Prepared<'_> {
 
     fn enumerate(&mut self, limit: usize) -> Result<()> {
         let rules: Vec<_> = self.rules.values().copied().collect();
-        self.cases = Binding::enumerate(self.model, self.problem, &rules, limit)?;
+        let space = &mut self.space;
+        self.cases =
+            Binding::enumerate(self.model, self.problem, &rules, &self.parameters, limit, space)?;
         Ok(())
     }
 
@@ -347,21 +392,25 @@ impl Prepared<'_> {
         Ok(Measurement { values, execution: None, parameters: None })
     }
 
-    /// Evaluate one globally checked priority.
-    fn measure(&self, name: String, schedule_map: Relation) -> Result<Assessment> {
+    /// Evaluate globally checked times in serial order. `map` is their map, if it is known.
+    fn measure(&self, times: &Times, map: Option<&Relation>) -> Result<Measured> {
         let (observations, serial, violations) = match &self.model.machine {
             Machine::Symbolic => {
-                let profile = self.profile(&schedule_map)?;
-                let rows = vec![self.symbolic(&schedule_map, profile.as_ref())?];
+                let map = match map {
+                    Some(map) => Cow::Borrowed(map),
+                    None => Cow::Owned(times.map(self.problem.domain())?),
+                };
+                let profile = self.profile(&map)?;
+                let rows = vec![self.symbolic(&map, profile.as_ref())?];
                 let violations = self.violations(&rows, |pool, _| {
                     let peak = profile.as_ref().map(|p| p.peak(pool)).transpose()?.flatten();
                     Ok(peak.map(|peak| (peak.parameters, Cut::Time(peak.cut))))
                 })?;
                 (rows, None, violations)
             }
-            Machine::Serial { limit, costs, slots } => {
-                let costs = Costs { limit: *limit, work: costs, slots: slots.as_ref() };
-                let (rows, summary, over) = self.serial(&schedule_map, costs)?;
+            Machine::Serial { costs, slots, .. } => {
+                let budget = slots.as_ref().and_then(Memory::budget);
+                let (rows, summary, over) = self.serial(times, costs, budget)?;
                 let mut violations = self.violations(&rows, |pool, _| {
                     let peak = summary.peaks.iter().find(|peak| peak.pool == pool);
                     Ok(peak.and_then(|peak| Some((peak.parameters.clone(), peak.cut.clone()?))))
@@ -369,9 +418,9 @@ impl Prepared<'_> {
                 violations.extend(over);
                 (rows, Some(summary), violations)
             }
-            Machine::Timed { limit, resources } => {
-                let cases = self.cases.iter();
-                let rows = cases.map(|c| self.time(c, resources, *limit, &schedule_map));
+            Machine::Timed { resources, .. } => {
+                let clock = Evaluator::new(times, &self.cases)?;
+                let rows = self.cases.iter().map(|case| self.time(case, resources, &clock));
                 let rows = rows.collect::<Result<Vec<_>>>()?;
                 let violations = self.violations(&rows, |pool, worst| {
                     let tick = worst.execution.as_ref().and_then(|run| run.peak_time(pool));
@@ -385,17 +434,7 @@ impl Prepared<'_> {
         let scores = self.model.tiers.iter().map(|tier| score(tier, &observations, &maxima));
         let (scores, terms, witnesses) = scores.collect::<Result<_>>()?;
         let excess = violations.iter().map(|v| &v.bytes - Int::from(v.capacity)).sum();
-        Ok(Assessment {
-            name,
-            schedule_map,
-            observations,
-            scores,
-            terms,
-            witnesses,
-            violations,
-            excess,
-            serial,
-        })
+        Ok(Measured { observations, scores, terms, witnesses, violations, excess, serial })
     }
 }
 

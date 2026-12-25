@@ -63,7 +63,7 @@ fn million_stream_peaks_at_eight_gib_without_replay() -> Result<()> {
         Ok((usage, peak))
     })?;
     assert_eq!(peak, Int::from(GIB8));
-    assert_eq!(request.count(Work::MemoryEvent), 0);
+    assert_eq!(request.count(Work::Caller), 0);
     assert!(request.total() < 1_000_000, "{}", request.total());
     // Startup, steady state and drain. The last hold is at 999999 + 1023.
     let cuts = [
@@ -314,7 +314,7 @@ fn finite_replay_agrees_on_short_streams() -> Result<()> {
             (peak.pool, peak.cut.clone(), peak.logical, peak.physical),
             (Name::from("hbm"), Some(Cut::Time(vec![Int::from(cut)])), bytes, bytes)
         );
-        assert!(request.count(Work::MemoryEvent) >= usize::try_from(2 * n).unwrap());
+        assert!(request.count(Work::Caller) >= usize::try_from(2 * n).unwrap());
     }
     Ok(())
 }

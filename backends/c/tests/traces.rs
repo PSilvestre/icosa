@@ -198,14 +198,42 @@ fn only_a_proved_level_gets_a_pragma() -> Result<()> {
 }
 
 #[test]
+fn the_body_of_a_loop_alone_has_no_parameter_limit() -> Result<()> {
+    let p: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<=i}".parse()?;
+    let schedule = Schedule::from_map(p, &"[N]->{S[i,j]->[i,j]:0<=j<=i<N}".parse()?)?;
+    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    assert!(LoopNode::parameter_limit(&nodes).is_some());
+    let mut part = &nodes[..];
+    while let [LoopNode::If { body, .. }] = part {
+        part = body;
+    }
+    let [LoopNode::Scan { body, .. }] = part else { panic!("expected one outer loop") };
+    assert_eq!(LoopNode::parameter_limit(body), None);
+    Ok(())
+}
+
+#[test]
 fn a_caller_names_the_function() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i]:0<=i<N}".parse()?;
     let nodes = shared(&p)?.lower(&Values::new(), Split::Ordered)?;
     let named = |name| Options { name, ..Options::default() };
     assert_eq!(run(&build(&nodes, &named("scan_2"), "named", &[])?, 1)?.1, ["S[0]"]);
-    for wrong in
-        ["", "2d", "_run", "a-b", "\u{e9}", "while", "icosa_mod", "uint64_t", "NULL", "asm"]
-    {
+    for wrong in [
+        "",
+        "2d",
+        "_run",
+        "a-b",
+        "\u{e9}",
+        "while",
+        "icosa_mod",
+        "uint64_t",
+        "NULL",
+        "asm",
+        "offsetof",
+        "SIZE_MAX",
+        "PTRDIFF_MIN",
+        "WCHAR_MAX",
+    ] {
         assert!(emit(&nodes, &named(wrong)).is_err(), "{wrong}");
     }
     Ok(())

@@ -1,64 +1,59 @@
-//! Run a checked schedule map one instance at a time.
+//! Run a checked clock one instance at a time.
 use super::binding::Binding;
+use super::execution::{Evaluator, Execution};
 use super::{CapacityViolation, Measurement, Metric, Prepared, Readings, SerialSummary, WorkGap};
-use crate::memory::{Memory, Slots};
+use crate::memory::Slots;
 use crate::replay::Span;
 use crate::retention::{Cut, Peak, Retained};
 use icosa::runtime::charge;
-use icosa::{Int, Name, Relation, Result, Rule, runtime::Work};
-use num_traits::Signed;
+use icosa::schedule::Times;
+use icosa::{Int, Name, Result, Rule, runtime::Work};
 use std::collections::BTreeMap;
-
-/// What a serial execution costs, apart from its order.
-#[derive(Clone, Copy)]
-pub(super) struct Costs<'a> {
-    pub(super) limit: usize,
-    /// Work of each statement, one by default.
-    pub(super) work: &'a BTreeMap<Name, u64>,
-    pub(super) slots: Option<&'a Memory>,
-}
+use std::slice;
 
 /// The serial execution of one binding.
 struct Run<'a> {
     case: &'a Binding,
-    /// The first time coordinate of each instance.
-    ticks: Vec<Int>,
-    /// The position of each instance.
-    positions: Vec<usize>,
+    execution: Execution,
     /// Work completed before each position, then the total.
     elapsed: Vec<u128>,
 }
 
 impl<'a> Run<'a> {
-    fn new(case: &'a Binding, map: &Relation, costs: Costs<'_>) -> Result<Self> {
+    /// `costs` is the work of each statement, one by default.
+    fn new(case: &'a Binding, clock: &Evaluator<'_>, costs: &BTreeMap<Name, u64>) -> Result<Self> {
         charge(Work::Region, 1)?;
-        let (order, times) = case.execution(map, costs.limit)?;
-        let positions = case.positions(&order)?;
-        let ticks = positions.iter().map(|&p| times[p].coordinates[0].clone()).collect();
+        let execution = clock.at(case)?;
         let mut elapsed = vec![0];
         let mut total = 0u128;
-        for point in &order {
-            total += u128::from(costs.work.get(&point.space.name()).copied().unwrap_or(1));
+        for &i in &execution.instances {
+            let cost = costs.get(&case.points[i].space.name());
+            total += u128::from(cost.copied().unwrap_or(1));
             elapsed.push(total);
         }
-        Ok(Self { case, ticks, positions, elapsed })
+        Ok(Self { case, execution, elapsed })
+    }
+
+    /// The step of an instance.
+    fn step(&self, instance: usize) -> Span<usize> {
+        Span::at(self.execution.positions[instance])
     }
 
     /// Work strictly between two instances, in either order.
     fn between(&self, a: usize, b: usize) -> u128 {
-        let (a, b) = (self.positions[a], self.positions[b]);
+        let (a, b) = (self.execution.positions[a], self.execution.positions[b]);
         self.elapsed[a.max(b)].saturating_sub(self.elapsed[a.min(b) + 1])
     }
 
-    /// Read the distances of one rule. The result is its first pair with the most work between.
+    /// Read the distances of one rule. The result is the most work between a pair, and the first
+    /// such pair.
     fn rule(
         &self,
         rule: &Rule,
         pairs: &[(usize, usize)],
         values: &mut Readings,
-    ) -> Option<WorkGap> {
-        let apart = |&(a, b): &(usize, usize)| (&self.ticks[a] - &self.ticks[b]).abs();
-        let gap = pairs.iter().map(apart).max().unwrap_or(Int::ZERO);
+    ) -> Option<(u128, usize, usize)> {
+        let gap = self.execution.gap(pairs);
         let gaps = pairs.iter().rev().map(|&(a, b)| (self.between(a, b), a, b));
         let worst = gaps.max_by_key(|gap| gap.0);
         let name = rule.name().to_string();
@@ -66,16 +61,14 @@ impl<'a> Run<'a> {
         values.insert(Metric::Work(name.clone()), Int::from(work));
         values.insert(Metric::Miss(name.clone()), Int::from(gap != Int::ZERO));
         values.insert(Metric::Gap(name), gap);
-        let (cost, a, b) = worst?;
-        let pair = (self.case.points[a].clone(), self.case.points[b].clone());
-        Some(WorkGap { cost, pair, parameters: self.case.parameters.clone() })
+        worst
     }
 
     /// Read the pools, one peak each in caller order. A step is a position, so instances of one
     /// tick stay apart.
     fn storage(&self, values: &mut Readings) -> Result<Vec<Peak>> {
         let Some(storage) = &self.case.storage else { return Ok(Vec::new()) };
-        let live = storage.occupy(|i| Span::at(self.positions[i]))?;
+        let live = storage.occupy(|i| self.step(i))?;
         let time = live.memory_time(|s| self.elapsed[s.last + 1] - self.elapsed[s.first])?;
         values.insert(Metric::MemoryTime, Int::from(time));
         let peaks = live.peaks()?.into_iter().map(|peak| {
@@ -92,7 +85,7 @@ impl<'a> Run<'a> {
         values: &mut Readings,
     ) -> Result<Option<CapacityViolation>> {
         let Some(outputs) = &self.case.slots else { return Ok(None) };
-        let live = outputs.occupy(|i| Span::at(self.positions[i]))?;
+        let live = outputs.occupy(|i| self.step(i))?;
         let Slots { usage, reserved_at, .. } = Slots::assign(&live)?;
         values.insert(Metric::SlotPeak, Int::from(usage.peak));
         values.insert(Metric::SlotReserved, Int::from(usage.reserved));
@@ -108,23 +101,24 @@ impl<'a> Run<'a> {
 }
 
 impl Prepared<'_> {
-    /// Measure every binding. Also gives the worst excess over the slot budget. The first
+    /// Measure every binding. Also gives the worst excess over the slot `budget`. The first
     /// binding wins ties.
     pub(super) fn serial(
         &self,
-        map: &Relation,
-        costs: Costs<'_>,
+        times: &Times,
+        costs: &BTreeMap<Name, u64>,
+        budget: Option<u128>,
     ) -> Result<(Vec<Measurement>, SerialSummary, Option<CapacityViolation>)> {
-        let budget = costs.slots.and_then(Memory::budget);
+        let clock = Evaluator::new(times, &self.cases)?;
         let mut measurements = Vec::with_capacity(self.cases.len());
         let mut summary = SerialSummary { gaps: BTreeMap::new(), peaks: Vec::new() };
         let mut over: Option<CapacityViolation> = None;
         for case in &self.cases {
-            let run = Run::new(case, map, costs)?;
+            let run = Run::new(case, &clock, costs)?;
             let mut values = Readings::new();
             for (rule, pairs) in self.rules.values().zip(&case.pairs) {
-                if let Some(gap) = run.rule(rule, pairs, &mut values) {
-                    summary.widen(rule.name(), gap);
+                if let Some(worst) = run.rule(rule, pairs, &mut values) {
+                    summary.widen(rule.name(), case, worst);
                 }
             }
             summary.raise(run.storage(&mut values)?);
@@ -144,8 +138,8 @@ impl Prepared<'_> {
     pub(super) fn serial_peak(
         &self,
         summary: &SerialSummary,
-        map: &Relation,
-        costs: Costs<'_>,
+        times: &Times,
+        costs: &BTreeMap<Name, u64>,
         pool: Name,
     ) -> Result<Option<(&Binding, Cut, Vec<Retained>)>> {
         let peak = summary.peaks.iter().find(|peak| peak.pool == pool);
@@ -155,17 +149,19 @@ impl Prepared<'_> {
         };
         let case = self.cases.iter().find(|case| case.parameters == peak.parameters);
         let case = case.expect("a peak names its binding");
-        let run = Run::new(case, map, costs)?;
+        let run = Run::new(case, &Evaluator::new(times, slice::from_ref(case))?, costs)?;
         let storage = case.storage.as_ref().expect("a pool peak needs storage");
-        let live = storage.occupy(|i| Span::at(run.positions[i]))?.retained(pool, step)?;
+        let live = storage.occupy(|i| run.step(i))?.retained(pool, step)?;
         Ok(Some((case, Cut::Ordinal(step), live)))
     }
 }
 
 impl SerialSummary {
-    fn widen(&mut self, rule: Name, gap: WorkGap) {
-        if self.gaps.get(&rule).is_none_or(|old| old.cost < gap.cost) {
-            self.gaps.insert(rule, gap);
+    fn widen(&mut self, rule: Name, case: &Binding, (cost, a, b): (u128, usize, usize)) {
+        if self.gaps.get(&rule).is_none_or(|old| old.cost < cost) {
+            let pair = (case.points[a].clone(), case.points[b].clone());
+            let parameters = case.parameters.clone();
+            self.gaps.insert(rule, WorkGap { cost, pair, parameters });
         }
     }
 

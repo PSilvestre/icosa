@@ -388,8 +388,12 @@ impl Schedule {
         Ok(levels.len() < 2 || self.times.permutable(rules, path, levels.clone())?)
     }
 
-    /// Change the levels of each statement in [`Self::serial`] and check the result, which has no
-    /// tail. All statements need the same number of levels.
+    /// Change the levels of each statement in [`Self::serial`] and check the result against the
+    /// required rules. All statements need the same number of levels, and statements that can tie
+    /// before a level agree whether it is unordered.
+    ///
+    /// The result has no tail, one band over all levels, and no marks or anchors. So levels that
+    /// an [`Anchor`] fixes can move, unlike in [`Self::edit`].
     ///
     /// ```
     /// use icosa::{Problem, Solver};
@@ -410,14 +414,12 @@ impl Schedule {
         if times.entries().any(|entry| entry.levels.len() != width) {
             return Err(invalid("statements need the same number of levels"));
         }
+        times.check_kinds()?;
         let bands = vec![Band::new(Vec::new(), 0..width)];
-        let total = times.is_total(problem.domain())?;
-        Self::checked(
-            problem,
-            times,
-            Notes { order: notes.order, bands, ..Notes::default() },
-            total,
-        )
+        let notes = Notes { order: notes.order, bands, ..Notes::default() };
+        let schedule = Self::checked(problem, times, notes, false)?;
+        let total = schedule.times.is_total(schedule.problem.domain())?;
+        Ok(Self { total, ..schedule })
     }
 
     /// Every band with the strongest flags that hold.

@@ -202,20 +202,23 @@ impl Matrix {
             self.data.swap(i * self.cols + k, j * self.cols + k);
         }
     }
-    fn add(&mut self, i: usize, j: usize, q: &Int) {
+    /// Add `q` times row `j` to another row `i`. Returns the work: one step for each entry, and
+    /// one for each further machine word that it writes.
+    fn add(&mut self, i: usize, j: usize, q: &Int) -> usize {
         if q.is_zero() {
-            return;
+            return 0;
         }
-        for k in 0..self.cols {
-            let d = &self[j][k] * q;
-            self[i][k] += d;
+        let range = |i: usize| i * self.cols..(i + 1) * self.cols;
+        let rows = self.data.get_disjoint_mut([range(i), range(j)]);
+        let [row, other] = rows.expect("two different rows");
+        let mut words = 0;
+        for (x, y) in row.iter_mut().zip(&*other).filter(|(_, y)| !y.is_zero()) {
+            *x += y * q;
+            words += x.bits() / 64;
         }
+        self.cols.saturating_add(usize::try_from(words).unwrap_or(usize::MAX))
     }
-    /// Machine words in row `i`. An update of the row costs at least this many steps.
-    fn words(&self, i: usize) -> usize {
-        self[i].iter().map(|x| 1 + usize::try_from(x.bits() / 64).unwrap_or(usize::MAX - 1)).sum()
-    }
-    /// Subtract `q` times row `j` from row `i` here and in `u`, and charge the words written.
+    /// Subtract `q` times row `j` from row `i` here and in `u`, and charge the work.
     fn subtract(
         &mut self,
         u: &mut Self,
@@ -225,8 +228,7 @@ impl Matrix {
     ) -> Result<()> {
         let q = -q;
         for m in [self, u] {
-            m.add(i, j, &q);
-            work.add(m.words(i))?;
+            work.add(m.add(i, j, &q))?;
         }
         Ok(())
     }

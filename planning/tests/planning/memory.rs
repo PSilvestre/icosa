@@ -1,15 +1,21 @@
 use icosa::schedule::{Plan, Step};
 use icosa::{
-    Error, Expr, Point, Problem, Request, Result, Values,
+    Error, Expr, Point, Problem, Request, Values,
     runtime::{Limit, Work},
     schedule::OrderFailure,
 };
-use icosa_planning::memory::Memory;
+use icosa_planning::memory::{self, Memory};
+
+type Result<T> = std::result::Result<T, memory::Error>;
 
 const NO_READS: [&str; 0] = [];
 
 fn point(name: &str) -> Point {
     Point::new(name, [] as [i32; 0])
+}
+
+fn under<T>(request: &Request, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    request.run(|| Ok(operation()))?
 }
 
 fn stream() -> Result<(Problem, Memory, Values)> {
@@ -41,12 +47,15 @@ fn interleave_producers_and_consumers_instead_of_retaining_a_batch() -> Result<(
 fn memory_planning_respects_both_limits() -> Result<()> {
     let (problem, memory, params) = stream()?;
     let req = Request::default();
-    req.run(|| memory.schedule(&problem, &params, 16))?;
-    assert!(matches!(memory.schedule(&problem, &params, 14), Err(Error::Limit(_))));
+    under(&req, || memory.schedule(&problem, &params, 16))?;
+    assert!(matches!(
+        memory.schedule(&problem, &params, 14),
+        Err(memory::Error::Icosa(Error::Limit(_)))
+    ));
     let req = Request::new(Some(req.total() - 1), None);
     assert!(matches!(
-        req.run(|| memory.schedule(&problem, &params, 16)),
-        Err(Error::Limit(Limit::Work))
+        under(&req, || memory.schedule(&problem, &params, 16)),
+        Err(memory::Error::Icosa(Error::Limit(Limit::Work)))
     ));
     Ok(())
 }
@@ -94,7 +103,7 @@ fn an_unordered_group_cannot_reuse_a_buffer_released_by_a_sibling() -> Result<()
     let plan = Plan(vec![Step::Unordered(["A", "B", "C", "D"].map(point).to_vec())]);
     assert!(matches!(
         memory.analyze(&problem, plan, &Values::new(), 4),
-        Err(Error::Violation(pair)) if pair.reason == OrderFailure::Unordered
+        Err(memory::Error::Icosa(Error::Violation(pair))) if pair.reason == OrderFailure::Unordered
     ));
     Ok(())
 }
@@ -160,12 +169,16 @@ fn buffer_declarations_require_real_producers_and_required_reads() -> Result<()>
         Memory::new().buffer("A", 1, ["missing"]),
         model.clone().buffer("A", 1, ["read"]),
     ] {
-        assert!(matches!(memory.schedule(&p, &Values::new(), 2), Err(Error::Invalid(_))));
+        assert!(matches!(
+            memory.schedule(&p, &Values::new(), 2),
+            Err(memory::Error::Icosa(Error::Invalid(_)))
+        ));
     }
     let cycle: Problem = "domain={A[];B[]}\nread={A[]->B[];B[]->A[]}".parse()?;
-    assert!(
-        matches!(model.schedule(&cycle,&Values::new(),2),Err(Error::Cycle(path)) if path.len()==2)
-    );
+    assert!(matches!(
+        model.schedule(&cycle, &Values::new(), 2),
+        Err(memory::Error::Icosa(Error::Cycle(path))) if path.len() == 2
+    ));
     Ok(())
 }
 
@@ -180,10 +193,14 @@ fn resolve_buffer_expressions_for_each_plan() -> Result<()> {
         assert_eq!(model.schedule(&p, &params, 20)?.capacities(), [bytes]);
     }
     let missing = Memory::new().buffer_expr("A", Expr::var("K"), NO_READS);
-    assert_eq!(missing.schedule(&p, &params, 16).unwrap_err(), Error::Missing("K".into()));
+    let unknown = memory::Error::Icosa(Error::Missing("K".into()));
+    assert_eq!(missing.schedule(&p, &params, 16).unwrap_err(), unknown);
     for bad in [&n - 8, &n - 9, &n * u64::MAX, n.clone().floor_div(0), &n % -2] {
         let model = Memory::new().buffer_expr("A", bad, NO_READS);
-        assert!(matches!(model.schedule(&p, &params, 16), Err(Error::Invalid(_))));
+        assert!(matches!(
+            model.schedule(&p, &params, 16),
+            Err(memory::Error::Icosa(Error::Invalid(_)))
+        ));
     }
     Ok(())
 }
@@ -197,7 +214,11 @@ fn enforce_reserved_capacity_even_when_peak_live_bytes_fit() -> Result<()> {
     let out = model.clone().with_budget(12).schedule(&p, &params, 3)?;
     assert_eq!((out.peak_bytes(), out.reserved_bytes()), (8, 12));
     let capped = model.with_budget(8);
-    let err = Error::MemoryBudget { budget: 8, reserved: 12 };
+    let err = memory::Error::Budget { budget: 8, reserved: 12 };
+    assert_eq!(
+        err.to_string(),
+        "smallest pool considered reserves 12 bytes, exceeding budget of 8"
+    );
     assert_eq!(capped.schedule(&p, &params, 3).unwrap_err(), err);
     assert_eq!(capped.analyze(&p, out.checked().plan().clone(), &params, 3).unwrap_err(), err);
     assert_eq!(Memory::new().with_budget(0).schedule(&p, &params, 3)?.reserved_bytes(), 0);
@@ -228,7 +249,7 @@ fn checked_plans_keep_their_orders_and_bindings_across_memory_queries() -> Resul
     drop(problem);
     let read = Memory::new().buffer_expr("A", Expr::var("N") * 8, ["read"]);
     let request = Request::default();
-    let out = request.run(|| read.measure(&plan))?;
+    let out = under(&request, || read.measure(&plan))?;
     assert_eq!(request.count(Work::Sample), 0);
     assert_eq!(out.peak_bytes(), 8 * 64);
     assert_eq!(out.checked().plan(), plan.plan());
@@ -236,7 +257,7 @@ fn checked_plans_keep_their_orders_and_bindings_across_memory_queries() -> Resul
     assert_eq!(scratch.measure(&plan)?.peak_bytes(), 64);
     assert_eq!(
         read.with_budget(64).measure(&plan).unwrap_err(),
-        Error::MemoryBudget { budget: 64, reserved: 512 }
+        memory::Error::Budget { budget: 64, reserved: 512 }
     );
     assert_eq!(plan.into_plan(), *out.checked().plan());
     Ok(())

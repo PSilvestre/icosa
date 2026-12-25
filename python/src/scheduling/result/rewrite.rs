@@ -3,7 +3,7 @@ use super::{Band, Edit, Schedule};
 use crate::{
     Relation, Set,
     inspection::{Tuple, tuple},
-    request::detached,
+    request::{detached, searching},
 };
 use engine::schedule::Rewrite as Op;
 use pyo3::{prelude::*, types::PyTuple};
@@ -105,7 +105,7 @@ impl ScheduleGroup {
 }
 
 pub(super) fn groups(py: Python<'_>, schedule: &engine::Schedule) -> PyResult<Tuple> {
-    let mut bands = detached(py, || schedule.bands())?;
+    let mut bands = searching(py, || schedule.bands())?;
     bands.sort_by_key(|b| b.levels.start);
     let notes = schedule.notes();
     tuple(

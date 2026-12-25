@@ -225,7 +225,7 @@ impl Events {
     /// between aliases. A hold before its acquire is
     /// [`Error::Invalid`](icosa::Error::Invalid).
     pub(crate) fn occupy<T: Copy + Ord>(&self, steps: Vec<Span<T>>) -> Result<Occupancy<'_, T>> {
-        charge(Work::MemoryEvent, steps.len())?;
+        charge(Work::Caller, steps.len())?;
         traverse(self.values.iter().map(|value| value.holds.len() + 1).sum())?;
         let mut values = Vec::with_capacity(self.values.len());
         for Value { acquire, holds, .. } in &self.values {

@@ -4,10 +4,14 @@ use crate::memory::Memory;
 use crate::replay::{Events, Occupancy, Span};
 use crate::retention::{Model, PreparedStorage};
 use crate::{invalid, region, traverse};
-use icosa::{Point, Problem, Relation, Result, Rule, Set, Values};
+use icosa::runtime::Workspace;
+use icosa::{Name, Point, Problem, Result, Rule, Set, Values};
+use std::collections::BTreeSet;
 
 /// One parameter binding of a problem. Instances are indices into `points`.
 pub(super) struct Binding {
+    /// Bounds each enumeration.
+    pub(super) limit: usize,
     pub(super) parameters: Values,
     /// All instances in point order.
     pub(super) points: Vec<Point>,
@@ -25,8 +29,9 @@ pub(super) struct Placed {
 }
 
 impl Placed {
-    fn new(events: Events, points: &[Point]) -> Result<Self> {
+    fn new(events: Events, points: &[Point], space: &mut Workspace) -> Result<Self> {
         let instances = events.locate(|p| -> Result<_> { Ok(find(points, p)) })?;
+        space.include::<usize>(instances.len())?;
         Ok(Self { events, instances })
     }
 
@@ -47,18 +52,19 @@ impl Placed {
 impl Binding {
     /// The limit applies to the bindings and, in each binding, to the
     /// instances, to the pairs of all rules together and to each storage
-    /// enumeration. The storage events must lie in the problem domain.
+    /// enumeration. The storage events must lie in the problem domain. `parameters` are those
+    /// of the domain and the rules, and `space` accounts for the result.
     pub(super) fn enumerate(
         model: &Objectives,
         problem: &Problem,
         rules: &[&Rule],
+        parameters: &BTreeSet<Name>,
         limit: usize,
+        space: &mut Workspace,
     ) -> Result<Vec<Self>> {
         let storage = model.storage.as_ref().map(PreparedStorage::model);
         let context = &model.context;
-        let params = problem.rules().iter().flat_map(|r| r.pairs().parameters());
-        let stored = storage.into_iter().flat_map(Model::parameters);
-        let mut required = problem.domain().parameters().iter().chain(params).chain(stored);
+        let mut required = parameters.iter().chain(storage.into_iter().flat_map(Model::parameters));
         if let Some(p) = required.find(|p| !context.parameters().contains(p)) {
             return Err(invalid(format!("missing execution parameter {p}")));
         }
@@ -70,7 +76,9 @@ impl Binding {
         if bindings.is_empty() {
             return Err(invalid("empty execution context"));
         }
-        let bind = |parameters| Self::new(problem, rules, (storage, memory), parameters, limit);
+        space.include::<Self>(bindings.len())?;
+        let bind =
+            |parameters| Self::new(problem, rules, (storage, memory), parameters, limit, space);
         bindings.into_iter().map(bind).collect()
     }
 
@@ -80,35 +88,34 @@ impl Binding {
         (storage, memory): (Option<&Model>, Option<&Memory>),
         parameters: Values,
         limit: usize,
+        space: &mut Workspace,
     ) -> Result<Self> {
+        space.include::<Vec<(usize, usize)>>(rules.len())?;
         let points = problem.domain().points(&parameters, limit)?;
+        space.include::<Point>(points.len())?;
         let mut remaining = limit;
         let mut pairs = Vec::with_capacity(rules.len());
         for rule in rules {
             let links = rule.pairs().pairs(&parameters, remaining)?;
             remaining -= links.len();
+            space.include::<(usize, usize)>(links.len())?;
             traverse(links.len())?;
             pairs.push(links.iter().map(|(a, b)| (find(&points, a), find(&points, b))).collect());
         }
-        let stored = |model: &Model| Placed::new(Events::new(model, &parameters, limit)?, &points);
-        let storage = storage.map(stored).transpose()?;
-        let slots = |memory: &Memory| {
-            let baseline = problem.linearize(&parameters, limit)?;
-            Placed::new(memory.values(&baseline)?, &points)
+        let storage = match storage {
+            Some(model) => {
+                Some(Placed::new(Events::new(model, &parameters, limit)?, &points, space)?)
+            }
+            None => None,
         };
-        let slots = memory.map(slots).transpose()?;
-        Ok(Self { parameters, points, pairs, storage, slots })
-    }
-
-    /// All instances in the order of `map`, with their times.
-    pub(super) fn execution(
-        &self,
-        map: &Relation,
-        limit: usize,
-    ) -> Result<(Vec<Point>, Vec<Point>)> {
-        let mut list = map.pairs(&self.parameters, limit)?;
-        list.sort_unstable_by(|(_, x), (_, y)| x.coordinates.cmp(&y.coordinates));
-        Ok(list.into_iter().unzip())
+        let slots = match memory {
+            Some(memory) => {
+                let baseline = problem.linearize(&parameters, limit)?;
+                Some(Placed::new(memory.values(&baseline)?, &points, space)?)
+            }
+            None => None,
+        };
+        Ok(Self { limit, parameters, points, pairs, storage, slots })
     }
 
     /// The position of each instance in an order of all instances.
@@ -130,6 +137,6 @@ fn bindings(context: &Set, limit: usize) -> Result<Vec<Values>> {
     Ok(points.map(|point| names.iter().copied().zip(point.coordinates).collect()).collect())
 }
 
-fn find(points: &[Point], point: &Point) -> usize {
+pub(super) fn find(points: &[Point], point: &Point) -> usize {
     points.binary_search(point).expect("rules, storage and schedules are scoped to the domain")
 }

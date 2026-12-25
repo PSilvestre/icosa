@@ -1,5 +1,5 @@
 //! Problems with named rules, and the queries and solvers that take one.
-use super::diagnostics::{Conflict, CycleAnalysis, evidence};
+use super::diagnostics::{Conflict, CycleAnalysis, evidence, memory_error};
 use super::{
     Int, Relation, Set, Values, bindings, builder, declared, error, event, plot,
     request::{Request, detached, interruptible, searching},
@@ -258,7 +258,8 @@ impl Problem {
     ) -> PyResult<MemoryPlan> {
         let fixed = self.bindings(params, named)?;
         let memory = memory_model(buffers, budget_bytes);
-        searching(py, || memory.schedule(&self.0, &fixed, limit)).map(MemoryPlan)
+        let plan = searching(py, || Ok(memory.schedule(&self.0, &fixed, limit)))?;
+        plan.map(MemoryPlan).map_err(memory_error)
     }
 
     /// Find a schedule and check it against every required rule.

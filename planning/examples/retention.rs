@@ -34,7 +34,7 @@ fn stream(n: u64) -> Result<Retention> {
 fn measure<T>(query: impl FnOnce() -> Result<T>) -> Result<(T, usize, usize)> {
     let request = Request::default();
     let value = request.run(query)?;
-    Ok((value, request.total(), request.count(Work::MemoryEvent)))
+    Ok((value, request.total(), request.count(Work::Caller)))
 }
 
 fn replay(retention: &Retention, n: u64, expected: u64) -> Result<String> {
@@ -64,4 +64,9 @@ fn main() -> Result<()> {
         println!("{n}\t{peak}\t{work}\t{}", replay(&retention, n, expected)?);
     }
     Ok(())
+}
+
+#[test]
+fn symbolic_peaks_match_a_replay() -> Result<()> {
+    main()
 }

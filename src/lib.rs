@@ -112,6 +112,9 @@ use optimization::{Matrix, Optimum, Polyhedron, Rational, Simplex};
 use runtime::{Cap, FixedCap, Limit, Work};
 use schedule::{AffineOptions, Fusion, Kind, OrderFailure, OrderWitness};
 
+/// The version of this crate, which files and reports state.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The result of every fallible operation of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -136,8 +139,6 @@ pub enum Error {
     Internal(&'static str),
     #[error("work limit reached: {0}")]
     Limit(#[source] Limit),
-    #[error("smallest pool considered reserves {reserved} bytes, exceeding budget of {budget}")]
-    MemoryBudget { budget: u128, reserved: u128 },
     #[error("unbounded integer range")]
     Unbounded,
     #[error("missing parameter {0}")]
@@ -166,7 +167,7 @@ impl Error {
     }
 
     /// The stable name of the category: `stalled`, `limit`, `cycle`, `exhausted`, `unordered`,
-    /// `violation`, `cancelled`, `deadline`, `memory_budget`, `unbounded`, `unsupported`,
+    /// `violation`, `cancelled`, `deadline`, `unbounded`, `unsupported`,
     /// `internal` or `invalid_input`.
     pub fn name(&self) -> &'static str {
         match self {
@@ -178,7 +179,6 @@ impl Error {
             Self::Violation(_) => "violation",
             Self::Cancelled => "cancelled",
             Self::Deadline => "deadline",
-            Self::MemoryBudget { .. } => "memory_budget",
             Self::Unbounded => "unbounded",
             Self::Unsupported(_) => "unsupported",
             Self::Internal(_) => "internal",

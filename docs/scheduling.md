@@ -196,8 +196,7 @@ Feautrier then stalls, the call returns the error of Pluto.
 
 Both searches use the same tiers, tie order and affine options. Without tiers
 the Feautrier retry scores no soft rule, so it ignores `align` and `near`.
-`Solver::Feautrier` itself rejects `Goals::near` and `Goals::align` unless a
-tier lists them. Each search has its own budget. Use a [request](#limit-one-request) to limit the
+`Solver::Feautrier` itself rejects `Goals::near` and `Goals::align` without tiers. Each search has its own budget. Use a [request](#limit-one-request) to limit the
 combined work, including later queries. A [saved solve](replay.md)
 starts with Pluto even when Feautrier found the schedule.
 
@@ -263,7 +262,8 @@ fn main() -> icosa::Result<()> {
 }
 ```
 
-Explicit tiers score only the listed objectives. Required order always holds.
+Explicit tiers score only the listed objectives. They have to list the goals of
+`Goals::near` and `Goals::align`. Required order always holds.
 Give each name a positive weight and use it once. Empty `Goals` keeps each
 solver’s defaults: Pluto and shared clocks score every soft rule, and Feautrier
 scores none. A shared clock takes either `weights` or tiers.

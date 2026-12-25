@@ -1,8 +1,8 @@
 use super::stops;
 use icosa::runtime::with_budget;
 use icosa::{
-    Error, Point, Relation, Request, Result, Set, Space, Values,
-    algebra::Closure,
+    Error, Expr, Point, Relation, Request, Result, Set, Space, Values,
+    algebra::{Closure, set, tuple},
     optimization::{Optimum, Polyhedron, Rational},
     runtime::{Context, Limit, Work},
 };
@@ -114,6 +114,38 @@ fn integer_search_charges_the_same_work_for_any_number_of_workers() -> Result<()
     for _ in 0..4 {
         assert_eq!(charge(if cfg!(feature = "parallel") { 4 } else { 1 })?, serial);
     }
+    Ok(())
+}
+
+#[test]
+fn a_repeated_condition_is_kept_once() -> Result<()> {
+    let i = Expr::var("i");
+    let guards = || (0..20_000).map(|_| i.ge(0));
+    let request = Request::default();
+    let listed = request.run(|| set([tuple("A", [&i])], guards()))?;
+    assert_eq!(request.count(Work::Expansion), 0);
+    let joined = guards().reduce(|a, b| a & b).expect("a guard");
+    let request = Request::default();
+    assert_eq!(request.run(|| set([tuple("A", [&i])], [joined]))?, listed);
+    assert_eq!(request.count(Work::Expansion), 0);
+    assert_eq!(listed, "{ A[i] : i >= 0 }".parse::<Set>()?);
+    Ok(())
+}
+
+#[test]
+fn a_closure_beyond_a_solver_cap_is_a_cover() -> Result<()> {
+    // The composition through B has more products than the solver expands.
+    let pieces: Vec<_> = (0..300).map(|k| format!("A[{k}] -> B[j]; B[{k}] -> C[j]")).collect();
+    let edges: Relation = format!("{{ {} }}", pieces.join("; ")).parse()?;
+    let budget = 1_000_000;
+    let exact = Closure::try_exact(&edges, budget);
+    assert!(matches!(exact, Err(Error::Limit(Limit::Cap(_)))), "{exact:?}");
+    let cover = Closure::compute(&edges, budget)?;
+    assert!(!cover.is_exact());
+    assert!("{ A[0] -> C[5] }".parse::<Relation>()?.is_subset(cover.relation())?);
+    let powers = edges.powers(budget)?;
+    assert!(!powers.is_exact());
+    assert!("{ [2] -> [A[0] -> C[5]] }".parse::<Relation>()?.is_subset(powers.relation())?);
     Ok(())
 }
 

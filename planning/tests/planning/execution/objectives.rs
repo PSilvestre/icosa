@@ -1,12 +1,12 @@
-use super::{PIPELINE, problem, rank, run};
+use super::{PIPELINE, problem, rank, run, search, serial};
 use crate::shared;
 use icosa::{
-    Error, Int, Problem, Request, Result, Solver,
-    runtime::{Context, Limit},
+    Error, Goals, Int, Problem, Relation, Request, Result, Solver,
+    runtime::{Context, Limit, Work},
     schedule::SharedOptions,
 };
 use icosa_planning::objectives::{
-    Candidate, Cost, Machine, Metric, Objectives, RankingFile, Rejection, Source, Tier,
+    Candidate, Cost, Machine, Metric, Objectives, Ranking, RankingFile, Rejection, Source, Tier,
 };
 use serde_json::{Value, json};
 
@@ -36,7 +36,7 @@ fn exact_costs_separate_joint_and_independent_maxima() -> Result<()> {
     let square = json!({"positive":{"sum":["makespan",{"constant":-1}]}});
     let sum = json!({"sum":[{"gap":"left"},{"gap":"right"}]});
     let mut input = json!({
-        "format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain=[N]->{A[]:0<=N<=2;B[]:0<=N<=2;C[]:0<=N<=2}\nleft={A[]->B[]}\nright={B[]->C[]}"),
+        "format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem("domain=[N]->{A[]:0<=N<=2;B[]:0<=N<=2;C[]:0<=N<=2}\nleft={A[]->B[]}\nright={B[]->C[]}"),
         "context":"[N]->{[]:0<=N<=2}",
         "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"A":{"duration":1,"demands":{}},"B":{"duration":1,"demands":{}},"C":{"duration":1,"demands":{}}}}}},
         "call":{"rank":{"candidates":[{"name":"base","source":{"schedule_map":"[N]->{A[]->[0]:0<=N<=2;B[]->[N+1]:0<=N<=2;C[]->[4]:0<=N<=2}"}}]}},
@@ -57,7 +57,7 @@ fn exact_costs_separate_joint_and_independent_maxima() -> Result<()> {
 #[test]
 fn invalid_inputs_and_limited_search_cannot_select_an_incumbent() {
     let mut x = json!({
-        "machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[];B[]}\nread={A[]->B[]}"),
+        "machine":"symbolic","format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[];B[]}\nread={A[]->B[]}"),
         "context":"{[]}","tiers":[{"worst":{"gap":"read"}}],
         "call":{"rank":{"candidates":[{"name":"external","source":{"schedule_map":"{A[]->[1];B[]->[2]}"}}]}}
     });
@@ -172,7 +172,7 @@ fn duplicates_refer_to_the_first_matching_map_across_sources() -> Result<()> {
 
 #[test]
 fn affine_stall_is_distinct_from_no_fit() -> Result<()> {
-    let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(include_str!("../../../../tests/data/affine_retry.poly")),"context":"{[]}",
+    let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem(include_str!("../../../../tests/data/affine_retry.poly")),"context":"{[]}",
         "tiers":[{"worst":{"gap":"order"}}],"call":{"rank":{"candidates":[
             {"name":"base","source":super::solver("pluto",&["B","A"])},
             {"name":"retry","source":super::solver("feautrier",&["B","A"])}]}}});
@@ -195,7 +195,7 @@ fn closer_clock_coordinates_can_hide_a_slower_execution() -> Result<()> {
 
 #[test]
 fn a_storage_hold_cannot_supply_a_missing_timing_edge() -> Result<()> {
-    let mut x = json!({"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[];B[]}"),"context":"{[]}",
+    let mut x = json!({"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[];B[]}"),"context":"{[]}",
         "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"A":{"duration":2,"demands":{}},"B":{"duration":1,"demands":{}}}}}},
         "format":1,"storage":{"values":"{X[]}","acquires":"{A[]->X[]}","holds":"{B[]->X[]}","backing":"{X[]->X[]}","bytes":"{X[]->[4]}",
                     "pools":[{"name":"ram","allocations":"{X[]}","capacity":"3"}]},
@@ -218,7 +218,7 @@ fn a_storage_hold_cannot_supply_a_missing_timing_edge() -> Result<()> {
 fn sparse_validation_and_original_tie_order() -> Result<()> {
     let domain = (0..257).map(|i| format!("S{i}[]")).collect::<Vec<_>>().join(";");
     let times = (0..257).map(|i| format!("S{i}[]->[{i}]")).collect::<Vec<_>>().join(";");
-    let mut x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(&format!("domain={{{domain}}}\nread={{S0[]->S256[]}}")),"context":"{[]}",
+    let mut x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem(&format!("domain={{{domain}}}\nread={{S0[]->S256[]}}")),"context":"{[]}",
         "tiers":[{"worst":{"gap":"read"}}],"call":{"rank":{"candidates":[{"name":"base","source":{"schedule_map":format!("{{{times}}}")}}]}}});
     assert_eq!(rank(&x)?["candidates"][0]["scores"], json!(["256"]));
     x["problem"] = problem("domain={A[];B[]}\nread={A[]~B[]}");
@@ -263,7 +263,7 @@ fn ranking_files_require_one_complete_call() -> Result<()> {
 #[test]
 fn a_map_without_a_floor_form_can_win() -> Result<()> {
     let r = rank(
-        &json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[i]:0<=i<8}\nstep={A[i]->A[i+2]}"),
+        &json!({"machine":"symbolic","format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[i]:0<=i<8}\nstep={A[i]->A[i+2]}"),
         "context":"{[]}","tiers":[{"worst":{"gap":"step"}}],"call":{"rank":{"candidates":[
             {"name":"base","source":{"schedule_map":"{A[i]->[i]:0<=i<8}"}},
             {"name":"parity","source":{"schedule_map":"{A[i]->[i%2,i]:0<=i<8}"}}]}}}),
@@ -277,7 +277,7 @@ fn a_map_without_a_floor_form_can_win() -> Result<()> {
 #[test]
 fn serial_orders_use_every_coordinate_and_charge_intervening_work() -> Result<()> {
     let mut file = json!({
-        "icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,
+        "icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,
         "problem":problem("domain={A[];B[];C[]}\nread={A[]->C[]}"),
         "format":1,"storage":null,"context":"{[]}",
         "machine":{"serial":{"limit":3,"costs":{"B":7},"slots":null}},
@@ -337,6 +337,84 @@ fn check_replayed_map(file: &mut Value, map: &Value) -> Result<()> {
     let clock: icosa::Relation = checked["schedule_map"].as_str().unwrap().parse()?;
     assert!(clock.is_equal(&map.as_str().unwrap().parse()?)?);
     assert_eq!(checked["scores"], json!(["16"]));
+    Ok(())
+}
+
+/// Rank one family in serial order by its goals.
+fn rank_goals(problem: &Problem, family: &SharedOptions) -> Result<Ranking> {
+    search(serial(&"{[]}".parse()?, 100, None), problem, family)
+}
+
+#[test]
+fn a_family_keeps_one_incumbent_and_enumerates_once() -> Result<()> {
+    let problem: Problem = "domain={A[i]:0<=i<4;B[i]:0<=i<4}
+        read={A[i]->B[i]}
+        near={A[3]~B[0]}"
+        .parse()?;
+    let run = |copies| -> Result<(Ranking, Request)> {
+        let coefficients = vec![vec![1]; copies];
+        let family = SharedOptions { coefficients, max_offset: 1, ..SharedOptions::default() };
+        let request = Request::default();
+        Ok((request.run(|| rank_goals(&problem, &family))?, request))
+    };
+    let (one, few) = run(1)?;
+    let (same, many) = run(64)?;
+    assert_eq!(one.candidates[0].schedule_map, same.candidates[0].schedule_map);
+    assert!(many.total() > few.total());
+    assert_eq!(many.count(Work::Scan), few.count(Work::Scan));
+    assert!(few.peak_workspace_bytes() > 0);
+    assert_eq!(many.peak_workspace_bytes(), few.peak_workspace_bytes());
+    Ok(())
+}
+
+#[test]
+fn a_ranking_stays_within_its_workspace_limit() {
+    for text in [PIPELINE, include_str!("../../data/objectives/fusion.json")] {
+        let mut file: Value = serde_json::from_str(text).unwrap();
+        file["workspace_limit"] = json!(0);
+        assert!(matches!(rank(&file), Err(Error::Limit(Limit::Workspace { .. }))));
+    }
+}
+
+#[test]
+fn a_family_can_be_ranked_by_the_goals_that_it_adds() -> Result<()> {
+    let problem: Problem = "domain={A[i]:0<=i<4;B[i]:0<=i<4}".parse()?;
+    let pairs: Relation = "{A[i]->B[i]}".parse()?;
+    let family = |goals| SharedOptions { goals, max_offset: 1, ..SharedOptions::default() };
+    let near = family(Goals::new().near(pairs.clone()));
+    for family in [&near, &family(Goals::new().align(pairs))] {
+        let ranking = rank_goals(&problem, family)?;
+        assert_eq!(ranking.winner, Some(ranking.candidates[0].name.clone()));
+        assert_eq!(ranking.candidates[0].scores, [Int::ZERO]);
+    }
+    let mut model = serial(&"{[]}".parse()?, 100, None);
+    model.tiers = Tier::goals(&problem, &near, Metric::Gap)?;
+    let other = family(Goals::new().near("{A[i]->B[i+1]}".parse()?));
+    let candidate =
+        |name: &str, family| Candidate { name: name.into(), source: Source::Family(family) };
+    let candidates = [candidate("near", near), candidate("other", other)];
+    assert!(matches!(model.rank(&problem, &candidates), Err(Error::Invalid(_))));
+    Ok(())
+}
+
+#[test]
+fn serial_orders_follow_floors_remainders_and_pieces() -> Result<()> {
+    let maps = [
+        ("{A[i]->[floor(i/2),i]:-3<=i<3}", ["1", "0"]),
+        ("{A[i]->[i%2,i]:-3<=i<3}", ["1", "2"]),
+        ("{A[i]->[i,0]:-3<=i<0; A[i]->[-i,1]:0<=i<3}", ["1", "1"]),
+    ];
+    for (map, scores) in maps {
+        let report = rank(&json!({
+            "icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,
+            "problem":problem("domain={A[i]:-3<=i<3}\nnear={A[i]~A[i+1]:i=-1}"),
+            "format":1,"storage":null,"context":"{[]}",
+            "machine":{"serial":{"limit":100,"costs":{},"slots":null}},
+            "tiers":[{"worst":{"gap":"near"}},{"worst":{"work":"near"}}],
+            "call":{"rank":{"candidates":[{"name":"base","source":{"schedule_map":map}}]}}
+        }))?;
+        assert_eq!(report["candidates"][0]["scores"], json!(scores), "{map}");
+    }
     Ok(())
 }
 
@@ -401,7 +479,7 @@ fn a_file_runs_under_the_request_of_its_caller() -> Result<()> {
 fn serial_replay_validates_slot_sizes_and_budget() -> Result<()> {
     let mut file: Value =
         serde_json::from_str(include_str!("../../data/objectives/fusion.json")).unwrap();
-    let outputs = json!([{"producer":"W","bytes":icosa::Expr::constant(8),"reads":["flow"]}]);
+    let outputs = json!([{"producer":"W","bytes":{"linear":["8",[]]},"reads":["flow"]}]);
     let slots = json!({"budget":"7","outputs":outputs});
     file["machine"] = json!({"serial":{"limit":1000,"costs":{},"slots":slots}});
     file["storage"] = Value::Null;
@@ -422,7 +500,7 @@ fn serial_replay_validates_slot_sizes_and_budget() -> Result<()> {
     let winner = candidates.iter().find(|c| c["name"] == result["winner"]).unwrap();
     assert_eq!(winner["scores"], json!(["8"]));
     file["machine"]["serial"]["slots"]["outputs"][0]["bytes"] =
-        json!({"floor":[icosa::Expr::constant(8),"0"]});
+        json!({"floor":[{"linear":["8",[]]},"0"]});
     assert!(rank(&file).is_err());
     Ok(())
 }

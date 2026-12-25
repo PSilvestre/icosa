@@ -16,6 +16,8 @@ const KEYWORDS: [&str; 36] = [
     "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
     "typeof", "union", "unsigned", "void", "volatile", "while",
 ];
+/// The first parts of the macro names in `<stdint.h>`.
+const LIMITS: [&str; 7] = ["INT", "UINT", "SIZE_", "PTRDIFF_", "SIG_ATOMIC_", "WCHAR_", "WINT_"];
 const INCLUDES: &str = "#include <stddef.h>\n#include <stdint.h>\n\n";
 const EMIT: &str = "void (*emit)(void *, const char *, const int64_t *, size_t)";
 
@@ -44,9 +46,9 @@ impl Options<'_> {
         if !identifier {
             return Err("the function name is not a C identifier that starts with a letter");
         }
-        let header = self.name == "NULL"
+        let header = ["NULL", "offsetof"].contains(&self.name)
             || self.name.ends_with("_t")
-            || ["INT", "UINT"].iter().any(|prefix| self.name.starts_with(prefix));
+            || LIMITS.iter().any(|prefix| self.name.starts_with(prefix));
         if header || helpers::is_helper(self.name) {
             return Err("the generated code or its headers use the function name");
         }

@@ -1,9 +1,10 @@
 //! Recover witnesses only for violations and the current search incumbent.
 use super::{
-    Assessment, Binding, CapacityViolation, Costs, Focus, Machine, Measurement, Metric, Prepared,
+    Assessment, Binding, CapacityViolation, Focus, Machine, Measurement, Metric, Prepared,
 };
 use crate::replay::Span;
 use crate::retention::{Cut, Retained};
+use icosa::schedule::Times;
 use icosa::{Int, Name, Result, Values};
 use std::collections::BTreeSet;
 
@@ -68,11 +69,10 @@ impl Prepared<'_> {
         Ok(violations)
     }
 
-    fn peak_focus(&self, current: &Assessment, pool: Name) -> Result<Focus> {
+    fn peak_focus(&self, current: &Assessment, times: &Times, pool: Name) -> Result<Focus> {
         let found = match (&self.model.machine, &current.serial) {
-            (Machine::Serial { limit, costs, slots }, Some(summary)) => {
-                let costs = Costs { limit: *limit, work: costs, slots: slots.as_ref() };
-                self.serial_peak(summary, &current.schedule_map, costs, pool)?
+            (Machine::Serial { costs, .. }, Some(summary)) => {
+                self.serial_peak(summary, times, costs, pool)?
             }
             (Machine::Timed { .. }, _) => self.timed_peak(current, pool)?,
             _ => {
@@ -108,16 +108,17 @@ impl Prepared<'_> {
         Ok(Some((case, Cut::Tick(tick), live.retained(pool, tick)?)))
     }
 
-    pub(super) fn focus(&self, current: &Assessment) -> Result<Focus> {
+    /// What limits `current`, the assessment of `times`.
+    pub(super) fn focus(&self, current: &Assessment, times: &Times) -> Result<Focus> {
         if let Some(v) = current.violations.iter().max_by_key(|v| &v.bytes - Int::from(v.capacity))
         {
-            return v.pool.map_or(Ok(Focus::General), |pool| self.peak_focus(current, pool));
+            return v.pool.map_or(Ok(Focus::General), |pool| self.peak_focus(current, times, pool));
         }
         let mut primary = BTreeSet::new();
         self.model.tiers[0].cost().collect(&mut primary)?;
         for metric in &primary {
             match metric {
-                Metric::Peak(name) => return self.peak_focus(current, Name::text(name)),
+                Metric::Peak(name) => return self.peak_focus(current, times, Name::text(name)),
                 Metric::Wait(name) => {
                     let (i, maximum) = current.measured(metric);
                     let run = current.observations[i].execution.as_ref();

@@ -108,3 +108,13 @@ fn a_limit_of_the_first_solver_outlasts_a_stall_of_the_second() -> Result<()> {
     assert!(matches!(p.solve(&Solver::Auto(opts)), Err(Error::Limit(_))));
     Ok(())
 }
+
+#[test]
+fn a_coefficient_too_wide_for_the_model_does_not_end_the_solve() -> Result<()> {
+    let p: Problem = "domain={ A[i]; B[i] }\nr={ A[10000000000000000000*i]->B[i] }".parse()?;
+    for fusion in [Fusion::Auto, Fusion::Separate] {
+        let schedule = pluto(&p, &AffineOptions { fusion, ..AffineOptions::default() })?;
+        assert!(schedule.guarantees(&p.channel(Kind::Before))?);
+    }
+    Ok(())
+}

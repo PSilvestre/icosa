@@ -146,12 +146,37 @@ impl Set {
     }
 }
 
+/// The least and the greatest value of each output axis of a relation, as functions of the input
+/// coordinates and the parameters. They are defined at every input of the relation.
+#[derive(Clone, Debug)]
+pub struct Hull {
+    lower: Vec<Piecewise>,
+    upper: Vec<Piecewise>,
+    exact: bool,
+}
+
+impl Hull {
+    /// The least value of each output axis, a function with one output coordinate.
+    pub fn lower(&self) -> &[Piecewise] {
+        &self.lower
+    }
+
+    /// The greatest value of each output axis.
+    pub fn upper(&self) -> &[Piecewise] {
+        &self.upper
+    }
+
+    /// Whether each pair in the box that the bounds span is a pair of the relation.
+    pub fn exact(&self) -> bool {
+        self.exact
+    }
+}
+
 impl Relation {
-    /// The bounds of each output axis as functions of the input coordinates and the parameters,
-    /// and whether each pair in the box that they span is a pair of the relation. Every output
-    /// space must have the same arity, and distinct output spaces need disjoint inputs. Returns
-    /// [`Error::Unbounded`](crate::Error::Unbounded) if an axis has no bound at some input.
-    pub fn hull(&self) -> Result<(Vec<AxisBounds>, bool)> {
+    /// The bounds of each output axis. Every output space must have the same arity, and distinct
+    /// output spaces need disjoint inputs. Returns [`Error::Unbounded`](crate::Error::Unbounded)
+    /// if an axis has no bound at some input.
+    pub fn hull(&self) -> Result<Hull> {
         let mut arities = self.0.keys().map(|(_, b)| b.arity());
         let n = arities.next().unwrap_or(0);
         if arities.any(|m| m != n) {
@@ -160,8 +185,7 @@ impl Relation {
         if !self.disjoint_spaces(Side::Output)? {
             return Err(invalid("hull of output spaces that share an input"));
         }
-        let domain = self.domain()?;
-        let mut axes = Vec::with_capacity(n);
+        let (mut lower, mut upper) = (Vec::with_capacity(n), Vec::with_capacity(n));
         // The box starts as every output at each input of the relation; each axis then
         // narrows it to its bounds. Starting from the relation itself would make it exact.
         let mut hull =
@@ -188,10 +212,11 @@ impl Relation {
                     .project([low, high])?;
                 *f = f.and(&spanned)?;
             }
-            axes.push(AxisBounds { domain: domain.clone(), lower: least, upper: greatest });
+            lower.push(least);
+            upper.push(greatest);
         }
         let exact = hull.is_subset(self)?;
-        Ok((axes, exact))
+        Ok(Hull { lower, upper, exact })
     }
 }
 

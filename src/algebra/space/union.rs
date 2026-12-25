@@ -5,7 +5,7 @@ use crate::name::Var;
 use crate::runtime::{self, Traversal};
 use crate::solver::{Clause, Formula};
 use crate::{Name, Result, Values, invalid};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 
 pub(crate) type Pair = (Space, Space);
 
@@ -174,17 +174,30 @@ impl<K: Key> Union<K> {
         Self(pieces, self.1.clone())
     }
 
-    /// Give each piece the key and the formula of `change`. Pieces with equal keys merge.
+    /// Give each piece the key and the formula of `change`. Pieces with equal keys merge without
+    /// copies.
     pub(in crate::algebra) fn map_pieces<L: Key>(
         &self,
         mut change: impl FnMut(&K, &Formula) -> Result<(L, Formula)>,
     ) -> Result<Union<L>> {
         let mut out = Union(Pieces::new(), self.1.clone());
+        let mut merged = BTreeSet::new();
         let mut visits = Traversal::default();
         for (key, f) in &self.0 {
             visits.step()?;
             let (key, piece) = change(key, f)?;
-            out.0.entry(key).or_default().append(piece);
+            match out.0.entry(key) {
+                Entry::Vacant(entry) => {
+                    entry.insert(piece);
+                }
+                Entry::Occupied(mut entry) => {
+                    entry.get_mut().append(piece);
+                    merged.insert(entry.key().clone());
+                }
+            }
+        }
+        for (_, f) in out.0.iter_mut().filter(|(key, _)| merged.contains(*key)) {
+            *f = std::mem::take(f).canonical();
         }
         Ok(out)
     }

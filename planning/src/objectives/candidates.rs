@@ -1,10 +1,9 @@
-use super::{Assessment, Machine, Prepared, Ranking};
+use super::{Assessment, Measured, Measurement, Prepared, Ranking};
 use crate::invalid;
 use crate::retention::check_lifetimes;
-use icosa::runtime::charge;
+use icosa::runtime::{Work, Workspace, charge};
 use icosa::{
-    Error, Int, Relation, Result, Schedule, Solver,
-    runtime::Work,
+    Error, Int, Problem, Relation, Result, Rule, Schedule, Solver,
     schedule::{OrderWitness, SharedOptions, Times},
 };
 use std::borrow::Cow;
@@ -60,6 +59,30 @@ pub enum Verdict {
 }
 
 impl Candidate {
+    /// The goals that the families add to the rules of `problem`. Equal names need equal goals.
+    pub(super) fn goals(candidates: &[Self], problem: &Problem) -> Result<Vec<Rule>> {
+        let families = candidates.iter().filter_map(|candidate| match &candidate.source {
+            Source::Family(family) => Some(family),
+            Source::ScheduleMap(_) | Source::Solve(_) => None,
+        });
+        let known: BTreeSet<_> = problem.rules().iter().map(Rule::name).collect();
+        let mut goals = Vec::<Rule>::new();
+        for family in families {
+            let scored = problem.soft_goals(family)?.into_iter().map(|goal| goal.rule);
+            for goal in scored.filter(|goal| !known.contains(&goal.name())) {
+                match goals.iter().find(|rule| rule.name() == goal.name()) {
+                    None => goals.push(goal),
+                    Some(rule) if *rule == goal => (),
+                    Some(rule) => {
+                        let name = rule.name();
+                        return Err(invalid(format!("families disagree on the goal {name}")));
+                    }
+                }
+            }
+        }
+        Ok(goals)
+    }
+
     fn validate(candidates: &[Self]) -> Result<&Self> {
         let first = candidates.first().ok_or_else(|| invalid("expected a candidate"))?;
         let mut names = BTreeSet::new();
@@ -98,7 +121,7 @@ impl Prepared<'_> {
 
     pub(super) fn compare(&self, candidates: &[Candidate]) -> Result<Ranking> {
         let first = Candidate::validate(candidates)?;
-        let mut batch = Batch::default();
+        let mut batch = Batch { space: Workspace::new()?, ..Batch::default() };
         for c in candidates {
             charge(Work::Region, 1)?;
             let name = c.name.clone();
@@ -126,12 +149,8 @@ impl Prepared<'_> {
     }
 
     fn check_cycles(&self) -> Result<()> {
-        let limit = match self.model.machine {
-            Machine::Symbolic => return Ok(()),
-            Machine::Serial { limit, .. } | Machine::Timed { limit, .. } => limit,
-        };
         for case in &self.cases {
-            self.problem.linearize(&case.parameters, limit)?;
+            self.problem.linearize(&case.parameters, case.limit)?;
         }
         Ok(())
     }
@@ -148,25 +167,30 @@ impl Prepared<'_> {
 
     fn family(&self, batch: &mut Batch, name: String, family: &SharedOptions) -> Result<()> {
         let mut n = 0usize;
-        let mut best = None::<Assessment>;
+        let mut best = None::<(Measured, String, Times)>;
+        let mut space = Workspace::new()?;
+        self.reserve(&mut space, 2)?;
         self.problem.shared_clocks(family, |_, times| {
             n += 1;
-            let map = Cow::Owned(times.map(self.problem.domain())?);
-            let next = self.accept(format!("{name}#{n}"), map, times)?;
-            if best.as_ref().is_none_or(|current| next.key() < current.key()) {
-                best = Some(next);
+            self.check_storage(times)?;
+            let next = self.measure(times, None)?;
+            if best.as_ref().is_none_or(|(current, ..)| next.key() < current.key()) {
+                best = Some((next, format!("{name}#{n}"), times.clone()));
             }
             Ok(())
         })?;
-        match best {
-            Some(best) => match batch.find(&best.schedule_map) {
-                None => batch.add(best),
+        drop(space);
+        if let Some((best, name, times)) = best {
+            let map = times.map(self.problem.domain())?;
+            match batch.find(&map) {
+                None => self.keep(batch, best.named(name, map))?,
                 Some(original) => {
                     let reason = Rejection::Duplicate(original.name.clone());
-                    batch.reject(best.name, reason);
+                    batch.reject(name, reason);
                 }
-            },
-            None => batch.reject(name.clone(), Rejection::Exhausted),
+            }
+        } else {
+            batch.reject(name.clone(), Rejection::Exhausted);
         }
         batch.searched(name);
         Ok(())
@@ -184,7 +208,7 @@ impl Prepared<'_> {
             let reason = Rejection::Duplicate(original.name.clone());
             batch.reject(name, reason);
         } else {
-            batch.add(self.accept(name, map, times)?);
+            self.keep(batch, self.accept(name, map, times)?)?;
         }
         Ok(())
     }
@@ -208,7 +232,7 @@ impl Prepared<'_> {
         {
             return Ok((Verdict::Storage(witness), None));
         }
-        let candidate = self.measure(String::new(), map)?;
+        let candidate = self.measure(next.times(), Some(&map))?.named(String::new(), map);
         let progress = Progress::from(&candidate);
         match candidate.key().cmp(&current.key()) {
             std::cmp::Ordering::Less => Ok((Verdict::Improved(progress), Some((next, candidate)))),
@@ -218,10 +242,24 @@ impl Prepared<'_> {
     }
 
     fn accept(&self, name: String, map: Cow<'_, Relation>, times: &Times) -> Result<Assessment> {
-        if let Some(holds) = &self.holds {
-            check_lifetimes(times, holds)?;
-        }
-        self.measure(name, map.into_owned())
+        self.check_storage(times)?;
+        Ok(self.measure(times, Some(&map))?.named(name, map.into_owned()))
+    }
+
+    fn check_storage(&self, times: &Times) -> Result<()> {
+        self.holds.as_ref().map_or(Ok(()), |holds| check_lifetimes(times, holds))
+    }
+
+    /// Account for `count` assessments.
+    pub(super) fn reserve(&self, space: &mut Workspace, count: usize) -> Result<()> {
+        space.include::<Assessment>(count)?;
+        space.include::<Measurement>(self.cases.len().max(1).saturating_mul(count))
+    }
+
+    fn keep(&self, batch: &mut Batch, result: Assessment) -> Result<()> {
+        self.reserve(&mut batch.space, 1)?;
+        batch.add(result);
+        Ok(())
     }
 }
 
@@ -232,6 +270,7 @@ struct Batch {
     rejected: Vec<(String, Rejection)>,
     // Assessments own the maps. A hash narrows the structural equality check.
     seen: HashMap<u64, Vec<usize>>,
+    space: Workspace,
 }
 
 impl Batch {

@@ -361,7 +361,7 @@ class Api(unittest.TestCase):
             self.assertEqual(out.peak_bytes, expected)
             self.assertEqual(out.reserved_bytes, expected)
             self.assertEqual([[p for p, _ in step] for step in out.steps], plan.steps)
-            self.assertEqual(req.stats["memory_events"], 4)
+            self.assertEqual(req.stats["caller"], 4)
             self.assertEqual(req.stats["pivots"], 0)
             self.assertEqual(req.stats["samples"], 0)
         with self.assertRaises(MemoryBudget) as failure:
@@ -422,7 +422,7 @@ class Api(unittest.TestCase):
         self.assertEqual(out.steps, [
             [((name, [i]), slot)] for i in range(4) for name, slot in (("A", 0), ("B", None))
         ])
-        self.assertGreater(request.stats["memory_events"], 0)
+        self.assertGreater(request.stats["caller"], 0)
         self.assertEqual(p.linearize(params).memory(buffers).peak_bytes, 256)
         for solver in ("shared", "pluto", "feautrier"):
             plan = p.solve(solver).instantiate(params)

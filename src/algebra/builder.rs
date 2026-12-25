@@ -8,8 +8,9 @@ use crate::{Affine, Int, Name, Result, invalid};
 use num_integer::Integer;
 use num_traits::Signed;
 use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer};
 use smallvec::{SmallVec, smallvec};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Display, Formatter};
 use std::ops::{Add, Index, Mul, Neg, Rem, Sub};
@@ -176,6 +177,9 @@ fn fold<'a, O, T>(
     mut value: impl FnMut(&'a Arc<Node<O>>, &Done<O, T>) -> Result<T>,
 ) -> Result<T> {
     Definitions::check_nesting(root.depth)?;
+    if root.parts.is_empty() {
+        return value(root, &Done(BTreeMap::new()));
+    }
     let mut done = Done(BTreeMap::new());
     for node in order(root, parts) {
         let result = value(node, &done)?;
@@ -207,6 +211,58 @@ fn terms(root: &Arc<Node<Term>>) -> Vec<(Int, &Arc<Node<Term>>)> {
     terms
 }
 
+/// An expression without operands.
+#[derive(Clone, Copy)]
+enum Leaf<'a> {
+    Parameter(Name),
+    Linear(&'a Affine),
+}
+
+impl<'a> Leaf<'a> {
+    fn form(self) -> Cow<'a, Affine> {
+        match self {
+            Self::Parameter(name) => Cow::Owned(Affine::parameter(name)),
+            Self::Linear(x) => Cow::Borrowed(x),
+        }
+    }
+}
+
+/// The multiples of leaves whose sum is `root`, one for each path, from left to right. `None` if
+/// another operation occurs, or an inner sum with several users, which can have many paths.
+fn flat(root: &Arc<Node<Term>>) -> Option<SmallVec<[(Int, Leaf<'_>); 4]>> {
+    let mut terms = SmallVec::new();
+    let mut pending: SmallVec<[_; 4]> = smallvec![root];
+    while let Some(node) = pending.pop() {
+        let (k, node) = match &node.op {
+            Term::Sum if Arc::ptr_eq(node, root) || Arc::strong_count(node) == 1 => {
+                pending.extend(node.parts.iter().rev());
+                continue;
+            }
+            Term::Scale(k) => (k.clone(), &node.parts[0]),
+            _ => (Int::ONE, node),
+        };
+        let leaf = match &node.op {
+            Term::Parameter(name) => Leaf::Parameter(*name),
+            Term::Linear(x) => Leaf::Linear(x),
+            _ => return None,
+        };
+        terms.push((k, leaf));
+    }
+    Some(terms)
+}
+
+/// The sum of multiples of affine forms.
+fn combine<'a>(terms: impl IntoIterator<Item = Result<(Int, Cow<'a, Affine>)>>) -> Result<Affine> {
+    let mut constant = Int::ZERO;
+    let mut coefficients = SmallVec::<[(Var, Int); 4]>::new();
+    for term in terms {
+        let (k, form) = term?;
+        constant += form.intercept() * &k;
+        coefficients.extend(form.iter().map(|(x, a)| (x, a * &k)));
+    }
+    Ok(Affine::from_coefficients(constant, coefficients))
+}
+
 fn operands(node: &Arc<Node<Term>>) -> Vec<&Arc<Node<Term>>> {
     match node.op {
         Term::Parameter(_) | Term::Linear(_) => Vec::new(),
@@ -216,23 +272,20 @@ fn operands(node: &Arc<Node<Term>>) -> Vec<&Arc<Node<Term>>> {
 }
 
 /// The file form of an expression, one level at a time.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum ExprFile<E> {
+enum ExprFile {
     Parameter(Name),
-    Linear(#[serde(serialize_with = "write_linear", deserialize_with = "read_linear")] Affine),
-    Sum(Vec<(Int, E)>),
-    Floor(E, #[serde(deserialize_with = "positive")] Int),
-    Modulo(E, #[serde(deserialize_with = "positive")] Int),
-    Minimum(#[serde(deserialize_with = "nonempty")] Vec<E>),
-    Maximum(#[serde(deserialize_with = "nonempty")] Vec<E>),
+    Linear(#[serde(deserialize_with = "read_linear")] Affine),
+    Sum(Vec<(Int, Expr)>),
+    Floor(Expr, #[serde(deserialize_with = "positive")] Int),
+    Modulo(Expr, #[serde(deserialize_with = "positive")] Int),
+    Minimum(#[serde(deserialize_with = "nonempty")] Vec<Expr>),
+    Maximum(#[serde(deserialize_with = "nonempty")] Vec<Expr>),
 }
 
-/// The most operands that one text or file repeats a shared graph into.
+/// The most operands that one text repeats a shared graph into.
 const WRITTEN: usize = 1 << 20;
-/// The nesting of one expression in a file. JSON readers accept 128 levels, and the file around
-/// the expression needs some of them.
-const FILE_LEVELS: usize = 112;
 
 /// A graph with shared parts can have a text of exponential length.
 fn check_text(size: usize) -> Result<()> {
@@ -250,55 +303,9 @@ fn text_size(root: &Arc<Node<Term>>) -> Result<usize> {
     })
 }
 
-fn file_levels(root: &Arc<Node<Term>>) -> Result<usize> {
-    fold(root, operands, |node, done| {
-        let own = match node.op {
-            Term::Parameter(_) => 1,
-            Term::Linear(_) => 4,
-            Term::Sum | Term::Scale(_) => 3,
-            Term::Floor(_) | Term::Modulo(_) | Term::Minimum | Term::Maximum => 2,
-        };
-        Ok(own + operands(node).into_iter().map(|part| done[part]).max().unwrap_or(0))
-    })
-}
-
-impl Serialize for Expr {
-    fn serialize<S: Serializer>(&self, out: S) -> std::result::Result<S::Ok, S::Error> {
-        let custom = <S::Error as serde::ser::Error>::custom;
-        text_size(&self.0).and_then(check_text).map_err(custom)?;
-        if file_levels(&self.0).map_err(custom)? > FILE_LEVELS {
-            return Err(custom(invalid("expression nesting exceeds the levels of a file")));
-        }
-        Written(&self.0).serialize(out)
-    }
-}
-
-/// An expression that fits a file.
-struct Written<'a>(&'a Arc<Node<Term>>);
-
-impl Serialize for Written<'_> {
-    fn serialize<S: Serializer>(&self, out: S) -> std::result::Result<S::Ok, S::Error> {
-        let first = || Written(&self.0.parts[0]);
-        let operands = || self.0.operands().into_iter().map(Written).collect();
-        let file = match &self.0.op {
-            Term::Parameter(name) => ExprFile::Parameter(*name),
-            Term::Linear(x) => ExprFile::Linear(x.clone()),
-            Term::Sum | Term::Scale(_) => {
-                let terms = terms(self.0).into_iter();
-                ExprFile::Sum(terms.map(|(k, term)| (k, Written(term))).collect())
-            }
-            Term::Floor(d) => ExprFile::Floor(first(), d.clone()),
-            Term::Modulo(d) => ExprFile::Modulo(first(), d.clone()),
-            Term::Minimum => ExprFile::Minimum(operands()),
-            Term::Maximum => ExprFile::Maximum(operands()),
-        };
-        file.serialize(out)
-    }
-}
-
 impl<'de> Deserialize<'de> for Expr {
     fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-        Ok(match ExprFile::<Self>::deserialize(input)? {
+        Ok(match ExprFile::deserialize(input)? {
             ExprFile::Parameter(name) => Self::param(name),
             ExprFile::Linear(x) => x.into(),
             ExprFile::Sum(terms) => {
@@ -314,18 +321,6 @@ impl<'de> Deserialize<'de> for Expr {
 
 /// The intercept and the terms of a linear form in name order.
 type LinearTerms = (Int, Vec<(Name, Int)>);
-
-fn write_linear<S: Serializer>(
-    value: &Affine,
-    serializer: S,
-) -> std::result::Result<S::Ok, S::Error> {
-    let terms = value.iter().map(|(x, k)| match x {
-        Var::Parameter(name) => Ok((name, k)),
-        _ => Err(serde::ser::Error::custom(format!("invalid symbol {x}"))),
-    });
-    let terms = terms.collect::<std::result::Result<Vec<_>, S::Error>>()?;
-    (value.intercept(), terms).serialize(serializer)
-}
 
 fn read_linear<'de, D: Deserializer<'de>>(
     deserializer: D,
@@ -352,10 +347,10 @@ fn positive<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<I
     }
 }
 
-fn nonempty<'de, D: Deserializer<'de>, E: Deserialize<'de>>(
+fn nonempty<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> std::result::Result<Vec<E>, D::Error> {
-    let operands = Vec::<E>::deserialize(deserializer)?;
+) -> std::result::Result<Vec<Expr>, D::Error> {
+    let operands = Vec::<Expr>::deserialize(deserializer)?;
     if operands.is_empty() { Err(D::Error::custom("expected an operand")) } else { Ok(operands) }
 }
 
@@ -519,7 +514,7 @@ impl Predicate {
                 }]))
             }
             Condition::And => {
-                Definitions::conjunction(done.operands(node).into_iter().cloned().collect())
+                Definitions::conjunction(done.operands(node).into_iter().map(|f| Ok(f.clone())))
             }
             Condition::Or => {
                 let mut union = Formula::default();
@@ -620,6 +615,10 @@ impl Expr {
 
     /// Evaluate with exact integer arithmetic and mathematical floor division.
     pub fn evaluate(&self, values: &crate::Values) -> Result<Int> {
+        if let Some(terms) = flat(&self.0) {
+            let value = |(k, leaf): (Int, Leaf<'_>)| leaf.form().evaluate(values).map(|x| k * x);
+            return terms.into_iter().map(value).sum();
+        }
         fold(&self.0, operands, |node, done: &Done<_, Int>| {
             let parts = || done.operands(node).into_iter();
             Ok(match &node.op {
@@ -683,31 +682,17 @@ impl Expr {
     }
 
     fn lower(&self, scope: &mut Scope) -> Result<Affine> {
+        if let Some(terms) = flat(&self.0) {
+            return combine(terms.into_iter().map(|(k, leaf)| Ok((k, scope.leaf(leaf)?))));
+        }
         fold(&self.0, operands, |node, done: &Done<_, Affine>| {
             let parts = || done.operands(node).into_iter().cloned();
             Ok(match &node.op {
-                Term::Parameter(name) => {
-                    scope.bind(*name, Binding::Parameter)?;
-                    Affine::parameter(*name)
-                }
-                Term::Linear(x) => {
-                    for y in x.variables() {
-                        let Var::Parameter(name) = y else {
-                            return Err(invalid(format!("invalid symbol {y}")));
-                        };
-                        scope.bind(name, Binding::Local)?;
-                    }
-                    x.clone()
-                }
+                Term::Parameter(name) => scope.leaf(Leaf::Parameter(*name))?.into_owned(),
+                Term::Linear(x) => scope.leaf(Leaf::Linear(x))?.into_owned(),
                 Term::Sum | Term::Scale(_) => {
-                    let mut constant = Int::ZERO;
-                    let mut coefficients = Vec::new();
-                    for (k, term) in terms(node) {
-                        let x = &done[term];
-                        constant += x.intercept() * &k;
-                        coefficients.extend(x.iter().map(|(y, a)| (y, a * &k)));
-                    }
-                    Affine::from_coefficients(constant, coefficients)
+                    let terms = terms(node).into_iter();
+                    combine(terms.map(|(k, term)| Ok((k, Cow::Borrowed(&done[term])))))?
                 }
                 Term::Minimum => {
                     let least = parts().reduce(|a, b| scope.definitions.minimum(a, b));
@@ -812,11 +797,12 @@ impl Definitions {
         Ok(())
     }
 
-    /// The conjunction of `terms`. A run of single clauses without locals is simplified once.
-    pub(crate) fn conjunction(mut terms: Vec<Formula>) -> Result<Formula> {
-        if terms.len() == 1 {
-            return Ok(terms.remove(0));
-        }
+    /// The conjunction of `terms`. A run of single clauses without locals keeps each distinct
+    /// atom once and is simplified once.
+    pub(crate) fn conjunction(terms: impl IntoIterator<Item = Result<Formula>>) -> Result<Formula> {
+        let mut terms = terms.into_iter();
+        let Some(first) = terms.next() else { return Ok(Formula::all([])) };
+        let Some(second) = terms.next() else { return first };
         let mut result = None;
         let mut join = |next: Formula| -> Result<()> {
             result = Some(match result.take() {
@@ -825,12 +811,13 @@ impl Definitions {
             });
             Ok(())
         };
-        let mut run = Vec::new();
-        for term in terms {
+        let mut run = BTreeSet::new();
+        for term in [first, second].into_iter().chain(terms) {
+            let term = term?;
             if let [row] = term.clauses()
                 && locals(row).is_empty()
             {
-                run.extend_from_slice(row);
+                run.extend(row.iter().cloned());
             } else {
                 if !run.is_empty() {
                     join(Self::joined(&mut run)?)?;
@@ -844,9 +831,9 @@ impl Definitions {
         Ok(result.unwrap_or_else(|| Formula::all([])))
     }
 
-    fn joined(run: &mut Vec<Atom>) -> Result<Formula> {
+    fn joined(run: &mut BTreeSet<Atom>) -> Result<Formula> {
         crate::runtime::expansion(run.len())?;
-        Ok(Formula::all(run.drain(..)))
+        Ok(Formula::all(std::mem::take(run)))
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -916,7 +903,7 @@ impl Definitions {
         self.minima.retain(|_, id| *id < start);
         let floors = self.floors.split_off(&Self::temporary(start));
         let guards = self.constraints.drain(start..).flatten();
-        f = Self::conjunction(std::iter::once(f).chain(guards).collect())?;
+        f = Self::conjunction(std::iter::once(f).chain(guards).map(Ok))?;
         Ok(f.with_floor_bounds(&floors))
     }
 
@@ -977,6 +964,22 @@ impl Scope {
         Ok(())
     }
 
+    /// The form of a leaf, with its names bound.
+    fn leaf<'a>(&mut self, leaf: Leaf<'a>) -> Result<Cow<'a, Affine>> {
+        let role = match leaf {
+            Leaf::Parameter(_) => Binding::Parameter,
+            Leaf::Linear(_) => Binding::Local,
+        };
+        let form = leaf.form();
+        for x in form.variables() {
+            let Var::Parameter(name) = x else {
+                return Err(invalid(format!("invalid symbol {x}")));
+            };
+            self.bind(name, role)?;
+        }
+        Ok(form)
+    }
+
     fn tuple(&mut self, side: Side, Tuple(name, axes): Tuple) -> Result<Space> {
         let space = Space::tuple(name, axes.len())?;
         for (x, expr) in side.vars(axes.len()).zip(axes) {
@@ -1029,7 +1032,7 @@ impl Builder {
         let key = tuple(&mut scope)?;
         scope.in_tuple = false;
         let guards = guards.into_iter().map(|predicate| predicate.lower(&mut scope));
-        let guard = Definitions::conjunction(guards.collect::<Result<_>>()?)?;
+        let guard = Definitions::conjunction(guards)?;
         let parameters: Vec<_> = scope
             .names
             .into_iter()

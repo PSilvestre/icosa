@@ -6,6 +6,7 @@ use pyo3::{
     prelude::*,
     types::{PyDict, PyTuple},
 };
+use rs::runtime::{Work, charge};
 
 pub(crate) type Tuple = Py<PyTuple>;
 
@@ -75,11 +76,14 @@ pub(crate) fn pieces<K: Snapshot>(
     let params = PyTuple::new(py, domain.parameters().iter().map(ToString::to_string))?;
     let snapshot = detached(py, || {
         let views = domain.basic_views();
-        Ok(views
-            .map(|(key, views)| {
-                (key, views.map(rs::algebra::BasicView::into_piece).collect::<Vec<_>>())
-            })
-            .collect::<Vec<_>>())
+        let export = |view: rs::algebra::BasicView<'_>| {
+            let rows = view.locals().len() + view.constraints().count();
+            charge(Work::MatrixExport, rows.div_ceil(256).max(1))?;
+            Ok(view.into_piece())
+        };
+        views
+            .map(|(key, views)| Ok((key, views.map(export).collect::<rs::Result<Vec<_>>>()?)))
+            .collect::<rs::Result<Vec<_>>>()
     })?;
     tuple(
         py,

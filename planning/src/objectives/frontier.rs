@@ -2,6 +2,7 @@
 use super::gaps::TickGaps;
 use crate::retention::{Endpoints, PreparedStorage, check_lifetimes, storage_orders, unknown_pool};
 use crate::{invalid, region, traverse};
+use icosa::runtime::Workspace;
 use icosa::schedule::Clock;
 use icosa::{Error, Int, Name, Problem, Result, Schedule, Set, schedule::SharedOptions};
 use std::collections::BTreeMap;
@@ -31,7 +32,7 @@ impl Frontier {
     /// events or bindings. Every clock satisfies the original rules globally. The rules must
     /// imply the lifetimes.
     ///
-    /// An unbounded distance or a work limit stops the search with an error, because a partial
+    /// An unbounded distance or a limit stops the search with an error, because a partial
     /// frontier cannot certify infeasibility.
     pub fn new(
         problem: &Problem,
@@ -47,6 +48,8 @@ impl Frontier {
         let lifetimes = storage_orders(problem, model)?;
         let events = Endpoints::new(model)?;
         let mut found = Vec::<(Clock, [BTreeMap<Name, Int>; 2])>::new();
+        // Accounts for the most choices at one time.
+        let (mut space, mut most) = (Workspace::new()?, 0);
         problem.shared_clocks(family, |clock, times| {
             check_lifetimes(times, &lifetimes)?;
             let map = times.map(problem.domain())?;
@@ -59,6 +62,10 @@ impl Frontier {
             traverse(found.len())?;
             if !found.iter().any(|(_, old)| dominates(old, &costs)) {
                 found.retain(|(_, old)| !dominates(&costs, old));
+                if found.len() == most {
+                    space.include::<Choice>(1)?;
+                    most += 1;
+                }
                 found.push((clock.clone(), costs));
             }
             Ok(())

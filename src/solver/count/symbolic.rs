@@ -143,6 +143,25 @@ fn bases(rows: usize, n: usize) -> usize {
     (1..=n.min(rows - n)).fold(1usize, |v, k| v.saturating_mul(rows + 1 - k) / k)
 }
 
+// Whether the largest coupled period exceeds the number of bases. A common factor of the
+// coefficients rounds only the parameter offset, so the primitive normal gives the period.
+fn long_period(row: &Clause, axes: &[Var], bases: usize) -> bool {
+    row.iter().any(|Atom(f, test)| {
+        let coefficients: Vec<Int> =
+            axes.iter().filter_map(|&x| f.coefficient(x)).map(Signed::abs).collect();
+        if coefficients.len() < 2 {
+            return false;
+        }
+        let period = if let Test::Divisible(d, _) = test {
+            d.clone()
+        } else {
+            let gcd = coefficients.iter().fold(Int::ZERO, |g, c| g.gcd(c));
+            coefficients.into_iter().max().unwrap_or_default() / gcd
+        };
+        period > Int::from(bases)
+    })
+}
+
 // A single-valued weight may mention otherwise independent blocks.
 // Substitute its output before using the equality to rewrite an input.
 fn pivot(row: &Clause, axes: &[Var]) -> Option<usize> {
@@ -343,7 +362,12 @@ pub(crate) fn integrate(
         super::brion::integrate(f, axes, &moments, &mut terms)?;
         Ok(Some(terms))
     };
-    let allowance = bases(row.len(), axes.len()).saturating_mul(8);
-    out.append(&mut race(allowance, vec![Proof::new(1, slices), Proof::new(8, cones)])?);
+    let bases = bases(row.len(), axes.len());
+    let mut proofs = vec![Proof::new(1, slices), Proof::new(8, cones)];
+    // Start with the proof that this estimate of the costs prefers.
+    if long_period(row, axes, bases) {
+        proofs.reverse();
+    }
+    out.append(&mut race(bases.saturating_mul(8), proofs)?);
     Ok(())
 }

@@ -93,12 +93,12 @@ impl Times {
         py: Python<'_>,
         required: &Relation,
     ) -> PyResult<Option<OrderWitness>> {
-        detached(py, || self.0.counterexample(&required.0)).map(|w| w.map(OrderWitness))
+        searching(py, || self.0.counterexample(&required.0)).map(|w| w.map(OrderWitness))
     }
 
     /// Check cell sharing and report eligible cleanup IDs in caller order.
     fn check_reuse(&self, py: Python<'_>, reuse: &Reuse) -> PyResult<StorageCheck> {
-        let check = detached(py, || self.0.check_reuse(&reuse.layout()))?;
+        let check = searching(py, || self.0.check_reuse(&reuse.layout()))?;
         let (status, witness, cleanups) = match check {
             rs::schedule::ReuseCheck::Safe { cleanups } => ("safe", None, cleanups),
             rs::schedule::ReuseCheck::MissingClock => ("missing_clock", None, vec![]),

@@ -1,6 +1,6 @@
 //! Compare concrete output lifetimes for a fork and join over N items.
-use icosa::{Problem, Result, Solver, Values};
-use icosa_planning::memory::{Memory, MemoryPlan};
+use icosa::{Problem, Solver, Values};
+use icosa_planning::memory::{Error, Memory, MemoryPlan};
 
 const MIB: u64 = 1 << 20;
 
@@ -14,7 +14,7 @@ fn report(method: &str, out: &MemoryPlan) {
     );
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<(), Error> {
     let problem: Problem = "
         domain = [N] -> { A[i]:0<=i<N; B[i]:0<=i<N; C[i]:0<=i<N; D[i]:0<=i<N }
         reads = [N] -> { A[i]->B[i]; A[i]->C[i]; B[i]->C[i]; C[i]->D[i] }
@@ -35,4 +35,9 @@ fn main() -> Result<()> {
     report("feautrier", &memory.measure(&feautrier)?);
     report("memory", &memory.schedule(&problem, &params, limit)?);
     Ok(())
+}
+
+#[test]
+fn each_solver_gets_a_plan() -> Result<(), Error> {
+    main()
 }

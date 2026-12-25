@@ -19,7 +19,9 @@ call for Python, the CLI and Rust's `RankingFile`.
 | `Frontier::new` | Storage, a shared family and a context | [Nondominated choices](retention.md#symbolic-schedule-search) for repricing |
 
 `Tier::goals(&problem, &family, Metric::Work)` turns the goals of a family
-into tiers, one per priority. `Ranking::best` gives the closest schedule even
+into tiers, one per priority. A tier can name a rule of the problem or a goal
+that a ranked family adds, such as `near`. Families that add different goals
+under one name are an error. `Ranking::best` gives the closest schedule even
 if nothing fits. `RankingFile::request` gives a request with the saved limits,
 and `run` takes the request to work in. In a file, `frontier` needs symbolic
 execution, storage and an empty tier list.
@@ -103,7 +105,9 @@ Set `icosa` to the producing version. Supply the parsed `problem` (domain
 and named rules), parameter `context`, `machine`, `storage` or null, `tiers`
 and one `call`. The `format` is 1, and another number is an error. Both
 `request_limit` and `workspace_limit` are required. Use null for no bound.
-A limit aborts the comparison. Store byte capacities and point coordinates
+A limit aborts the comparison. The workspace limit covers the solver, the
+enumerated bindings, and the assessments, trials and evidence that Icosa
+keeps. A family keeps its best member and the one it measures. Store byte capacities and point coordinates
 as decimal strings.
 
 - The first of `call.rank.candidates` is the baseline. A candidate has a distinct

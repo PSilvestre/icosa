@@ -1,15 +1,16 @@
 //! Label paths with their length by adding a counter to each node.
 use super::{Closure, Relation, Side, Space};
 use crate::name::Var;
-use crate::solver::{Atom, Formula};
+use crate::solver::{Atom, Formula, optional_proof};
 use crate::{Affine, Name, Result, Set, runtime};
 
 impl Relation {
     /// Positive powers as `[k] -> [source -> target]`. When exact, the image of
     /// `{ [k] }` unwrapped is [`Self::power`] at that length.
     ///
-    /// The budget is that of [`Closure::try_exact`]. On exhaustion return an inexact cover:
-    /// every pair of a start and an end of an edge, at every positive length.
+    /// The budget is that of [`Closure::try_exact`]. If it or a fixed cap of the solver runs out,
+    /// return an inexact cover: every pair of a start and an end of an edge, at every positive
+    /// length.
     pub fn powers(&self, budget: usize) -> Result<Closure> {
         runtime::region()?;
         let length = Space::tuple(Name::ANONYMOUS, 1)?;
@@ -21,7 +22,7 @@ impl Relation {
             let tick = Formula::all([Atom::eq(end - start - Affine::constant(1))]);
             Ok((pair, f.and(&tick)?))
         })?;
-        if let Some(paths) = Closure::try_exact(&edges, budget)? {
+        if let Some(paths) = optional_proof(Closure::try_exact(&edges, budget))? {
             return Ok(Closure { relation: decode(&paths, &length)?, exact: true });
         }
         let guard = Formula::all([Atom::ge(Affine::variable(Var::Input(0)) - Affine::constant(1))]);

@@ -77,6 +77,31 @@ class Interrupts(unittest.TestCase):
             request.run(ignore)
         self.assertEqual(Set("{A[0]}").count(), 1)
 
+    def test_the_last_signal_decides_the_exception(self):
+        def leave(*_):
+            raise SystemExit(3)
+
+        previous = signal.signal(signal.SIGTERM, leave)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        stop = threading.Event()
+
+        def ignore():
+            while not stop.is_set():
+                try:
+                    Set("{A[i]:0<=i<4}")
+                except Cancelled:
+                    pass
+
+        timers = [
+            threading.Timer(delay, os.kill, (os.getpid(), number))
+            for delay, number in ((0.1, signal.SIGINT), (0.3, signal.SIGTERM))
+        ]
+        timers.append(threading.Timer(0.5, stop.set))
+        with self.assertRaises(SystemExit):
+            for timer in timers:
+                timer.start()
+            Request(context=Context(1)).run(ignore)
+
     def test_a_handler_that_returns_lets_the_call_finish(self):
         seen = []
         previous = signal.signal(signal.SIGINT, lambda *_: seen.append(True))
@@ -202,6 +227,23 @@ class RequestRun(unittest.TestCase):
             self.assertGreater(request.stats["total"], 0)
         self.assertEqual(pooled.stats, plain.stats)
         self.assertEqual(pooled.explanation, plain.explanation)
+
+    def test_a_request_limits_the_export_of_constraints(self):
+        with self.assertRaises(Limit):
+            Request(limit=0).run(Set("{A[i]:0<=i<=10}").basic_pieces)
+
+    def test_requests_on_threads_share_a_context(self):
+        wide = Set("{" + ";".join(f"S{k}[i,j]:0<=i<50 and i<=j<90" for k in range(400)) + "}")
+        grid = Set("{A[i,j]:0<=i<100 and 0<=j<100}")
+        context = Context(2)
+
+        def query():
+            self.assertFalse((wide & wide).is_empty())
+            return len(grid.points(limit=20_000))
+
+        with ThreadPoolExecutor(6) as threads:
+            runs = [threads.submit(Request(context=context).run, query) for _ in range(120)]
+            self.assertEqual({run.result() for run in runs}, {10_000})
 
     def test_a_pool_preserves_failures(self):
         context = Context(1)

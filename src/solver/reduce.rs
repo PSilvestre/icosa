@@ -308,8 +308,11 @@ pub(crate) fn reduce(f: &Formula, ctx: &Formula) -> Result<Formula> {
         }
         out.0.retain(|old| !implies(old, &next));
         let plain: Vec<&Clause> = out.0.iter().filter(|row| !quantified(row)).collect();
-        if !plain.is_empty() && !Formula::all(next.clone()).and(ctx)?.escapes(&plain)? {
-            continue;
+        if !plain.is_empty() {
+            let inside = Formula::all(next.clone()).and(ctx)?;
+            if optional_proof(inside.escapes(&plain).map(Some))? == Some(false) {
+                continue;
+            }
         }
         out.insert_merged(next, ctx)?;
     }

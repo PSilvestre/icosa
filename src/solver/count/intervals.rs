@@ -123,25 +123,26 @@ fn independent(f: &Formula, x: Var) -> Option<Clause> {
 
 // An independent axis multiplies the count. The scan covers the other axes only.
 pub(super) fn count(f: &Formula, axes: &[Var]) -> Result<Option<Int>> {
-    let mut f = f.clone().canonical();
+    let mut rest = f.clone().canonical();
     let (mut factors, mut coupled) = (Vec::new(), Vec::new());
     for &x in axes {
-        match independent(&f, x) {
+        match independent(&rest, x) {
             Some(tests) => factors.push((x, tests)),
             None => coupled.push(x),
         }
     }
-    for row in &mut f.0 {
+    for row in &mut rest.0 {
         row.retain(|a| !factors.iter().any(|(x, _)| a.0.contains(*x)));
     }
-    let Some(mut n) = scan(&f, &coupled)? else { return Ok(None) };
-    for (x, tests) in factors {
-        if n.is_zero() {
-            break;
-        }
-        n *= Formula::univariate(&tests, x)?.0;
+    let Some(lines) = scan(&rest, &coupled)? else { return Ok(None) };
+    let count = factors.iter().try_fold(lines, |n, (x, tests)| -> Result<Int> {
+        if n.is_zero() { Ok(n) } else { Ok(n * Formula::univariate(tests, *x)?.0) }
+    });
+    match count {
+        // One axis can be unbounded and another one empty.
+        Err(Error::Unbounded) if !f.feasible()? => Ok(Some(Int::ZERO)),
+        count => count.map(Some),
     }
-    Ok(Some(n))
 }
 
 // A gap on any visible axis separates unions. Hidden coordinates never

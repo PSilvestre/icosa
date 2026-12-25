@@ -128,7 +128,7 @@ impl RankingFile {
             Ok(report)
         })?;
         report["format"] = self.format.into();
-        report["icosa"] = env!("CARGO_PKG_VERSION").into();
+        report["icosa"] = icosa::VERSION.into();
         report["machine"] = machine.into();
         report["work"] = request.total().into();
         report["workspace"] = request.peak_workspace_bytes().into();

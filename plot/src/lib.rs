@@ -39,6 +39,8 @@ use icosa::Int;
 pub enum Error {
     #[error(transparent)]
     Engine(#[from] icosa::Error),
+    #[error(transparent)]
+    Memory(#[from] icosa_planning::memory::Error),
     #[error("{0}")]
     Invalid(String),
     #[error(transparent)]

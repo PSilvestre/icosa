@@ -35,6 +35,20 @@ fn work_limits_stop_the_reduction_of_a_long_basis() -> Result<()> {
 }
 
 #[test]
+fn a_method_without_workspace_leaves_the_count_to_another_one() -> Result<()> {
+    let count = |top: &str| {
+        let set: Set = format!("{{T[i,j,k]:0<=i,j,k<={top} and (i+2*j+3*k)%5=0}}").parse().unwrap();
+        let request = Request::default().with_workspace_limit(0);
+        request.run(|| set.count(&Values::new()))
+    };
+    assert_eq!(count("9")?, 200.into());
+    // The last method would visit too many values.
+    let huge = count("1000000000000000000000000000000");
+    assert!(matches!(huge, Err(Error::Limit(Limit::Workspace { .. }))), "{huge:?}");
+    Ok(())
+}
+
+#[test]
 fn finite_translated_line_preserves_ambient_moments() -> Result<()> {
     // (x,y,z) = (1,3,5) + t (2,3,5) for t in {0,1}.
     let set: Set = "{T[x,y,z]:1<=x<=3 and 3*x+3=2*y and 5*x+5=2*z}".parse()?;

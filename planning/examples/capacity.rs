@@ -48,7 +48,7 @@ fn main() -> Result<()> {
         assert_eq!(excess, Int::ZERO);
         assert_eq!(best.peaks[&Name::text("ram")], Int::from(8 * MIB));
         for request in [&cold, &warm, &search] {
-            assert_eq!(request.count(Work::MemoryEvent), 0);
+            assert_eq!(request.count(Work::Caller), 0);
         }
         println!(
             "{n}\t{}\t{}\t{}\t{}\t{}",
@@ -60,4 +60,9 @@ fn main() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn the_budget_frontier_holds() -> Result<()> {
+    main()
 }

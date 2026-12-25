@@ -3,9 +3,49 @@ use crate::replay::{Change, Events, Occupancy, Span, busiest};
 use crate::{invalid, traverse};
 use icosa::runtime::charge;
 use icosa::schedule::{CheckedPlan, Plan, Step};
-use icosa::{Error, Expr, Name, Point, Problem, Result, Values, runtime::Work};
+use icosa::{Expr, Name, Point, Problem, Result, Values, runtime::Work};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// Why [`Memory`] gives no plan.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Icosa(icosa::Error),
+    /// No plan that was tried fits the budget. This does not prove that none exists.
+    Budget {
+        budget: u128,
+        /// The smallest pool considered, in bytes.
+        reserved: u128,
+    },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Icosa(error) => fmt::Display::fmt(error, f),
+            Self::Budget { budget, reserved } => write!(
+                f,
+                "smallest pool considered reserves {reserved} bytes, exceeding budget of {budget}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Icosa(error) => std::error::Error::source(error),
+            Self::Budget { .. } => None,
+        }
+    }
+}
+
+impl From<icosa::Error> for Error {
+    fn from(error: icosa::Error) -> Self {
+        Self::Icosa(error)
+    }
+}
 
 /// Each declaration gives the size in bytes of one producer instance and
 /// the required rules that read its output. Other rules still constrain order.
@@ -79,17 +119,17 @@ impl Memory {
         (self.budget.map_or(0, |budget| usage.reserved.saturating_sub(budget)), usage)
     }
 
-    fn enforce(&self, plan: MemoryPlan) -> Result<MemoryPlan> {
+    fn enforce(&self, plan: MemoryPlan) -> std::result::Result<MemoryPlan, Error> {
         let reserved = plan.usage.reserved;
         match self.budget {
-            Some(budget) if reserved > budget => Err(Error::MemoryBudget { budget, reserved }),
+            Some(budget) if reserved > budget => Err(Error::Budget { budget, reserved }),
             _ => Ok(plan),
         }
     }
 
     /// Assign buffers to a checked execution with its original parameters and reads.
     /// No scheduling or enumeration is repeated.
-    pub fn measure(&self, plan: &CheckedPlan) -> Result<MemoryPlan> {
+    pub fn measure(&self, plan: &CheckedPlan) -> std::result::Result<MemoryPlan, Error> {
         self.enforce(MemoryPlan::new(&self.values(plan)?, plan.clone())?)
     }
 
@@ -100,15 +140,19 @@ impl Memory {
         plan: Plan,
         params: &Values,
         limit: usize,
-    ) -> Result<MemoryPlan> {
+    ) -> std::result::Result<MemoryPlan, Error> {
         self.measure(&problem.check_plan(plan, params, limit)?)
     }
 
     /// Compare legal serializations by peak live bytes, then pool capacity.
-    /// Prefer candidates within the budget. Failure reports the smallest
-    /// pool considered and does not prove infeasibility.
+    /// Prefer candidates within the budget.
     /// Retain the ordinary linearization on ties. This search is heuristic.
-    pub fn schedule(&self, problem: &Problem, params: &Values, limit: usize) -> Result<MemoryPlan> {
+    pub fn schedule(
+        &self,
+        problem: &Problem,
+        params: &Values,
+        limit: usize,
+    ) -> std::result::Result<MemoryPlan, Error> {
         let baseline = problem.linearize(params, limit)?;
         let values = self.values(&baseline)?;
         let graph = Graph::new(&baseline, &values);
@@ -203,7 +247,7 @@ impl MemoryPlan {
                 group += points.len();
             }
         }
-        let steps = values.locate(|point| Ok::<_, Error>(Span::at(groups[point])))?;
+        let steps = values.locate(|point| Ok::<_, icosa::Error>(Span::at(groups[point])))?;
         let Slots { usage, capacities, outputs, .. } = Slots::assign(&values.occupy(steps)?)?;
         let outputs: BTreeMap<_, _> =
             outputs.into_iter().map(|(point, range, slot)| (point, (range, slot))).collect();
@@ -335,7 +379,7 @@ impl<'a> Graph<'a> {
         let mut remaining: Vec<_> = self.nodes.iter().map(|n| n.users.len()).collect();
         let mut steps = Vec::new();
         while let Some((_, _, i)) = ready.pop_first() {
-            charge(Work::MemoryEvent, 1)?;
+            charge(Work::Caller, 1)?;
             steps.push(Step::Sequence(vec![points[i].clone()]));
             for &a in &self.nodes[i].inputs {
                 let value = &self.nodes[a];

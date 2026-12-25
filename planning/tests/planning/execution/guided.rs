@@ -252,7 +252,7 @@ fn an_uncapped_peak_still_identifies_live_allocations() -> Result<()> {
 #[test]
 fn unsolved_seeds_preserve_the_solver_error_or_a_proven_cycle() {
     let mut input = json!({
-        "machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(include_str!("../../../../tests/data/affine_retry.poly")),
+        "machine":"symbolic","format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem(include_str!("../../../../tests/data/affine_retry.poly")),
         "context":"{[]}",
         "tiers":[{"worst":{"gap":"order"}}],
         "call":{"improve":{"search":{"attempts":0},"seed":{"name":"base","source":super::solver("pluto",&["B","A"])}}}
@@ -271,7 +271,7 @@ fn unsolved_seeds_preserve_the_solver_error_or_a_proven_cycle() {
 #[test]
 fn solver_seeds_share_the_same_check_and_tie_order() -> Result<()> {
     for solver in ["shared", "pluto", "feautrier", "auto"] {
-        let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[i]:0<=i<4; B[i]:0<=i<4}\nread={A[i]->B[i]}"),
+        let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[i]:0<=i<4; B[i]:0<=i<4}\nread={A[i]->B[i]}"),
             "context":"{[]}",
             "tiers":[{"worst":{"gap":"read"}}],"call":{"improve":{"search":{"attempts":6,"tile_sizes":[2]},"seed":{"name":"base","source":super::solver(solver,&["B","A"])}}}});
         let report = rank(&x)?;
@@ -282,7 +282,7 @@ fn solver_seeds_share_the_same_check_and_tie_order() -> Result<()> {
 }
 
 fn improve_gap(problem: &str, map: &str, edit: &str) -> Result<()> {
-    let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(problem),"context":"{[]}",
+    let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem(problem),"context":"{[]}",
         "tiers":[{"worst":{"gap":"flow"}}],
         "call":{"improve":{"search":{"attempts":24,"tile_sizes":[4]},"seed":{"name":"base","source":{"schedule_map":map}}}}});
     let r = rank(&x)?;
@@ -397,7 +397,7 @@ fn distance_measures_dispatch_including_simultaneous_starts() -> Result<()> {
     // A, C and D launch at zero. B has higher priority but must wait for A.
     let task = json!({"duration":1,"demands":{}});
     let mut x = json!({
-        "format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"context":"{[]}",
+        "format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"context":"{[]}",
         "problem":super::problem("domain={A[];B[];C[];D[]}\nflow={A[]->B[]}\nnear={C[]~D[]}"),
         "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"A":task,"B":task,"C":task,"D":task}}}},
         "tiers":[{"worst":{"distance":"flow"}},{"worst":{"distance":"near"}},{"worst":{"gap":"flow"}}],
@@ -413,7 +413,7 @@ fn distance_measures_dispatch_including_simultaneous_starts() -> Result<()> {
 #[test]
 fn changing_coordinates_alone_cannot_shorten_launch_distance() -> Result<()> {
     let x = json!({
-        "format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={S[i]:0<=i<4}\nflow={S[i]->S[i+1]}"),
+        "format":1,"storage":null,"icosa":icosa::VERSION,"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={S[i]:0<=i<4}\nflow={S[i]->S[i+1]}"),
         "context":"{[]}",
         "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"S":{"duration":1,"demands":{}}}}}},
         "tiers":[{"worst":{"distance":"flow"}},{"worst":{"gap":"flow"}},{"worst":"makespan"}],

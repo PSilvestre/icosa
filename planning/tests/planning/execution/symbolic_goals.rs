@@ -86,7 +86,7 @@ fn context_scopes_distances_and_alignment_without_materializing_events() -> Resu
         let (choice, _) = front.best(&[])?;
         assert_eq!(choice.penalties[&nm("reverse")], distance.into());
         assert_eq!(choice.penalties[&nm("aligned")], miss.into());
-        assert_eq!(request.count(Work::MemoryEvent), 0);
+        assert_eq!(request.count(Work::Caller), 0);
     }
     let all: icosa::Set = "[N]->{[]}".parse()?;
     let unbounded = Frontier::new(&p, &storage, &strategy, &all);

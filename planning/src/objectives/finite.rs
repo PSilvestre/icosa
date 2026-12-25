@@ -1,10 +1,10 @@
-//! Run a checked schedule map on finite resources at one binding.
+//! Run a checked clock on finite resources at one binding.
+use super::execution::Evaluator;
 use super::{
     Binding, Focus, Measurement, Metric, Prepared, Readings, Resources, TimedRun, Timeline,
 };
 use crate::{invalid, traverse};
-use icosa::{Int, Name, Relation, Result, schedule::Kind};
-use num_traits::Signed;
+use icosa::{Int, Name, Result, schedule::Kind};
 use std::collections::BTreeSet;
 
 impl Prepared<'_> {
@@ -26,27 +26,20 @@ impl Prepared<'_> {
         &self,
         case: &Binding,
         resources: &Resources,
-        limit: usize,
-        clock: &Relation,
+        clock: &Evaluator<'_>,
     ) -> Result<Measurement> {
-        let (order, times) = case.execution(clock, limit)?;
-        let at = case.positions(&order)?;
+        let execution = clock.at(case)?;
+        let order = execution.points(case);
+        let at = &execution.positions;
         let rules = self.rules.values().zip(&case.pairs);
         let required = rules.clone().filter(|(rule, _)| rule.kind() == Kind::Before);
         let edges = required.flat_map(|(_, pairs)| pairs).map(|&(a, b)| (at[a], at[b]));
         let edges: Vec<_> = edges.collect();
-        let storage = case.storage.as_ref().map(|storage| storage.at(&at));
+        let storage = case.storage.as_ref().map(|storage| storage.at(at));
         let (timeline, launches) = resources.simulate(&order, &edges, storage)?;
         let mut values = readings(&timeline, case.storage.is_some());
         for (rule, pairs) in rules {
-            let (mut wait, mut gap) = (0, Int::ZERO);
-            for &(a, b) in pairs {
-                let (i, j) = (at[a], at[b]);
-                gap = gap.max((&times[i].coordinates[0] - &times[j].coordinates[0]).abs());
-                if rule.kind() == Kind::Before {
-                    wait = wait.max(timeline.starts[j] - timeline.ends[i]);
-                }
-            }
+            let gap = execution.gap(pairs);
             let name = rule.name().to_string();
             let distance = Metric::Distance(name.clone());
             if self.metrics.contains(&distance) {
@@ -56,13 +49,14 @@ impl Prepared<'_> {
             values.insert(Metric::Miss(name.clone()), Int::from(gap != Int::ZERO));
             values.insert(Metric::Gap(name.clone()), gap);
             if rule.kind() == Kind::Before {
+                let wait = |&(a, b): &(usize, usize)| timeline.starts[at[b]] - timeline.ends[at[a]];
+                let wait = pairs.iter().map(wait).max().unwrap_or(0);
                 values.insert(Metric::Wait(name), Int::from(wait));
             }
         }
-        let execution = TimedRun { order, timeline };
         Ok(Measurement {
             values,
-            execution: Some(execution),
+            execution: Some(TimedRun { order, timeline }),
             parameters: Some(case.parameters.clone()),
         })
     }

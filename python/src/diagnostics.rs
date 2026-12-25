@@ -85,12 +85,6 @@ pub(super) fn error(e: rs::Error) -> PyErr {
             err.setattr("requested_bytes", requested)?;
             err.setattr("available_bytes", available)
         }),
-        rs::Error::MemoryBudget { budget, reserved } => {
-            with_details(MemoryBudget::new_err(message), |err| {
-                err.setattr("budget", budget)?;
-                err.setattr("reserved", reserved)
-            })
-        }
         rs::Error::Unbounded => Unbounded::new_err(message),
         rs::Error::Cycle(path) => with_details(Cycle::new_err(message), |err| {
             let edges: Vec<_> =
@@ -107,6 +101,19 @@ pub(super) fn error(e: rs::Error) -> PyErr {
             err.setattr("reason", reason(pair.reason))
         }),
         _ => Error::new_err(message),
+    }
+}
+
+pub(super) fn memory_error(e: planning::memory::Error) -> PyErr {
+    let message = e.to_string();
+    match e {
+        planning::memory::Error::Icosa(e) => error(e),
+        planning::memory::Error::Budget { budget, reserved } => {
+            with_details(MemoryBudget::new_err(message), |err| {
+                err.setattr("budget", budget)?;
+                err.setattr("reserved", reserved)
+            })
+        }
     }
 }
 

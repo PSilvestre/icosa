@@ -34,7 +34,7 @@ pub use cardinality::{PiecewisePolynomial, Polynomial};
 pub use closure::{Closure, Demand, DemandResult, DemandStatus, Scope};
 pub(crate) use closure::{Walk, WalkSearch};
 pub use comparison::PreparedComparison;
-pub use extrema::{AxisBounds, FiberStride, ParametricVertex, Stride};
+pub use extrema::{AxisBounds, FiberStride, Hull, ParametricVertex, Stride};
 pub(crate) use flow::ConflictOrder;
 pub use flow::{Flow, Wrapped};
 pub use interchange::{

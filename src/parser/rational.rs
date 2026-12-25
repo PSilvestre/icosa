@@ -65,7 +65,9 @@ impl std::fmt::Display for RationalSet {
             f.write_str(if i == 0 { "rat: " } else { "; rat: " })?;
             write!(f, "{} : ", names.tuple(space, Side::Input))?;
             for (k, Atom(form, _)) in self.facets(space, poly).iter().enumerate() {
-                write!(f, "{}{} >= 0", if k == 0 { "" } else { " and " }, names.affine(form))?;
+                f.write_str(if k == 0 { "" } else { " and " })?;
+                names.affine(f, form)?;
+                f.write_str(" >= 0")?;
             }
         }
         f.write_str(" }")

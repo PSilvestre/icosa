@@ -5,11 +5,10 @@ use super::Solver;
 use crate::name::Var;
 use crate::schedule::text::{read_format, write};
 use crate::schedule::{Anchor, Entry, Level, Notes, Problem, Rule, Schedule, Times};
-use crate::{Error, Relation, Request, Result, Set};
+use crate::{Error, Relation, Request, Result, Set, VERSION};
 
 /// The format of both files. Raise it when an older reader would misread or reject a new file.
 const FORMAT: u32 = 1;
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHANGED: Error = Error::Unsupported("the file changes the stored algebra");
 
 /// Whether two lists have the same rules in the same order.

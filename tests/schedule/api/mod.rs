@@ -183,6 +183,8 @@ fn all_solvers_validate_the_same_goals_and_keep_required_reads() -> Result<()> {
         Goals::new().tie_break(["P", "P"]),
         Goals::new().tie_break(["unknown"]),
         Goals::new().near("{ P[] -> X[] }".parse()?),
+        Goals::new().near("{ P[] -> R[] }".parse()?).lifetime([("read", 1)]),
+        Goals::new().align("{ P[] -> R[] }".parse()?).parallel([("read", 1)]),
         Goals::new().tier([("read", 1)]),
         Goals::new().lifetime([("read", 0)]),
         Goals::new().lifetime([("read", 1)]).parallel([("read", 1)]),
