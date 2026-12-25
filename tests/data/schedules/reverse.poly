@@ -1,0 +1,2 @@
+domain = { S[i] : -3 <= i <= 3 }
+reverse = { S[i] -> S[i-1] }

@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "icosa"
+version = "0.22.2"
+description = "Exact integer relations and polyhedral scheduling with weighted objectives, memory constraints and conflict diagnostics"
+requires-python = ">=3.10"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+
+[tool.maturin]
+locked = true

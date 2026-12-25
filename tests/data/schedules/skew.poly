@@ -1,0 +1,4 @@
+domain = { S[t,i] : 0 <= t < 3 and -3 <= i <= 3 }
+left = { S[t,i] -> S[t,i-1] }
+diagonal = { S[t,i] -> S[t+1,i+1] }
+back = { S[t,i] -> S[t-1,i-2] }

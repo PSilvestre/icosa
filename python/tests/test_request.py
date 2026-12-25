@@ -1,0 +1,166 @@
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+from icosa import (
+    BudgetExceeded,
+    Cancelled,
+    Case,
+    Context,
+    Deadline,
+    Problem,
+    Relation,
+    Request,
+    Set,
+    Stalled,
+)
+
+
+def algebra():
+    a, b = Set("{A[i]:0<=i<=5}"), Set("{A[i]:0<=i<=3}")
+    step = Relation("{A[i]->A[i+1]}")
+    return (
+        a - b == Set("{A[i]:4<=i<=5}"),
+        b <= a,
+        (a & b).is_empty(),
+        step.then(step).image(b).points(),
+    )
+
+
+class RequestRun(unittest.TestCase):
+    def test_operators_and_queries_share_one_hard_limit(self):
+        expected = (True, True, False, [("A", [i]) for i in range(2, 6)])
+        probe = Request()
+        self.assertEqual(probe.run(algebra), expected)
+        total = probe.stats["total"]
+        self.assertGreater(probe.stats["parse"], 0)
+        self.assertGreater(total, probe.stats["parse"])
+        short = Request(limit=total - 1)
+        with self.assertRaises(BudgetExceeded):
+            short.run(algebra)
+        self.assertEqual(short.stats["total"], total - 1)
+
+    def test_an_exhausted_limit_survives_a_swallowed_error(self):
+        def swallow():
+            try:
+                return Set("{A[]}")
+            except BudgetExceeded:
+                return None
+
+        request = Request(limit=0)
+        with self.assertRaises(BudgetExceeded):
+            request.run(swallow)
+
+    def test_local_allowance_stays_inside_the_hard_limit(self):
+        a = Set("{A[i]:0<=i<=5}").prepare_comparison(budget=0)
+        b = Set("{A[i]:0<=i<=3}").prepare_comparison(budget=0)
+        request = Request()
+        answers = request.run(
+            lambda: (a.try_is_subset(b, budget=0), a.try_is_subset(b, budget=100))
+        )
+        self.assertEqual(answers, (None, False))
+        self.assertGreater(request.stats["total"], 0)
+        with self.assertRaises(BudgetExceeded):
+            Request(limit=0).run(lambda: a.try_is_subset(b, budget=0))
+
+    def test_requests_run_once_and_cannot_nest(self):
+        outer, inner = Request(), Request()
+        with self.assertRaises(ValueError):
+            outer.run(lambda: inner.run(lambda: None))
+        with self.assertRaises(ValueError):
+            outer.run(lambda: None)
+        self.assertEqual(inner.run(lambda: "still fresh"), "still fresh")
+        with self.assertRaises(ValueError):
+            inner.run(lambda: None)
+        case = Case(Problem.parse("domain={A[]}"))
+        with self.assertRaises(ValueError):
+            Request().run(case.solve)
+        self.assertEqual(case.solve().schedule_map.domain(), Set("{A[]}"))
+
+    def test_operation_exceptions_propagate_unchanged(self):
+        failure = KeyError("missing")
+
+        def fail():
+            request.cancel()
+            raise failure
+
+        request = Request()
+        with self.assertRaises(KeyError) as raised:
+            request.run(fail)
+        self.assertIs(raised.exception, failure)
+        with self.assertRaises(TypeError):
+            Request().run(lambda unexpected: None)
+
+    def test_cancellation_and_deadline(self):
+        calls = []
+        cancelled = Request()
+        cancelled.cancel()
+        with self.assertRaises(Cancelled):
+            cancelled.run(lambda: calls.append("cancelled"))
+        with self.assertRaises(Deadline):
+            Request(timeout_ms=0).run(lambda: calls.append("deadline"))
+        self.assertEqual(calls, [])
+
+        def cancel(request, then):
+            request.cancel()
+            return then()
+
+        nested = Request()
+        with self.assertRaises(Cancelled):
+            nested.run(lambda: cancel(nested, lambda: Set("{A[]}")))
+        returned = Request()
+        with self.assertRaises(Cancelled):
+            returned.run(lambda: cancel(returned, lambda: 1))
+
+    def test_only_the_calling_thread_inherits_the_request(self):
+        def elsewhere():
+            with ThreadPoolExecutor(1) as pool:
+                return pool.submit(lambda: Set("{A[]}").is_empty()).result()
+
+        request = Request(limit=0)
+        self.assertIs(request.run(elsewhere), False)
+        self.assertEqual(request.stats["total"], 0)
+
+    def test_a_context_runs_the_operation_on_its_pool(self):
+        problem = Problem.parse("domain={S[i]:0<=i<=5}\nprev={S[i]->S[i-1]}")
+        expected = problem.solve().schedule_map
+        context = Context(2)
+        plain, pooled = Request(explain=True), Request(explain=True, context=context)
+
+        def solve():
+            return threading.get_ident(), problem.solve().schedule_map
+
+        for request, elsewhere in [(plain, False), (pooled, True)]:
+            thread, times = request.run(solve)
+            self.assertEqual(thread != threading.get_ident(), elsewhere)
+            self.assertEqual(times, expected)
+            self.assertEqual(request.explanation["solver"], "pluto")
+            self.assertGreater(request.stats["total"], 0)
+        self.assertEqual(pooled.stats, plain.stats)
+        self.assertEqual(pooled.explanation, plain.explanation)
+
+    def test_a_pool_preserves_failures(self):
+        context = Context(1)
+        failure = KeyError("missing")
+
+        def fail():
+            raise failure
+
+        with self.assertRaises(KeyError) as raised:
+            Request(context=context).run(fail)
+        self.assertIs(raised.exception, failure)
+        problem = Problem.parse("domain={A[]}\nagain={A[]->A[]}")
+        with self.assertRaises(BudgetExceeded):
+            Request(limit=0, context=context).run(problem.solve)
+        request = Request(explain=True, context=context)
+        with self.assertRaises(Stalled):
+            request.run(problem.solve)
+        self.assertEqual(request.explanation["outcome"], "stalled")
+        cancelled = Request(context=context)
+        cancelled.cancel()
+        with self.assertRaises(Cancelled):
+            cancelled.run(problem.solve)
+
+
+if __name__ == "__main__":
+    unittest.main()

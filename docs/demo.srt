@@ -1,0 +1,563 @@
+1
+00:00:00,433 --> 00:00:03,667
+Icosa is a Rust library
+for reasoning about loops.
+
+2
+00:00:04,100 --> 00:00:06,367
+Suppose you're writing a compiler. You'd
+
+3
+00:00:06,367 --> 00:00:08,667
+like to run some iterations in parallel.
+
+4
+00:00:09,100 --> 00:00:11,667
+How do you know which ones
+can safely run together?
+
+5
+00:00:13,100 --> 00:00:16,500
+Consider a loop that fills in
+a table, one cell at a time.
+
+6
+00:00:16,933 --> 00:00:19,167
+If you know which cells it writes, you can
+
+7
+00:00:19,167 --> 00:00:21,333
+count how many times the loop body runs.
+
+8
+00:00:21,767 --> 00:00:24,167
+If you also know which
+cells it reads, you can
+
+9
+00:00:24,167 --> 00:00:26,633
+work out which results
+have to be ready first.
+
+10
+00:00:27,067 --> 00:00:31,167
+That still leaves a choice. Which order
+makes more parallel work available?
+
+11
+00:00:32,600 --> 00:00:36,067
+Both Icosa and the Integer
+Set Library, or ISL,
+
+12
+00:00:36,067 --> 00:00:39,633
+describe loops with
+integer sets and relations.
+
+13
+00:00:40,067 --> 00:00:43,800
+Both can find an execution order
+that respects dependencies.
+
+14
+00:00:44,233 --> 00:00:48,467
+Both can represent that order
+as a schedule tree, or as a map
+
+15
+00:00:48,467 --> 00:00:52,533
+from iterations to time
+coordinates. ISL can print C code.
+
+16
+00:00:52,967 --> 00:00:55,233
+Icosa generates Rust and lets you give
+
+17
+00:00:55,233 --> 00:00:57,733
+individual preferences different weights.
+
+18
+00:00:58,167 --> 00:01:01,367
+It also computes symbolic
+counts directly. With
+
+19
+00:01:01,367 --> 00:01:04,667
+ISL, you can add the
+Barvinok library for that.
+
+20
+00:01:06,100 --> 00:01:08,033
+Let's fill in a table for these eight
+
+21
+00:01:08,033 --> 00:01:10,367
+numbers. We number the positions from zero.
+
+22
+00:01:10,800 --> 00:01:13,567
+Pick a start and an end.
+The table stores the
+
+23
+00:01:13,567 --> 00:01:16,667
+largest number between
+them, including both ends.
+
+24
+00:01:17,100 --> 00:01:19,400
+From position two through position five,
+
+25
+00:01:19,400 --> 00:01:21,933
+the numbers are eight, two, five and seven.
+
+26
+00:01:22,367 --> 00:01:25,300
+So we write eight in the cell
+with indices two and five.
+
+27
+00:01:26,733 --> 00:01:28,733
+Here are the two loops that visit the
+
+28
+00:01:28,733 --> 00:01:31,200
+cells. For now, we're
+just listing the work.
+
+29
+00:01:31,633 --> 00:01:36,000
+The horizontal axis gives the start.
+The vertical axis gives the end.
+
+30
+00:01:36,433 --> 00:01:39,433
+Follow column two up to
+row five. That dot is the
+
+31
+00:01:39,433 --> 00:01:42,300
+iteration that writes
+the eight we just found.
+
+32
+00:01:42,733 --> 00:01:45,267
+The end has to be at least as large as the
+
+33
+00:01:45,267 --> 00:01:47,900
+start. That's why the dots form a triangle.
+
+34
+00:01:49,333 --> 00:01:51,733
+Start at zero, and there are eight possible
+
+35
+00:01:51,733 --> 00:01:54,000
+ends. Start at one, and there are seven.
+
+36
+00:01:54,433 --> 00:01:57,667
+Adding up the column heights
+gives thirty-six iterations.
+
+37
+00:01:58,100 --> 00:02:02,233
+Icosa can leave the size unspecified.
+It takes the inequalities
+
+38
+00:02:02,233 --> 00:02:06,033
+that describe the triangle
+and counts the integer points.
+
+39
+00:02:06,467 --> 00:02:09,200
+For a million positions,
+we can evaluate that
+
+40
+00:02:09,200 --> 00:02:12,100
+formula without visiting
+half a trillion cells.
+
+41
+00:02:13,533 --> 00:02:15,800
+We could scan the whole range for every
+
+42
+00:02:15,800 --> 00:02:18,067
+cell. Let's reuse two results instead.
+
+43
+00:02:18,500 --> 00:02:22,267
+Drop the first number. The largest
+of the remaining three is seven.
+
+44
+00:02:22,700 --> 00:02:27,133
+Now drop the last number from the
+original range. The largest is eight.
+
+45
+00:02:27,567 --> 00:02:30,167
+Those two shorter ranges
+cover the original.
+
+46
+00:02:30,167 --> 00:02:32,800
+The larger of their answers gives us eight.
+
+47
+00:02:34,233 --> 00:02:37,100
+Look at the same calculation
+on the grid. The arrows
+
+48
+00:02:37,100 --> 00:02:39,967
+point from a result to the
+iteration that needs it.
+
+49
+00:02:40,400 --> 00:02:42,800
+Suppose we visit the columns from left to
+
+50
+00:02:42,800 --> 00:02:45,333
+right, and each column from bottom to top.
+
+51
+00:02:45,767 --> 00:02:48,933
+When we reach our cell, the
+result just below it is ready.
+
+52
+00:02:49,367 --> 00:02:51,533
+But the other result lies one column to
+
+53
+00:02:51,533 --> 00:02:53,700
+the right. We haven't computed it yet.
+
+54
+00:02:55,133 --> 00:02:59,533
+In the input, the first line describes
+all the iterations, for any size.
+
+55
+00:02:59,967 --> 00:03:04,633
+The next two lines say which cells
+must come first. Icosa can also derive
+
+56
+00:03:04,633 --> 00:03:08,967
+these arrows from the original loop
+order and its reads and writes.
+
+57
+00:03:09,400 --> 00:03:12,333
+The last line is a
+preference. Move both ends one
+
+58
+00:03:12,333 --> 00:03:15,133
+place to the right. The
+length stays the same.
+
+59
+00:03:15,567 --> 00:03:18,367
+We'd like those two
+iterations to share a step.
+
+60
+00:03:18,367 --> 00:03:21,400
+Icosa can only do that if
+it respects both arrows.
+
+61
+00:03:22,833 --> 00:03:25,433
+The Pluto scheduler in Icosa looks for a
+
+62
+00:03:25,433 --> 00:03:28,467
+formula that assigns a
+step to each iteration.
+
+63
+00:03:28,900 --> 00:03:32,033
+Try the end position alone.
+The result below us comes
+
+64
+00:03:32,033 --> 00:03:35,300
+first, but the result to the
+right still ties with us.
+
+65
+00:03:35,733 --> 00:03:38,767
+Here's how to find a formula
+that puts both inputs
+
+66
+00:03:38,767 --> 00:03:41,600
+first. Give each index
+an integer coefficient.
+
+67
+00:03:42,033 --> 00:03:45,467
+Moving one column to the right
+must take us to an earlier
+
+68
+00:03:45,467 --> 00:03:48,867
+step. So the coefficient of
+the start must be negative.
+
+69
+00:03:49,300 --> 00:03:52,633
+Moving one row down must
+also take us to an earlier
+
+70
+00:03:52,633 --> 00:03:56,133
+step. So the coefficient of
+the end must be positive.
+
+71
+00:03:56,567 --> 00:04:00,600
+To keep a diagonal together,
+increasing both indices by one should
+
+72
+00:04:00,600 --> 00:04:04,467
+leave the step unchanged. The
+two coefficients have to cancel.
+
+73
+00:04:04,900 --> 00:04:07,667
+Minus one and plus one satisfy all three
+
+74
+00:04:07,667 --> 00:04:11,200
+conditions. That gives us
+the end minus the start.
+
+75
+00:04:11,633 --> 00:04:15,633
+Now moving right reduces the step
+by one, and moving down does too.
+
+76
+00:04:16,067 --> 00:04:19,800
+Both inputs land in step two.
+Our cell lands in step three.
+
+77
+00:04:21,233 --> 00:04:25,167
+Does that work everywhere? Look at the
+two ways to get to a shorter range.
+
+78
+00:04:25,600 --> 00:04:28,667
+Increasing the start by
+one subtracts one from the
+
+79
+00:04:28,667 --> 00:04:31,600
+step. Decreasing the end
+does exactly the same.
+
+80
+00:04:32,033 --> 00:04:36,700
+Every required arrow advances by one
+step, whatever the size of the table.
+
+81
+00:04:37,133 --> 00:04:40,567
+Icosa checks the schedule
+against the original rules.
+
+82
+00:04:40,567 --> 00:04:43,900
+No iteration needs a result
+from its own diagonal.
+
+83
+00:04:45,333 --> 00:04:48,733
+Keep watching the five
+highlighted iterations. We'll keep
+
+84
+00:04:48,733 --> 00:04:52,067
+the end position and put the
+step on the vertical axis.
+
+85
+00:04:52,500 --> 00:04:55,967
+The five dots now form a
+row. We call that row a wave.
+
+86
+00:04:56,400 --> 00:04:59,233
+Our cell still ends at
+position five. It now
+
+87
+00:04:59,233 --> 00:05:02,267
+sits in wave three, just
+above its two inputs.
+
+88
+00:05:03,700 --> 00:05:06,033
+We start with eight single numbers. Each
+
+89
+00:05:06,033 --> 00:05:08,233
+one already gives us its own maximum.
+
+90
+00:05:08,667 --> 00:05:11,800
+After that first wave, seven
+pairs can run together.
+
+91
+00:05:12,233 --> 00:05:15,200
+As the ranges grow, each wave has one fewer
+
+92
+00:05:15,200 --> 00:05:17,900
+iteration. The last wave has just one.
+
+93
+00:05:18,333 --> 00:05:20,400
+Counting all the dots gives the work.
+
+94
+00:05:20,400 --> 00:05:22,800
+Counting distinct steps gives eight waves.
+
+95
+00:05:24,233 --> 00:05:27,100
+Icosa puts the wave number
+in the outer loop. The
+
+96
+00:05:27,100 --> 00:05:30,033
+inner loop visits the end
+positions in that wave.
+
+97
+00:05:30,467 --> 00:05:33,767
+To recover the start, subtract
+the wave number from the
+
+98
+00:05:33,767 --> 00:05:37,067
+end. In wave three, an end
+of five gives us two again.
+
+99
+00:05:37,500 --> 00:05:41,967
+The tree can leave cells in a wave
+unordered. This Rust loop picks one
+
+100
+00:05:41,967 --> 00:05:46,733
+order. A parallel backend can distribute
+the cells and wait between waves.
+
+101
+00:05:48,167 --> 00:05:52,033
+Let's compare the time each
+library takes to find a schedule.
+
+102
+00:05:52,033 --> 00:05:56,167
+These are published results from
+Icosa version zero point eight.
+
+103
+00:05:56,600 --> 00:05:59,233
+We gave both schedulers the same prepared
+
+104
+00:05:59,233 --> 00:06:01,767
+inputs and alternated which ran first.
+
+105
+00:06:02,200 --> 00:06:05,600
+At size sixty-four, the
+stencil took about a sixth
+
+106
+00:06:05,600 --> 00:06:08,700
+of a millisecond in
+Icosa and a third in ISL.
+
+107
+00:06:09,133 --> 00:06:11,200
+For the chain, the gap grew to about a
+
+108
+00:06:11,200 --> 00:06:13,300
+third of a millisecond versus fifteen.
+
+109
+00:06:14,733 --> 00:06:18,833
+Here are three problems captured from
+Tempo, a machine learning compiler.
+
+110
+00:06:19,267 --> 00:06:22,033
+Icosa took less time on
+all three. The smallest
+
+111
+00:06:22,033 --> 00:06:24,533
+time difference was on the window problem.
+
+112
+00:06:24,967 --> 00:06:29,200
+These timings cover the scheduler alone.
+What happens when we run the loops?
+
+113
+00:06:30,633 --> 00:06:34,733
+In a separate experiment, we took
+four small pipelines and generated
+
+114
+00:06:34,733 --> 00:06:38,833
+loops from both libraries' schedules
+using the same code generator.
+
+115
+00:06:39,267 --> 00:06:43,200
+Each loop visited sixteen thousand
+three hundred and eighty-four
+
+116
+00:06:43,200 --> 00:06:46,867
+pairs in sequence. Each visit
+updated the same simple hash.
+
+117
+00:06:47,300 --> 00:06:49,700
+Both schedules visited the pairs in the
+
+118
+00:06:49,700 --> 00:06:52,433
+same order. The times
+were almost identical.
+
+119
+00:06:52,867 --> 00:06:56,600
+Finding a schedule faster can
+save the compiler time. To learn
+
+120
+00:06:56,600 --> 00:07:00,300
+what the program gains, we have
+to measure the work it runs.

@@ -1,0 +1,150 @@
+//! Bounded saturation of positive paths. Every accelerated piece consists
+//! of actual paths. Partial results never escape the search.
+use super::{Closure, Relation, translation};
+use crate::Result;
+use crate::algebra::Pieces;
+use crate::runtime::Traversal;
+use crate::solver::{Formula, optional_proof};
+use std::collections::BTreeMap;
+
+/// When a frontier search ends, apart from a fixed point or a spent budget.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Until {
+    /// Every path is known.
+    Closed,
+    /// Some new path returns to its start. The answer is then that frontier.
+    Cycle,
+    /// This many frontiers were expanded. There is then no answer.
+    Passes(usize),
+}
+
+// Repeated use of any diagonal piece is safe, including a return path
+// discovered after traversing several different tuple spaces. The flag tells
+// whether the repetitions alone contain every path. A joint proof covers
+// paths that switch between the guards of one space, but costs more.
+fn accelerate(edges: &Relation, joint: bool, visits: &mut Traversal) -> Result<(Relation, bool)> {
+    let mut closed = true;
+    let mut steps = edges.with_pieces(Pieces::new());
+    for ((a, b), f) in &edges.0 {
+        visits.step()?;
+        let several = f.clauses().len() > 1;
+        if joint
+            && several
+            && a == b
+            && let Some(paths) = optional_proof(translation(f, a))?
+        {
+            steps.0.insert((a.clone(), b.clone()), paths);
+            continue;
+        }
+        closed &= !several;
+        let mut piece = Formula::default();
+        for row in f.clauses() {
+            visits.step()?;
+            let step = Formula::all(row.clone());
+            let paths = if a == b { translation(&step, a)? } else { None };
+            closed &= paths.is_some();
+            piece.union(&paths.unwrap_or(step));
+        }
+        if !piece.clauses().is_empty() {
+            steps.0.insert((a.clone(), b.clone()), piece);
+        }
+    }
+    Ok((steps, closed))
+}
+
+impl Closure {
+    // The search budget counts pieces. A request also covers the work of
+    // visiting space declarations, including those with no live pieces.
+    pub(super) fn allowance(edges: &Relation, mut budget: usize) -> Result<Option<usize>> {
+        let mut visits = Traversal::default();
+        for f in edges.0.values() {
+            let n = f.clauses().len();
+            let Some(rest) = budget.checked_sub(n) else { return Ok(None) };
+            visits.add(n.max(1))?;
+            budget = rest;
+        }
+        Ok(Some(budget))
+    }
+
+    /// Exact positive-length closure, or `None` when the search budget runs out.
+    /// The budget counts input and frontier pieces, matching pairs before
+    /// composition and comparisons with known paths. Small finite unions
+    /// can instead spend the remaining budget on concrete edge visits.
+    /// Use a [`crate::Request`] to limit nested solver work. Solver errors
+    /// and cancellation propagate. An empty exact result is `Some` too.
+    pub fn try_exact(edges: &Relation, budget: usize) -> Result<Option<Relation>> {
+        let Some(mut left) = Self::allowance(edges, budget)? else { return Ok(None) };
+        Self::search(edges, &mut left, Until::Closed)
+    }
+
+    // The caller has charged the input. Only a cycle query can finish on
+    // a partial frontier. Full closure always runs to saturation.
+    pub(super) fn search(
+        edges: &Relation,
+        left: &mut usize,
+        until: Until,
+    ) -> Result<Option<Relation>> {
+        if let Some(paths) = super::convex::grid(edges) {
+            return Ok(Some(paths));
+        }
+        if let Some(paths) = super::finite::small(edges, left)? {
+            return Ok(Some(paths));
+        }
+        Self::saturate(edges, left, until)
+    }
+
+    // Extend the new paths by every accelerated step until none is new. Each
+    // original edge can then extend any known path without leaving the result.
+    pub(super) fn saturate(
+        edges: &Relation,
+        left: &mut usize,
+        until: Until,
+    ) -> Result<Option<Relation>> {
+        let (passes, joint) = match until {
+            Until::Passes(n) => (n, true),
+            Until::Closed | Until::Cycle => (usize::MAX, false),
+        };
+        let mut visits = Traversal::default();
+        let (steps, closed) = accelerate(edges, joint, &mut visits)?;
+        if closed {
+            return Ok(Some(steps));
+        }
+        let mut degree = BTreeMap::<_, usize>::new();
+        for ((a, _), f) in &steps.0 {
+            *degree.entry(a).or_default() += f.clauses().len();
+        }
+        let mut reached = steps.clone();
+        let mut frontier = steps.clone();
+        for _ in 1..passes {
+            for ((_, mid), f) in &frontier.0 {
+                visits.step()?;
+                let cost = degree.get(mid).copied().unwrap_or(0).saturating_mul(f.clauses().len());
+                let Some(rest) = left.checked_sub(cost) else { return Ok(None) };
+                *left = rest;
+            }
+            let next = frontier.then(&steps)?;
+            if until == Until::Cycle && next.has_fixed_point()? {
+                return Ok(Some(next));
+            }
+            frontier.0.clear();
+            for (pair, paths) in next.0 {
+                visits.step()?;
+                let known = reached.0.entry(pair.clone()).or_default();
+                let Some(fresh) = paths.without_bounded(known, left)? else {
+                    return Ok(None);
+                };
+                if fresh.sample()?.is_some() {
+                    frontier.0.insert(pair, fresh);
+                }
+            }
+            if frontier.0.is_empty() {
+                return Ok(Some(reached));
+            }
+            let Some(rest) = left.checked_sub(frontier.piece_count()) else { return Ok(None) };
+            *left = rest;
+            (frontier, _) = accelerate(&frontier, joint, &mut visits)?;
+            reached = reached.union(&frontier);
+        }
+        Ok(None)
+    }
+}

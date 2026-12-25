@@ -1,0 +1,2 @@
+domain = { A[t] : 0<=t<=4; B[i,t,j] : 0<=t<=4 and 0<=i,j<=1; C[t] : 0<=t<=4; D[i,t,j] : 0<=t<=4 and 0<=i,j<=1; E[t] : 0<=t<=4; F[i,t,j] : 0<=t<=4 and 0<=i,j<=1; G[t] : 0<=t<=4; H[i,t,j] : 0<=t<=4 and 0<=i,j<=1; I[t] : 0<=t<=4; J[i,t,j] : 0<=t<=4 and 0<=i,j<=1; K[t] : 0<=t<=4; L[i,t,j] : 0<=t<=4 and 0<=i,j<=1; Z[i,0,j]:0<=i,j<=1 }
+order = { A[t]->B[i,t,j]; B[i,t,j]->C[t]; C[t]->D[i,t,j]; D[i,t,j]->E[t]; E[t]->F[i,t,j]; F[i,t,j]->G[t]; G[t]->H[i,t,j]; H[i,t,j]->I[t]; I[t]->J[i,t,j]; J[i,t,j]->K[t]; K[t]->L[i,t,j]; L[i,t,j]->A[t+1]; L[i,0,j]->Z[i,0,j]; Z[i,0,j]->A[1] }

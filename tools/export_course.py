@@ -1,0 +1,98 @@
+"""Export the course to a single static directory with shared WASM assets."""
+
+import json
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from book import render
+
+COURSE = Path("course")
+BUILD = Path("target/course")
+
+
+def browser_source(notebook, wheel):
+    source = notebook.read_text()
+    header, cell, body = source.partition("@app.cell\ndef _():\n")
+    if not cell:
+        raise ValueError(f"{notebook} needs an import cell")
+    setup = """@app.cell
+async def _():
+    import marimo as _mo
+    from pyodide.http import pyfetch as _fetch
+
+    _root = _mo.notebook_location()
+    _files = await _fetch(str(_root / "classroom.zip"))
+    await _files.unpack_archive(format="zip")
+"""
+    if "import icosa" in body:
+        setup += f"""
+    import micropip as _pip
+
+    await _pip.install(str(_root / "{wheel}"))
+"""
+    if "import anywidget" in body:
+        setup += '    await _pip.install("anywidget==0.11.0")\n'
+    return header + setup + body
+
+
+def main():
+    version = tomllib.loads(Path("python/pyproject.toml").read_text())["project"][
+        "version"
+    ]
+    (wheel,) = (BUILD / "wheels").glob(f"icosa-{version}-cp314-*-*wasm32.whl")
+    site = BUILD / "web"
+    with TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp)
+        output = work / "web"
+        output.mkdir()
+        with ZipFile(output / "classroom.zip", "w") as archive:
+            for path in [
+                COURSE / "classroom.py",
+                COURSE / "diagrams.py",
+                COURSE / "models.py",
+                COURSE / "playground.py",
+                *(COURSE / "public").glob("*.js"),
+            ]:
+                archive.write(path, path.relative_to(COURSE))
+        shutil.copy(wheel, output)
+        shutil.copy(COURSE / "public" / "farkas.js", output / "farkas.mjs")
+        catalog = {"version": version, "wheel": wheel.name, "chapters": render(output)}
+        (output / "book.json").write_text(json.dumps(catalog, ensure_ascii=False))
+        for notebook in sorted(COURSE.glob("[0-9][0-9]_*.py")):
+            staged = work / notebook.name
+            staged.write_text(browser_source(notebook, wheel.name))
+            page = work / "page"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "marimo",
+                    "export",
+                    "html-wasm",
+                    str(staged),
+                    "--mode",
+                    "run",
+                    "-o",
+                    str(page),
+                    "--force",
+                ],
+                check=True,
+            )
+            name = "index" if notebook.stem == "00_start" else notebook.stem
+            (page / "index.html").rename(output / f"{name}.html")
+        for entry in page.iterdir():
+            if entry.name == "assets" or entry.suffix in {".ico", ".png", ".json"}:
+                entry.rename(output / entry.name)
+        if site.exists():
+            site.rename(work / "previous")
+        output.rename(site)
+    print(f"Serve {site} over HTTP to open the course.")
+
+
+if __name__ == "__main__":
+    main()

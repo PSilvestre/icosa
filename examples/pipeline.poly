@@ -1,0 +1,7 @@
+domain    = { F[m] : 0 <= m < 4; B[0] }
+stream    = { F[m] -> F[m+1] : 0 <= m < 3 }
+data      = { F[0] -> B[0] }
+progress  = { F[j] -> B[0] : 0 <= j <= 2 }
+retention = { B[0] -> F[3] }
+pair      = { F[2] ~! B[0] }
+locality  = { F[2] ~ B[0] }

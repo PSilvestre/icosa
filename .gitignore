@@ -1,0 +1,10 @@
+/references/
+/docs/agent_docs/
+target/
+/course/__marimo__/
+AGENTS.md
+__pycache__/
+.venv/
+.env
+.ruff_cache/
+.ipynb_checkpoints/

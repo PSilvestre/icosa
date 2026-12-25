@@ -1,0 +1,25 @@
+//! Compile and run generated Rust programs.
+use std::path::{Path, PathBuf};
+use std::{error::Error, fs, process::Command};
+
+/// Write `source` to `target/generated-{tag}.rs` and compile it next to that file.
+pub(crate) fn compile(tag: &str, source: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let path = Path::new("target").join(format!("generated-{tag}"));
+    fs::write(path.with_extension("rs"), source)?;
+    let built = Command::new("rustc")
+        .arg("--edition=2024")
+        .arg(path.with_extension("rs"))
+        .arg("-o")
+        .arg(&path)
+        .output()?;
+    assert!(built.status.success(), "{tag}: {}", String::from_utf8_lossy(&built.stderr));
+    Ok(path)
+}
+
+/// Run a compiled program to success and return its standard output.
+pub(crate) fn run(program: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let output = Command::new(program).args(args).output()?;
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{} {args:?}: {errors}", program.display());
+    Ok(String::from_utf8(output.stdout)?)
+}

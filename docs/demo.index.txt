@@ -1,0 +1,159 @@
+0:00  Icosa
+
+Icosa is a Rust library for reasoning about loops.
+Suppose you're writing a compiler. You'd like to run some iterations in parallel.
+How do you know which ones can safely run together?
+
+0:12  What can a compiler learn from a loop?
+
+Consider a loop that fills in a table, one cell at a time.
+If you know which cells it writes, you can count how many times the loop body
+runs.
+If you also know which cells it reads, you can work out which results have to be
+ready first.
+That still leaves a choice. Which order makes more parallel work available?
+
+0:32  Icosa and the Integer Set Library
+
+Both Icosa and the Integer Set Library, or ISL, describe loops with integer sets
+and relations.
+Both can find an execution order that respects dependencies.
+Both can represent that order as a schedule tree, or as a map from iterations to
+time coordinates. ISL can print C code.
+Icosa generates Rust and lets you give individual preferences different weights.
+It also computes symbolic counts directly. With ISL, you can add the Barvinok
+library for that.
+
+1:05  The largest value in a range
+
+Let's fill in a table for these eight numbers. We number the positions from zero.
+Pick a start and an end. The table stores the largest number between them,
+including both ends.
+From position two through position five, the numbers are eight, two, five and
+seven.
+So we write eight in the cell with indices two and five.
+
+1:26  One dot for each loop iteration
+
+Here are the two loops that visit the cells. For now, we're just listing the work.
+The horizontal axis gives the start. The vertical axis gives the end.
+Follow column two up to row five. That dot is the iteration that writes the eight
+we just found.
+The end has to be at least as large as the start. That's why the dots form a
+triangle.
+
+1:48  Counting the iterations
+
+Start at zero, and there are eight possible ends. Start at one, and there are
+seven.
+Adding up the column heights gives thirty-six iterations.
+Icosa can leave the size unspecified. It takes the inequalities that describe the
+triangle and counts the integer points.
+For a million positions, we can evaluate that formula without visiting half a
+trillion cells.
+
+2:13  Which results do we need first?
+
+We could scan the whole range for every cell. Let's reuse two results instead.
+Drop the first number. The largest of the remaining three is seven.
+Now drop the last number from the original range. The largest is eight.
+Those two shorter ranges cover the original. The larger of their answers gives us
+eight.
+
+2:33  Why the obvious loop order fails
+
+Look at the same calculation on the grid. The arrows point from a result to the
+iteration that needs it.
+Suppose we visit the columns from left to right, and each column from bottom to
+top.
+When we reach our cell, the result just below it is ready.
+But the other result lies one column to the right. We haven't computed it yet.
+
+2:54  What the compiler gives Icosa
+
+In the input, the first line describes all the iterations, for any size.
+The next two lines say which cells must come first. Icosa can also derive these
+arrows from the original loop order and its reads and writes.
+The last line is a preference. Move both ends one place to the right. The length
+stays the same.
+We'd like those two iterations to share a step. Icosa can only do that if it
+respects both arrows.
+
+3:22  Finding a step for each iteration
+
+The Pluto scheduler in Icosa looks for a formula that assigns a step to each
+iteration.
+Try the end position alone. The result below us comes first, but the result to the
+right still ties with us.
+Here's how to find a formula that puts both inputs first. Give each index an
+integer coefficient.
+Moving one column to the right must take us to an earlier step. So the coefficient
+of the start must be negative.
+Moving one row down must also take us to an earlier step. So the coefficient of
+the end must be positive.
+To keep a diagonal together, increasing both indices by one should leave the step
+unchanged. The two coefficients have to cancel.
+Minus one and plus one satisfy all three conditions. That gives us the end minus
+the start.
+Now moving right reduces the step by one, and moving down does too.
+Both inputs land in step two. Our cell lands in step three.
+
+4:20  Why the diagonal can run together
+
+Does that work everywhere? Look at the two ways to get to a shorter range.
+Increasing the start by one subtracts one from the step. Decreasing the end does
+exactly the same.
+Every required arrow advances by one step, whatever the size of the table.
+Icosa checks the schedule against the original rules. No iteration needs a result
+from its own diagonal.
+
+4:44  A diagonal becomes a wave
+
+Keep watching the five highlighted iterations. We'll keep the end position and put
+the step on the vertical axis.
+The five dots now form a row. We call that row a wave.
+Our cell still ends at position five. It now sits in wave three, just above its
+two inputs.
+
+5:03  How much work can run in parallel?
+
+We start with eight single numbers. Each one already gives us its own maximum.
+After that first wave, seven pairs can run together.
+As the ranges grow, each wave has one fewer iteration. The last wave has just one.
+Counting all the dots gives the work. Counting distinct steps gives eight waves.
+
+5:23  From a schedule to Rust
+
+Icosa puts the wave number in the outer loop. The inner loop visits the end
+positions in that wave.
+To recover the start, subtract the wave number from the end. In wave three, an end
+of five gives us two again.
+The tree can leave cells in a wave unordered. This Rust loop picks one order. A
+parallel backend can distribute the cells and wait between waves.
+
+5:47  How long does scheduling take?
+
+Let's compare the time each library takes to find a schedule. These are published
+results from Icosa version zero point eight.
+We gave both schedulers the same prepared inputs and alternated which ran first.
+At size sixty-four, the stencil took about a sixth of a millisecond in Icosa and a
+third in ISL.
+For the chain, the gap grew to about a third of a millisecond versus fifteen.
+
+6:14  Scheduling three Tempo workloads
+
+Here are three problems captured from Tempo, a machine learning compiler.
+Icosa took less time on all three. The smallest time difference was on the window
+problem.
+These timings cover the scheduler alone. What happens when we run the loops?
+
+6:30  How fast do the loops run?
+
+In a separate experiment, we took four small pipelines and generated loops from
+both libraries' schedules using the same code generator.
+Each loop visited sixteen thousand three hundred and eighty-four pairs in
+sequence. Each visit updated the same simple hash.
+Both schedules visited the pairs in the same order. The times were almost
+identical.
+Finding a schedule faster can save the compiler time. To learn what the program
+gains, we have to measure the work it runs.

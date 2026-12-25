@@ -1,0 +1,30 @@
+{
+  "icosa": "0.20.0",
+  "problem": {
+    "domain": "[N]->{W[i,j]:0<=i,j<N;R[i,j]:0<=i,j<N}",
+    "rules": [{"name": "flow", "kind": "before", "pairs": "{W[i,j]->R[i,j]}"}]
+  },
+  "context": "[N]->{[]:2<=N<=5}",
+  "limit": 1000,
+  "machine": {
+    "timed": {
+      "capacities": {"core": 1},
+      "tasks": {"W": {"duration": 1, "demands": {"core": 1}}, "R": {"duration": 1, "demands": {"core": 1}}},
+      "overrides": []
+    }
+  },
+  "layout": "none",
+  "costs": {},
+  "tiers": [{"worst": {"distance": "flow"}}],
+  "request_limit": null,
+  "workspace_limit": null,
+  "call": {
+    "improve": {
+      "seed": {
+        "name": "separate",
+        "source": {"schedule_map": "[N]->{W[i,j]->[0,i,j]:0<=i,j<N;R[i,j]->[1,i,j]:0<=i,j<N}"}
+      },
+      "search": {"attempts": 2}
+    }
+  }
+}

@@ -1,0 +1,559 @@
+//! Worker pools, deterministic batches and cooperative request limits.
+//!
+//! Use a [`Request`] for a whole operation, [`with_budget`] for an optional
+//! step inside it, and [`Context`] to choose the worker pool. A limit can
+//! leave a question undecided. Propagate that error to the caller.
+//!
+//! ```
+//! use icosa::{Request, Set, Values};
+//!
+//! let points: Set = "{ A[i] : 0 <= i < 10 }".parse()?;
+//! let request = Request::new(Some(10_000), None);
+//! let n = request.run(|| points.count(&Values::new()))?;
+//! assert_eq!(n, 10.into());
+//! println!("{} work units", request.total());
+//! # Ok::<(), icosa::Error>(())
+//! ```
+use crate::{Error, Int, LimitReason, Result, invalid};
+#[cfg(feature = "parallel")]
+use rayon::{iter::Either, prelude::*};
+use std::{
+    cell::{Cell, RefCell},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+    },
+    time::Instant,
+};
+
+// Keep the array length and the contiguous discriminants in lockstep.
+macro_rules! work_events {
+    ($($(#[$doc:meta])* $event:ident => $name:literal,)+) => {
+        /// One work unit per event. Counts include failed attempts and retries.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Work {
+            $($(#[$doc])* $event,)+
+        }
+
+        const COUNTERS: &[(Work, &str)] = &[$((Work::$event, $name)),+];
+        const EVENTS: usize = COUNTERS.len();
+    };
+}
+
+work_events! {
+    Pivot => "pivots",
+    Cut => "cuts",
+    IntegerNode => "integer_nodes",
+    AffineNode => "affine_nodes",
+    Direction => "directions",
+    Feasibility => "feasibility",
+    Sample => "samples",
+    Distance => "distances",
+    Elimination => "eliminations",
+    Region => "regions",
+    Scan => "scans",
+    MemoryEvent => "memory_events",
+    Refinement => "refinements",
+    ScalarFallback => "scalar_fallbacks",
+    /// One started block of 64 input bytes passed to the lexer.
+    Parse => "parse",
+    /// One full block of 32 tests in a conjunction or comparison expansion.
+    Expansion => "expansion",
+    /// One started block of 256 logical cells per exported piece, minimum one.
+    MatrixExport => "matrix_export",
+    /// One full block of 32 structural visits in a traversal. Visits include
+    /// tuple-space lookups, candidate pairs and graph vertices or edges,
+    /// even when there are no constraints to solve.
+    Traversal => "traversal",
+}
+
+#[derive(Default, Debug)]
+struct State {
+    started: AtomicBool,
+    cancelled: AtomicBool,
+    exhausted: AtomicBool,
+    deadline: Option<Instant>,
+    limit: Option<usize>,
+    total: AtomicUsize,
+    counts: [AtomicUsize; EVENTS],
+    workspace: Usage,
+}
+
+#[derive(Debug)]
+struct Allowance {
+    end: usize,
+    exhausted: AtomicBool,
+}
+
+/// One invocation, including all nested library operations. Clones share
+/// cancellation and statistics. Keep a clone to interrupt running work.
+#[derive(Default, Clone, Debug)]
+pub struct Request {
+    state: Arc<State>,
+    local: Option<Arc<Allowance>>,
+    workspace_limit: Option<usize>,
+}
+
+impl Request {
+    fn restriction(&self) -> (Option<usize>, &AtomicBool) {
+        match &self.local {
+            Some(local) => (Some(local.end), &local.exhausted),
+            None => (self.state.limit, &self.state.exhausted),
+        }
+    }
+
+    fn workspace_cap(&self) -> usize {
+        self.workspace_limit.unwrap_or(DEFAULT_WORKSPACE_BYTES)
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.state.cancelled.load(Relaxed) {
+            Err(Error::Cancelled)
+        } else if self.state.deadline.is_some_and(|d| Instant::now() >= d) {
+            Err(Error::Deadline)
+        } else if self.state.exhausted.load(Relaxed)
+            || self.local.as_ref().is_some_and(|local| local.exhausted.load(Relaxed))
+        {
+            Err(Error::Limit(LimitReason::RequestWork))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn charge(&self, work: Work, units: usize) -> Result<()> {
+        self.check()?;
+        // Reserve a whole batch in one update. Even a failed reservation
+        // accounts for exactly the remaining allowance, including under Rayon.
+        let (limit, exhausted) = self.restriction();
+        let cap = limit.unwrap_or(usize::MAX);
+        let reserve = |n| units.min(cap.saturating_sub(n));
+        let before = self.state.total.update(Relaxed, Relaxed, |n| n + reserve(n));
+        let used = reserve(before);
+        self.state.counts[work as usize].fetch_add(used, Relaxed);
+        if used < units {
+            exhausted.store(true, Relaxed);
+            return Err(Error::Limit(LimitReason::RequestWork));
+        }
+        Ok(())
+    }
+
+    /// Set a total work allowance and an absolute deadline. Each `None`
+    /// leaves that resource unrestricted. Use [`Request::default`] to
+    /// collect counters without imposing either limit.
+    pub fn new(limit: Option<usize>, deadline: Option<Instant>) -> Self {
+        let state = State { deadline, limit, ..State::default() };
+        Self { state: Arc::new(state), ..Self::default() }
+    }
+
+    /// Set the maximum live bytes of dense scheduling and measurement models,
+    /// shared across retries and workers. Defaults to 128 MiB. The model owns
+    /// its coefficient rows and simplex tables, including branch copies. Measurement
+    /// accounts for binding arrays, scratch, candidate records and search evidence.
+    ///
+    /// Set and relation operations, [`crate::Simplex::new`] and
+    /// [`crate::Polyhedron::simplex`] build tables outside this account. They
+    /// neither count toward the limit nor report
+    /// [`LimitReason::Workspace`]. Bound them with a work allowance or a
+    /// deadline. Heap digits of large integers are also outside it.
+    #[must_use]
+    pub fn with_workspace_limit(mut self, bytes: impl Into<Option<usize>>) -> Self {
+        self.workspace_limit = bytes.into();
+        self
+    }
+
+    /// Explicit byte allowance, or `None` for the default.
+    pub fn workspace_limit(&self) -> Option<usize> {
+        self.workspace_limit
+    }
+
+    /// Largest simultaneous reservation in bytes, including failed attempts.
+    /// Zero when no scheduler model ran, whatever the algebra allocated.
+    pub fn peak_workspace_bytes(&self) -> usize {
+        self.state.workspace.peak.load(Relaxed)
+    }
+    /// Configured work allowance, independent of the amount already spent.
+    pub fn limit(&self) -> Option<usize> {
+        self.state.limit
+    }
+    pub fn cancel(&self) {
+        self.state.cancelled.store(true, Relaxed);
+    }
+    pub fn total(&self) -> usize {
+        self.state.total.load(Relaxed)
+    }
+    pub fn count(&self, work: Work) -> usize {
+        self.state.counts[work as usize].load(Relaxed)
+    }
+    /// Named work counters, including events with zero occurrences.
+    pub fn counts(&self) -> impl Iterator<Item = (&'static str, usize)> + '_ {
+        COUNTERS.iter().map(|&(work, name)| (name, self.count(work)))
+    }
+    /// Run once, optionally inside `Context::run`. Checks are cooperative.
+    ///
+    /// The request is active on the calling thread until `operation` returns.
+    /// [`Context::run`] and the worker jobs of this crate carry it along.
+    /// A thread or pool job that `operation` starts itself runs without it,
+    /// so its work is neither counted, limited nor cancelled. The same holds
+    /// for a future resumed outside the closure. Enter the request on the
+    /// thread that calls the library.
+    ///
+    /// Under a request, a search for the first witness visits its candidates
+    /// in order on one thread, so the charged work is reproducible. The same
+    /// search without a request can probe candidates in parallel.
+    pub fn run<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        if active() || self.state.started.swap(true, Relaxed) {
+            return Err(invalid("requests cannot be nested or reused"));
+        }
+        self.check()?;
+        let result = scope(Some(self.clone()), operation);
+        self.check()?;
+        result
+    }
+}
+
+thread_local! {
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+    static ACTIVE: RefCell<Option<Request>> = const { RefCell::new(None) };
+}
+
+/// Distinguish a worker's current job from a nested job, even without a request.
+pub(crate) fn scope_depth() -> usize {
+    DEPTH.get()
+}
+
+/// Current request work and high-water mark, without spending work.
+pub(crate) fn snapshot() -> (usize, usize) {
+    ACTIVE.with_borrow(|r| r.as_ref().map_or((0, 0), |r| (r.total(), r.peak_workspace_bytes())))
+}
+
+pub(crate) fn charge(work: Work) -> Result<()> {
+    charge_many(work, 1)
+}
+
+pub(crate) fn region() -> Result<()> {
+    charge(Work::Region)
+}
+
+pub(crate) fn charge_many(work: Work, units: usize) -> Result<()> {
+    ACTIVE.with_borrow(|r| r.as_ref().map_or(Ok(()), |r| r.charge(work, units)))
+}
+
+/// Poll cancellation and the deadline without consuming the allowance.
+pub(crate) fn check() -> Result<()> {
+    ACTIVE.with_borrow(|r| r.as_ref().map_or(Ok(()), Request::check))
+}
+
+/// Try an operation with a local allowance of Icosa work units.
+///
+/// `Ok(None)` means this allowance ran out. An enclosing [`Request`] still
+/// accounts for all work, including failed attempts. Its limit takes
+/// precedence on a tie. Cancellation, deadlines, workspace limits and
+/// other errors propagate. No enclosing request is required.
+///
+/// Checks are cooperative. The allowance covers charged work only and
+/// does not undo mutations or side effects of the closure. It follows the
+/// same threads as [`Request::run`] and no thread the closure starts itself.
+///
+/// ```
+/// use icosa::{Set, runtime::with_budget};
+/// let a: Set = "{ A[i] : 0 <= i < 10 }".parse()?;
+/// let b: Set = "{ A[i] : i >= 0 }".parse()?;
+/// if let Some(subset) = with_budget(128, || a.is_subset(&b))? {
+///     assert!(subset);
+/// }
+/// # Ok::<(), icosa::Error>(())
+/// ```
+pub fn with_budget<T>(budget: usize, operation: impl FnOnce() -> Result<T>) -> Result<Option<T>> {
+    let mut request = current().unwrap_or_default();
+    request.check()?;
+    let end = request.total().saturating_add(budget);
+    if request.restriction().0.is_some_and(|limit| limit <= end) {
+        let result = operation()?;
+        check()?;
+        return Ok(Some(result));
+    }
+    let local = Arc::new(Allowance { end, exhausted: AtomicBool::new(false) });
+    request.local = Some(Arc::clone(&local));
+    let result = scope(Some(request), operation);
+    check()?;
+    match result {
+        Ok(_) | Err(Error::Limit(LimitReason::RequestWork)) if local.exhausted.load(Relaxed) => {
+            Ok(None)
+        }
+        other => other.map(Some),
+    }
+}
+
+const DEFAULT_WORKSPACE_BYTES: usize = 128 * 1024 * 1024;
+
+#[derive(Debug, Default)]
+struct Usage {
+    live: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+impl Usage {
+    /// The live bytes after a reservation that fits within the limit.
+    fn grown(live: usize, limit: usize, requested: usize) -> Result<usize> {
+        let available = limit - live;
+        if requested > available {
+            Err(Error::Limit(LimitReason::Workspace { requested, available }))
+        } else {
+            Ok(live + requested)
+        }
+    }
+
+    fn reserve(&self, limit: usize, requested: usize) -> Result<()> {
+        let grow = |live| Self::grown(live, limit, requested).ok();
+        // Success and failure both return the live bytes that decided them.
+        let live = self.live.try_update(Relaxed, Relaxed, grow).unwrap_or_else(|live| live);
+        self.peak.fetch_max(Self::grown(live, limit, requested)?, Relaxed);
+        Ok(())
+    }
+
+    fn release(&self, bytes: usize) {
+        self.live.fetch_sub(bytes, Relaxed);
+    }
+}
+
+fn bytes(cells: usize) -> Result<usize> {
+    cells.checked_mul(size_of::<Int>()).ok_or(Error::ALLOCATION)
+}
+
+/// One backing store. Derived stores share the account and own their reservations.
+#[derive(Debug, Default)]
+pub(crate) struct Workspace {
+    request: Option<Request>,
+    bytes: usize,
+}
+
+impl Workspace {
+    /// Reject a model that cannot fit even its initial table.
+    pub(crate) fn for_model(min_cells: usize) -> Result<Self> {
+        let request = current().unwrap_or_default();
+        request.check()?;
+        let live = request.state.workspace.live.load(Relaxed);
+        Usage::grown(live, request.workspace_cap(), bytes(min_cells)?)?;
+        Ok(Self { request: Some(request), bytes: 0 })
+    }
+
+    pub(crate) fn fork(&self) -> Self {
+        Self { request: self.request.clone(), bytes: 0 }
+    }
+
+    pub(crate) fn tracked(&self) -> bool {
+        self.request.is_some()
+    }
+
+    /// Charge an additional array to this model, rounding up to integer cells.
+    pub(crate) fn include<T>(&mut self, count: usize) -> Result<()> {
+        let extra = count.checked_mul(size_of::<T>()).ok_or(Error::ALLOCATION)?;
+        let bytes = self.bytes.checked_add(extra).ok_or(Error::ALLOCATION)?;
+        self.resize(bytes.div_ceil(size_of::<Int>()))
+    }
+
+    pub(crate) fn resize(&mut self, cells: usize) -> Result<()> {
+        let Some(request) = &self.request else { return Ok(()) };
+        let next = bytes(cells)?;
+        let usage = &request.state.workspace;
+        if next > self.bytes {
+            request.check()?;
+            usage.reserve(request.workspace_cap(), next - self.bytes)?;
+        } else if next < self.bytes {
+            usage.release(self.bytes - next);
+        }
+        self.bytes = next;
+        Ok(())
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        if let Some(request) = &self.request
+            && self.bytes != 0
+        {
+            request.state.workspace.release(self.bytes);
+        }
+    }
+}
+
+/// Share across nested loops. Carry partial blocks locally so short walks
+/// stay free and a long walk checks the request at least every 32 visits.
+#[derive(Default)]
+pub(crate) struct Traversal(usize);
+
+impl Traversal {
+    #[inline]
+    pub(crate) fn step(&mut self) -> Result<()> {
+        self.add(1)
+    }
+
+    #[inline]
+    pub(crate) fn add(&mut self, visits: usize) -> Result<()> {
+        const BLOCK: usize = 32;
+        // Split before adding so even a saturated product is representable.
+        let pending = self.0 + visits % BLOCK;
+        let units = visits / BLOCK + pending / BLOCK;
+        self.0 = pending % BLOCK;
+        if units == 0 { Ok(()) } else { charge_many(Work::Traversal, units) }
+    }
+}
+
+pub(crate) fn expansion(tests: usize) -> Result<()> {
+    if tests < 32 {
+        return Ok(());
+    }
+    charge_many(Work::Expansion, tests / 32)
+}
+
+fn current() -> Option<Request> {
+    ACTIVE.with_borrow(Clone::clone)
+}
+
+pub(crate) fn active() -> bool {
+    ACTIVE.with_borrow(Option::is_some)
+}
+
+// A waiting Rayon worker can execute an unrelated job, even one with no
+// request. Always install the caller's scope and restore on unwind.
+fn scope<T>(request: Option<Request>, operation: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Request>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEPTH.set(DEPTH.get() - 1);
+            ACTIVE.set(self.0.take());
+        }
+    }
+    let _restore = Restore(ACTIVE.replace(request));
+    DEPTH.set(DEPTH.get() + 1);
+    operation()
+}
+
+/// A reusable, private pool for operations in a closure. Values and schedules
+/// can be used outside the context, including in another pool.
+///
+/// ```
+/// use icosa::{Context, Set};
+/// let ctx = Context::new(1)?;
+/// let points: Set = "{ A[i] : 0 <= i < 10 }".parse()?;
+/// let simplified = ctx.run(|| points.simplify())?;
+/// assert!(points.is_equal(&simplified)?);
+/// # Ok::<(), icosa::Error>(())
+/// ```
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Context {
+    #[cfg(feature = "parallel")]
+    pool: rayon::ThreadPool,
+}
+
+impl Context {
+    /// Reserve exactly `workers` threads. One selects serial execution.
+    pub fn new(workers: usize) -> Result<Self> {
+        if workers == 0 {
+            return Err(invalid("worker count must be positive"));
+        }
+        #[cfg(feature = "parallel")]
+        {
+            if workers > rayon::max_num_threads() {
+                return Err(invalid("worker count exceeds the thread pool limit"));
+            }
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .map_err(|e| invalid(format!("could not create worker pool: {e}")))?;
+            Ok(Self { pool })
+        }
+        #[cfg(not(feature = "parallel"))]
+        if workers == 1 {
+            Ok(Self {})
+        } else {
+            Err(Error::Unsupported("this build only supports one worker"))
+        }
+    }
+
+    pub fn workers(&self) -> usize {
+        #[cfg(feature = "parallel")]
+        {
+            self.pool.current_num_threads()
+        }
+        #[cfg(not(feature = "parallel"))]
+        {
+            1
+        }
+    }
+
+    /// Run a synchronous operation with this pool's worker limit. A request
+    /// or local allowance active on the calling thread stays active inside.
+    pub fn run<T: Send>(&self, operation: impl FnOnce() -> T + Send) -> T {
+        #[cfg(feature = "parallel")]
+        {
+            let active = current();
+            self.pool.install(|| scope(active, operation))
+        }
+        #[cfg(not(feature = "parallel"))]
+        {
+            operation()
+        }
+    }
+}
+
+#[cfg(feature = "parallel")]
+fn large(n: usize) -> bool {
+    n >= 128 && rayon::current_num_threads() > 1
+}
+
+pub(crate) fn map<T: Send, U: Send>(
+    items: impl ExactSizeIterator<Item = T>,
+    f: impl Fn(T) -> U + Sync,
+) -> impl Iterator<Item = U> {
+    #[cfg(feature = "parallel")]
+    if large(items.len()) {
+        let jobs: Vec<_> = items.collect();
+        let active = current();
+        return Either::Left(
+            jobs.into_par_iter()
+                .map(|x| scope(active.clone(), || f(x)))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        );
+    }
+    let serial = items.map(f);
+    #[cfg(feature = "parallel")]
+    let serial = Either::Right(serial);
+    serial
+}
+
+pub(crate) fn first<T: Send, U: Send>(
+    mut items: impl ExactSizeIterator<Item = T>,
+    f: impl Fn(T) -> crate::Result<Option<U>> + Sync,
+) -> crate::Result<Option<U>> {
+    // Charge only the inspected prefix. Speculative probes could spend
+    // a finite allowance beyond an already conclusive answer.
+    if active() {
+        let mut visits = Traversal::default();
+        for item in items {
+            visits.step()?;
+            if let Some(answer) = f(item)? {
+                return Ok(Some(answer));
+            }
+        }
+        return Ok(None);
+    }
+    // A failure at the first key needs neither a job vector nor a pool.
+    if let Some(item) = items.next()
+        && let Some(answer) = f(item)?
+    {
+        return Ok(Some(answer));
+    }
+    let probe = |x| f(x).transpose();
+    #[cfg(feature = "parallel")]
+    if large(items.len()) {
+        return items
+            .collect::<Vec<_>>()
+            .into_par_iter()
+            .find_map_first(|x| scope(None, || probe(x)))
+            .transpose();
+    }
+    items.find_map(probe).transpose()
+}

@@ -1,0 +1,206 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set positional-arguments
+
+# List available recipes.
+help:
+    @just --list
+# Install the pinned toolchain, developer tools and Git hooks.
+install: tools hooks
+
+# Install the Rust toolchain and user-level check tools.
+tools:
+    rustup toolchain install
+    for tool in cargo-nextest cargo-deny cargo-machete typos-cli deslop-please prek; do cargo install --locked --quiet "$tool"; done
+
+# Install pre-commit and commit-msg hooks.
+hooks:
+    prek install -f
+
+# Print release notes since the previous stable tag.
+notes:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mode=--unreleased
+    pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
+    if tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null); then
+        mode=--current
+        if [[ "$tag" == *-* ]]; then pattern='^v[0-9]'; fi
+    fi
+    exec uvx git-cliff@2.14.2 --no-exec --offline --tag-pattern "$pattern" "$mode"
+
+# Format every crate of the workspace.
+fmt:
+    cargo fmt --all
+
+# Check Rust formatting.
+fmt-check:
+    cargo fmt --all --check
+
+# Run Clippy and treat warnings as errors.
+lint:
+    cargo clippy -p icosa --all-targets --locked -- -D warnings
+
+# Check cognitive complexity against clippy.toml.
+complexity:
+    cargo clippy -p icosa --all-targets --locked -- -A clippy::all -A clippy::pedantic -D clippy::cognitive_complexity
+
+# Check for unused dependencies.
+deadcode:
+    cargo machete
+
+# Types that return each other, such as a problem and its schedule, are circles on purpose.
+# Review module structure, without `tangle`.
+deslop:
+    deslop-please --allow .config/deslop.allow --ignore tangle
+
+# Check advisories, licences and dependency sources.
+deny:
+    cargo deny --workspace check
+
+# Check spelling.
+typos:
+    typos
+
+# Exercise the public API and documentation.
+test:
+    cargo nextest run -p icosa --all-targets --locked
+    cargo test -p icosa --doc --locked
+
+# Compile and run the loops of the C and CUDA backends.
+backend-test:
+    cargo test -p icosa-c -p icosa-cuda --locked
+
+# Check the ISL schedule tree adapter. It needs a C++17 compiler and the ISL headers.
+adapter-test:
+    cargo test -p icosa-isl-tree --locked
+
+# Run an example.
+run *args:
+    cargo run --locked --example pipeline -- "$@"
+
+# Count and schedule an interval recurrence, or print generated Rust with --rust.
+demo size="8":
+    @cargo run --quiet --locked --example wavefront -- {{quote(size)}}
+
+# Compare the two-batch schedules under a memory cap in bytes.
+batches cap="15":
+    @python3 -B tools/batches.py {{quote(cap)}}
+
+# Solve a .poly problem or repeat a saved solve. Use --help for options.
+replay +args:
+    @cargo run --quiet --locked --bin icosa-replay -- "$@"
+
+# Run all Git hooks.
+prek:
+    prek run --all-files
+
+# Run the same checks as CI.
+verify: fmt-check lint test backend-test plot-test deadcode deslop deny typos docs
+
+# Check links, headings and private paths in the documentation.
+docs:
+    python3 -B tools/check_docs.py
+
+# Force the backup counting method and compare it with a slower reference.
+diagnostics $RUSTFLAGS="--cfg icosa_diagnostics" $CARGO_TARGET_DIR="target/diagnostics":
+    cargo clippy -p icosa --all-targets --locked -- -D warnings
+    cargo nextest run -p icosa --locked --test relations counts::
+
+# Check the optional renderer without adding graphics to the core crate.
+plot-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CARGO_TARGET_DIR="$PWD/target/python"
+    cargo clippy -p icosa-plot --locked --all-targets -- --no-deps -D warnings
+    cargo test -p icosa-plot --locked
+
+# Build the optional release benchmark workers for Icosa, system ISL and MLIR.
+bench-build:
+    bash tools/bench/build.sh
+
+# Compare engines. For example, just bench --ops schedule --sizes 16 64 256
+bench *args:
+    python3 -B tools/bench/run.py --build time "$@"
+
+# Compare compiled scans of the same schedules using an interpreter with islpy.
+scans *args:
+    cargo test --locked --test loops >&2
+    "${ISLPY_PYTHON:-python3}" -B tools/bench/scans.py "$@"
+
+# Compare randomized relation operations and exact closures with islpy.
+differential-relations *args:
+    cargo build --locked --release --example parity
+    "${ISLPY_PYTHON:-python3}" -B tools/bench/relations.py "$@"
+
+# Check linear systems and modular domains against enumeration, ISL and MLIR.
+differential *args: bench-build
+    python3 -B tools/bench/differential.py "$@"
+
+# Instrument a separate build so allocation counts never affect normal timings.
+allocations *args:
+    python3 -B tools/bench/run.py --build allocations --runs 1 --batch 1 --output target/bench/allocations.jsonl "$@"
+
+# Compare the local ISL test corpus. Optional --captures accepts saved problem files.
+parity *args:
+    cargo build --locked --release --example parity
+    "${ISLPY_PYTHON:-python3}" -B tools/bench/parity.py "$@"
+
+# Install the local wheel and notebook runtime in a separate environment.
+course-setup:
+    uv venv --allow-existing --python 3.13 target/course/venv
+    CARGO_TARGET_DIR="$PWD/target/python" uv pip install --python target/course/venv/bin/python --reinstall-package icosa ./python marimo==0.26.1 anywidget==0.11.0 beautifulsoup4==4.14.3 html5lib==1.1
+
+# Build the Pyodide extension with the Emscripten SDK for marimo's runtime.
+course-wheel:
+    #!/usr/bin/env bash
+    set -eo pipefail
+    pyodide=(uvx -q --python 3.14 --from pyodide-build==0.39.4 pyodide)
+    "${pyodide[@]}" xbuildenv install 314.0.0
+    "${pyodide[@]}" xbuildenv install-emscripten
+    sdk=$("${pyodide[@]}" config get emsdk_dir)
+    export EMSDK_QUIET=1
+    source "$sdk/emsdk_env.sh"
+    export PYODIDE_ABI_VERSION=2026_0 PYEMSCRIPTEN_PLATFORM_VERSION=2026_0
+    export RUSTFLAGS="-C link-arg=-sSIDE_MODULE=2 -C link-arg=-sWASM_BIGINT"
+    export CARGO_TARGET_DIR="$PWD/target/wasm"
+    uvx maturin@1.17.0 build --locked --release -j 2 --target wasm32-unknown-emscripten -i python3.14 -m python/Cargo.toml -o target/course/wheels
+
+# Export the notebooks with shared marimo assets and one browser wheel.
+course-web: course-setup course-wheel
+    PYTHONPATH=course target/course/venv/bin/python -B tools/export_course.py
+
+# Open the course directory. Start with 00_start.py.
+course *args:
+    @test -x target/course/venv/bin/marimo || just course-setup
+    cd course && ../target/course/venv/bin/marimo run . "$@"
+
+# Exercise every control and quiz, then compile and replay the emitted code.
+course-test: course-setup
+    cd course && ../target/course/venv/bin/marimo check --strict [0-9][0-9]_*.py
+    target/course/venv/bin/python -B course/test_course.py
+
+# Build, install and test a wheel independently of the Rust crate.
+python-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CARGO_TARGET_DIR="$PWD/target/python"
+    cargo clippy -p icosa-python --locked -- --no-deps -D warnings
+    uv venv --allow-existing "$CARGO_TARGET_DIR/venv"
+    interpreter="$CARGO_TARGET_DIR/venv/bin/python"
+    wheels=$(mktemp -d "$CARGO_TARGET_DIR/wheels.XXXXXX")
+    uvx maturin build -m python/Cargo.toml --release --locked -i "$interpreter" -o "$wheels"
+    uv pip install --no-index --reinstall --python "$interpreter" "$wheels"/*.whl
+    "$interpreter" -B -m unittest discover -v -s python/tests
+    "$interpreter" -B -m unittest discover -v -s tools/bench
+
+# Run against an islpy interpreter with Barvinok. Install only into target/.
+counting *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CARGO_TARGET_DIR="$PWD/target/python"
+    interpreter="${ISLPY_PYTHON:-python3}"
+    mkdir -p "$CARGO_TARGET_DIR"
+    tmp=$(mktemp -d "$CARGO_TARGET_DIR/counts.XXXXXX")
+    uvx maturin build -m python/Cargo.toml --release --locked -i "$interpreter" -o "$tmp"
+    uv pip install --no-index --python "$interpreter" --target "$tmp/lib" "$tmp"/*.whl
+    PYTHONPATH="$tmp/lib${PYTHONPATH:+:$PYTHONPATH}" "$interpreter" -B tools/bench/counting.py "$@"

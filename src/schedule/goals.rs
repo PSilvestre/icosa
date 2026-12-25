@@ -1,0 +1,275 @@
+//! Resolve names once, before any schedule fast path or decomposition.
+use super::{Kind, Rule, scoped};
+use crate::algebra::{PairView, swap};
+use crate::{Name, Relation, Result, Set, invalid};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+/// Lexicographic tiers of named soft rules. Costs add within a tier.
+/// An empty plan keeps the scheduler's defaults. An explicit plan scores
+/// only the listed preferences. Every required order still applies.
+///
+/// ```
+/// use icosa::{Goals, Pluto, Problem, Solver};
+/// let p: Problem = "domain={A[i]:0<=i<=3;B[0]}
+///     order={A[i]->A[i+1]}
+///     early={A[0]~B[0]}
+///     late={A[3]~B[0]}".parse()?;
+/// let goals = Goals::new().tier([("early", 3), ("late", 1)]);
+/// let schedule = p.solve(&Solver::Pluto(Pluto { goals, ..Default::default() }))?;
+/// # Ok::<(), icosa::Error>(())
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Goals {
+    tiers: Vec<Tier>,
+    ties: Vec<Name>,
+    preferences: Vec<Rule>,
+    /// Name, priority and weight.
+    weights: Vec<(Name, u32, u32)>,
+}
+
+/// Named rules with their weights, and how each one is scored.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Tier {
+    /// A soft rule, as its kind says.
+    Named(Vec<(Name, u32)>),
+    /// A required order, by its worst distance.
+    Lifetime(Vec<(Name, u32)>),
+    /// A required order, by whether its distance is zero.
+    Parallel(Vec<(Name, u32)>),
+}
+
+fn named(rules: impl IntoIterator<Item = (impl Into<Name>, u32)>) -> Vec<(Name, u32)> {
+    rules.into_iter().map(|(name, weight)| (name.into(), weight)).collect()
+}
+
+pub(super) type Objective = (Kind, Rule, (u32, u32));
+
+pub(super) struct Resolved {
+    pub(super) objectives: Vec<Objective>,
+    pub(super) priority: Vec<usize>,
+}
+
+impl Resolved {
+    /// Keep mandatory orders and tie priorities for enumeration when the
+    /// caller scores the soft objectives on concrete executions.
+    pub(super) fn split(mut self) -> (Self, Vec<Objective>) {
+        let soft = self.objectives.extract_if(.., |(kind, ..)| *kind != Kind::Before).collect();
+        (self, soft)
+    }
+}
+
+impl Rule {
+    // A near rule measures absolute gaps. Use one link per unordered
+    // space pair so a mirrored copy cannot change a decomposition cutoff.
+    // Retain the original orientation in observations and witnesses.
+    pub(super) fn search_pairs(&self) -> Cow<'_, Relation> {
+        if self.kind == Kind::Near {
+            ordered_spaces(&self.pairs)
+        } else {
+            Cow::Borrowed(&self.pairs)
+        }
+    }
+}
+
+/// Orient each pair by space, retaining the orientation within a single space.
+fn ordered_spaces(pairs: &Relation) -> Cow<'_, Relation> {
+    let (forward, turned): (Vec<_>, Vec<_>) =
+        pairs.pair_views().partition(|pair| pair.source <= pair.target);
+    if turned.is_empty() {
+        return Cow::Borrowed(pairs);
+    }
+    let turned = turned.into_iter().map(|PairView { source, target, points }| {
+        ((target.clone(), source.clone()), points.rename(swap))
+    });
+    let mut pieces: BTreeMap<_, _> = turned.collect();
+    for PairView { source, target, points } in forward {
+        let guard = pieces.entry((source.clone(), target.clone())).or_default();
+        guard.union(points);
+        guard.absorb();
+    }
+    Cow::Owned(Relation::derived(pieces, pairs.parameters()))
+}
+
+/// The names in the optional first line `# tie_break = B A`.
+pub fn tie_break_line(text: &str) -> Result<Vec<&str>> {
+    let mut order = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let Some(comment) = line.trim_start().strip_prefix('#') else { continue };
+        let Some(header) = comment.trim_start().strip_prefix("tie_break") else { continue };
+        if index != 0 {
+            return Err(invalid("tie_break must occur once on the first line"));
+        }
+        let names = header.trim_start().strip_prefix('=').unwrap_or_default();
+        if names.trim().is_empty() || names.contains('=') {
+            return Err(invalid("expected # tie_break = NAME ..."));
+        }
+        order.extend(names.split_whitespace());
+    }
+    Ok(order)
+}
+
+impl Goals {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Prefer short gaps on these pairs for this solve. The goal name is `near`.
+    #[must_use]
+    pub fn near(mut self, pairs: Relation) -> Self {
+        self.preferences.push(Rule::near("near", pairs));
+        self
+    }
+
+    /// Prefer equal steps on these pairs for this solve. The goal name is `align`.
+    #[must_use]
+    pub fn align(mut self, pairs: Relation) -> Self {
+        self.preferences.push(Rule::align("align", pairs));
+        self
+    }
+
+    /// Add a lower-priority tier. Names must be unique across all tiers
+    /// and weights must be positive. The solver validates against its problem.
+    #[must_use]
+    pub fn tier(mut self, rules: impl IntoIterator<Item = (impl Into<Name>, u32)>) -> Self {
+        self.tiers.push(Tier::Named(named(rules)));
+        self
+    }
+
+    /// Replace the default priority and weight of one soft rule. The lowest priority wins, and
+    /// a zero weight disables the rule. Only shared clocks accept weights, and only without
+    /// tiers.
+    #[must_use]
+    pub fn weigh(mut self, name: impl Into<Name>, priority: u32, weight: u32) -> Self {
+        self.weights.push((name.into(), priority, weight));
+        self
+    }
+
+    /// Prefer zero distance on each named required edge set. A miss
+    /// costs its weight once. Dependencies still have to hold.
+    #[must_use]
+    pub fn parallel(mut self, rules: impl IntoIterator<Item = (impl Into<Name>, u32)>) -> Self {
+        self.tiers.push(Tier::Parallel(named(rules)));
+        self
+    }
+
+    /// Minimize the worst producer-to-release distance for each named
+    /// required relation. The caller identifies the release events.
+    #[must_use]
+    pub fn lifetime(mut self, rules: impl IntoIterator<Item = (impl Into<Name>, u32)>) -> Self {
+        self.tiers.push(Tier::Lifetime(named(rules)));
+        self
+    }
+
+    /// Prefer listed statements in order when several are ready at a tie.
+    #[must_use]
+    pub fn tie_break(mut self, names: impl IntoIterator<Item = impl Into<Name>>) -> Self {
+        self.ties = names.into_iter().map(Into::into).collect();
+        self
+    }
+
+    fn tie_order(&self, domain: &Set) -> Result<Vec<usize>> {
+        if self.ties.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut positions = BTreeMap::new();
+        for (i, &name) in self.ties.iter().enumerate() {
+            if positions.insert(name, i).is_some() {
+                return Err(invalid(format!("duplicate statement {name}")));
+            }
+        }
+        let result =
+            domain.spaces().map(|s| positions.remove(&s.name()).unwrap_or(usize::MAX)).collect();
+        if let Some(name) = positions.keys().next() {
+            return Err(invalid(format!("unknown statement {name}")));
+        }
+        Ok(result)
+    }
+
+    pub(super) fn explicit(&self) -> bool {
+        !self.tiers.is_empty()
+    }
+
+    /// The rules of [`Self::near`] and [`Self::align`], which a file could replace by others.
+    pub(super) fn temporary(&self) -> Result<&[Rule]> {
+        let own = |rule: &Rule| match rule.kind {
+            Kind::Near => rule.name == Name::text("near"),
+            Kind::Align => rule.name == Name::text("align"),
+            Kind::Before => false,
+        };
+        let valid = self.preferences.iter().all(own);
+        valid.then_some(&*self.preferences).ok_or_else(|| invalid("invalid temporary goal"))
+    }
+
+    pub(super) fn weighted(&self) -> bool {
+        !self.weights.is_empty()
+    }
+
+    /// Check every name against the rules and the domain.
+    pub(super) fn resolve(&self, domain: &Set, rules: &[Rule]) -> Result<Resolved> {
+        if self.explicit() && self.weighted() {
+            return Err(invalid("choose either goal tiers or weights"));
+        }
+        if self.preferences.iter().any(|rule| rule.kind == Kind::Before) {
+            return Err(invalid("a preference cannot be a required order"));
+        }
+        let mut weights = BTreeMap::new();
+        for (i, tier) in self.tiers.iter().enumerate() {
+            let priority = u32::try_from(i).map_err(|_| invalid("too many tiers"))?;
+            let (derived, names) = match tier {
+                Tier::Named(names) => (None, names),
+                Tier::Lifetime(names) => (Some(Kind::Near), names),
+                Tier::Parallel(names) => (Some(Kind::Align), names),
+            };
+            if names.is_empty() {
+                return Err(invalid("empty goal tier"));
+            }
+            for &(name, weight) in names {
+                if weight == 0 || weights.insert(name, (derived, (priority, weight))).is_some() {
+                    return Err(invalid(format!("zero weight or duplicate goal {name}")));
+                }
+            }
+        }
+        for &(name, priority, weight) in &self.weights {
+            if weights.insert(name, (None, (priority, weight))).is_some() {
+                return Err(invalid(format!("duplicate weight for {name}")));
+            }
+        }
+        let extra = scoped(domain, rules, self.preferences.iter().cloned())?;
+        let mut result = Vec::with_capacity(rules.len() + extra.len());
+        for r in rules.iter().chain(&extra) {
+            let hard = r.kind == Kind::Before;
+            if hard {
+                result.push((Kind::Before, r.clone(), (0, 1)));
+            }
+            if let Some((derived, cost)) = weights.remove(&r.name) {
+                if hard != derived.is_some() {
+                    return Err(invalid(format!("wrong rule kind for goal {}", r.name)));
+                }
+                if cost.1 > 0 {
+                    result.push((derived.unwrap_or(r.kind), r.clone(), cost));
+                }
+            } else if !hard && !self.explicit() {
+                let priority = u32::from(r.kind == Kind::Near);
+                result.push((r.kind, r.clone(), (priority, 1)));
+            }
+        }
+        if let Some(name) = weights.keys().next() {
+            return Err(invalid(format!("unknown preference {name}")));
+        }
+        Ok(Resolved { objectives: result, priority: self.tie_order(domain)? })
+    }
+}
+
+pub(super) fn ranks(
+    count: usize,
+    ties: &[(usize, usize)],
+    priority: &[usize],
+) -> Option<Vec<usize>> {
+    let key = |i: usize| (priority.get(i).copied().unwrap_or_default(), i);
+    let edges: Vec<_> = ties.iter().map(|&(a, b)| (key(a), key(b))).collect();
+    super::order((0..count).map(key), &edges).ok().map(|v| v.into_iter().map(|(_, i)| i).collect())
+}

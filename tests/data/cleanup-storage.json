@@ -1,0 +1,5 @@
+{
+  "allocations": [
+    {"bytes": 1024, "pairs": "{ P0[i] -> F0[i]; P1[i] -> F1[i]; P2[i] -> F2[i] }"}
+  ]
+}

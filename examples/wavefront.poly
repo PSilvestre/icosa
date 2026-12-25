@@ -1,0 +1,4 @@
+domain = [N] -> { S[i,j] : 0 <= i <= j < N }
+left = { S[i+1,j] -> S[i,j] }
+right = { S[i,j-1] -> S[i,j] }
+wave = { S[i,j] ~! S[i+1,j+1] }

@@ -1,0 +1,267 @@
+//! What the enclosing nodes already prove.
+use super::{LoopIndex, LoopNode, LoopRange, atom, condition};
+use crate::algebra::{Condition, Floor, Side};
+use crate::name::Var;
+use crate::solver::{Atom, Clause, Formula, known};
+use crate::{Affine, Error, LimitReason, Result};
+use std::collections::BTreeMap;
+
+/// What holds inside the enclosing nodes: all tests of `facts`, which have a common point, and
+/// one clause of `cases`. A variable of `values` has that value, and the tests do not read it.
+#[derive(Clone)]
+pub(super) struct Context {
+    values: BTreeMap<Var, Affine>,
+    facts: Formula,
+    cases: Formula,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        let all = Formula::all([]);
+        Self { values: BTreeMap::new(), facts: all.clone(), cases: all }
+    }
+}
+
+/// The bounds that give each floor its value.
+fn defined(floors: &[Floor]) -> Formula {
+    let bounds = |(k, Floor { numerator, divisor }): (usize, &Floor)| {
+        let floor = Affine::variable(Side::Output.var(k));
+        Atom::remainder_bounds(numerator.clone() - floor * divisor.clone(), divisor.clone())
+    };
+    Formula::all(floors.iter().enumerate().flat_map(bounds))
+}
+
+/// One range of a scan with its tests here.
+struct Member {
+    range: LoopRange,
+    tests: Formula,
+}
+
+/// One conjunction with tests that the context leaves open. `defined` gives its floors a value.
+struct Open {
+    defined: Formula,
+    row: Clause,
+    floors: Vec<Floor>,
+}
+
+impl Context {
+    /// The context where `x` has a value of `ranges`, or the value `equal`. No range gives no test.
+    pub(super) fn within(
+        &self,
+        x: Var,
+        ranges: &[LoopRange],
+        equal: Option<&Affine>,
+    ) -> Result<Self> {
+        let x = Affine::variable(x);
+        let mut cases = Formula::default();
+        for range in ranges {
+            cases.append(range.tests(&x));
+        }
+        // Only a test that every range states holds in the whole body.
+        let stated = |atom: &&Atom| cases.clauses().iter().all(|row| row.contains(atom));
+        let common = cases.clauses().iter().take(1).flatten().filter(stated).cloned();
+        let equal = equal.map(|value| Atom::eq(x.clone() - value.clone()));
+        let facts = self.facts.and(&self.reduced(&Formula::all(common.chain(equal))))?;
+        let cases = if ranges.len() > 1 { self.reduced(&cases) } else { self.cases.clone() };
+        let found = facts.values();
+        let mut values = self.values.clone();
+        if found.is_empty() {
+            return Ok(Self { values, facts, cases });
+        }
+        for value in values.values_mut() {
+            *value = value.replace(&known(&found));
+        }
+        let (facts, cases) = (facts.replace(known(&found)), cases.replace(known(&found)));
+        values.extend(found);
+        Ok(Self { values, facts, cases })
+    }
+
+    /// The same tests here, without the variables that have a value.
+    fn reduced(&self, tests: &Formula) -> Formula {
+        if self.values.is_empty() { tests.clone() } else { tests.replace(known(&self.values)) }
+    }
+
+    /// Whether the tests of `row` hold wherever `tests` do. Both are reduced.
+    fn proves(&self, tests: &Formula, row: &Clause) -> Result<bool> {
+        let facts = self.facts.near(tests.clauses().iter().flatten().chain(row)).and(tests)?;
+        Ok(facts.prune(row, &BTreeMap::new())?.is_some_and(|open| open.is_empty()))
+    }
+
+    /// The tests of `tests` that the context does not prove where `more` holds. `None` if they
+    /// cannot hold.
+    fn open(&self, more: &Formula, tests: &Formula) -> Result<Option<Clause>> {
+        let [row] = tests.clauses() else { return Ok(None) };
+        let reduced = self.reduced(tests);
+        let read = more.clauses().iter().chain(reduced.clauses()).flatten();
+        let facts = self.facts.near(read.clone()).and(more)?;
+        match facts.prune(row, &self.values)? {
+            Some(row) if !row.is_empty() && self.cases.clauses().len() > 1 => {
+                let facts = self.facts.near(read.chain(self.cases.clauses().iter().flatten()));
+                facts.and(more)?.and(&self.cases)?.prune(&row, &self.values)
+            }
+            open => Ok(open),
+        }
+    }
+
+    /// The ranges of one scan over `x`, without proved conditions and without a range that is
+    /// empty or inside another one. Of equal ranges the first stays.
+    pub(super) fn distinct(
+        &self,
+        x: Var,
+        ranges: impl IntoIterator<Item = LoopRange>,
+    ) -> Result<Vec<LoopRange>> {
+        let mut seen = Vec::new();
+        for range in ranges {
+            if !seen.contains(&range) {
+                seen.push(range);
+            }
+        }
+        let mut kept = Vec::new();
+        for range in seen {
+            if let Some(member) = self.member(x, range)? {
+                kept = self.insert(kept, member)?;
+            }
+        }
+        Ok(kept.into_iter().map(|member| member.range).collect())
+    }
+
+    /// Whether every value of `other` is in the range `wide`. Disjoint ranges do not contain each
+    /// other.
+    fn contains(&self, wide: &Member, other: &Member) -> Result<bool> {
+        let [row] = wide.tests.clauses() else { return Ok(false) };
+        self.proves(&other.tests, row)
+    }
+
+    /// `kept` with `next`, unless one of them contains it, and without the ranges inside `next`.
+    fn insert(&self, kept: Vec<Member>, next: Member) -> Result<Vec<Member>> {
+        for old in &kept {
+            if self.contains(old, &next)? {
+                return Ok(kept);
+            }
+        }
+        let mut rest = Vec::with_capacity(kept.len() + 1);
+        for old in kept {
+            if !self.contains(&next, &old)? {
+                rest.push(old);
+            }
+        }
+        rest.push(next);
+        Ok(rest)
+    }
+
+    /// `range` without the conditions that hold here. `None` if it is empty here.
+    fn member(&self, x: Var, mut range: LoopRange) -> Result<Option<Member>> {
+        if !range.guard.is_empty() {
+            let guard = Formula::all(range.guard.iter().map(atom));
+            let Some(open) = self.open(&Formula::all([]), &guard)? else { return Ok(None) };
+            range.guard = open.into_iter().map(condition).collect();
+        }
+        let tests = self.reduced(&range.tests(&Affine::variable(x)));
+        let facts = self.facts.near(tests.clauses().iter().flatten());
+        Ok(facts.intersects(&tests)?.then_some(Member { range, tests }))
+    }
+
+    /// `node`, if one of the conjunctions `any` holds. Each one reads its own floors. Nothing if
+    /// all of them are impossible here, and `node` alone if they need no test.
+    pub(super) fn guarded(
+        &self,
+        any: impl IntoIterator<Item = (Vec<Floor>, Formula)>,
+        node: LoopNode,
+    ) -> Result<Vec<LoopNode>> {
+        let mut open = Vec::new();
+        for (floors, tests) in any {
+            let defined = self.reduced(&defined(&floors));
+            match self.open(&defined, &tests)? {
+                None => {}
+                Some(row) if row.is_empty() => return Ok(vec![node]),
+                Some(row) => open.push(Open { defined, row, floors }),
+            }
+        }
+        if open.is_empty() {
+            return Ok(vec![]);
+        }
+        if self.settles(&open)? {
+            return Ok(vec![node]);
+        }
+        let mut slots = Slots::default();
+        let mut any = Vec::new();
+        for Open { row, floors, .. } in &open {
+            let row = slots.place(row, floors)?;
+            if !any.contains(&row) {
+                any.push(row);
+            }
+        }
+        Ok(vec![slots.bind(LoopNode::If { any, body: vec![node] })])
+    }
+
+    /// Whether each case proves one of several conjunctions. Different cases can prove different
+    /// ones.
+    fn settles(&self, open: &[Open]) -> Result<bool> {
+        let cases = self.cases.clauses();
+        if cases.len() < 2 || open.len() < 2 {
+            return Ok(false);
+        }
+        for case in cases {
+            let case = Formula::all(case.iter().cloned());
+            let mut settled = false;
+            for Open { defined, row, .. } in open {
+                let row = self.reduced(&Formula::all(row.iter().cloned()));
+                let [row] = row.clauses() else { continue };
+                settled = settled || self.proves(&defined.and(&case)?, row)?;
+            }
+            if !settled {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// The floors that the conjunctions of one node read, each once and after those that it reads.
+#[derive(Default)]
+struct Slots(Vec<Floor>);
+
+impl Slots {
+    /// The conditions of `row`, whose floors are positions in `floors`, on these slots.
+    fn place(&mut self, row: &[Atom], floors: &[Floor]) -> Result<Vec<Condition>> {
+        let mut names = BTreeMap::new();
+        let mut conditions = Vec::with_capacity(row.len());
+        for Atom(form, test) in row {
+            let form = self.form(form, floors, &mut names)?;
+            conditions.push(Condition { form, test: test.clone() });
+        }
+        Ok(conditions)
+    }
+
+    fn form(
+        &mut self,
+        form: &Affine,
+        floors: &[Floor],
+        names: &mut BTreeMap<Var, Var>,
+    ) -> Result<Affine> {
+        for x in form.variables() {
+            let Some(k) = Side::Output.index(x) else { continue };
+            if names.contains_key(&x) {
+                continue;
+            }
+            let numerator = self.form(&floors[k].numerator, floors, names)?;
+            let floor = Floor { numerator, divisor: floors[k].divisor.clone() };
+            let slot = self.0.iter().position(|old| *old == floor).unwrap_or(self.0.len());
+            if slot == self.0.len() {
+                self.0.push(floor);
+            }
+            let slot =
+                u16::try_from(slot).map_err(|_| Error::Limit(LimitReason::PresburgerExpansion))?;
+            names.insert(x, Var::Output(slot));
+        }
+        Ok(form.rename(|x| names.get(&x).copied().unwrap_or(x)))
+    }
+
+    /// `node` inside a binding of each slot.
+    fn bind(self, node: LoopNode) -> LoopNode {
+        self.0.into_iter().enumerate().rev().fold(node, |node, (k, value)| {
+            let index = LoopIndex::of(Side::Output.var(k));
+            LoopNode::Let { index, value, body: vec![node] }
+        })
+    }
+}

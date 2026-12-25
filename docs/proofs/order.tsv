@@ -1,0 +1,12 @@
+case	clock	children	prefix	required	guaranteed
+strict	{ A[i] -> [i,0]; B[i] -> [i,1] }	-	-	{ A[i] -> B[i] }	true
+reverse	{ A[i] -> [i,0]; B[i] -> [i,1] }	-	-	{ B[i] -> A[i] }	false
+full_tie	{ A[i] -> [i]; B[i] -> [i] }	-	-	{ A[0] -> B[0] }	false
+empty	{ A[0] -> [0] }	-	-	{ A[i] -> B[i] : false }	true
+missing_target	{ A[i] -> [i,0]; B[i] -> [i,1] : i>=1 }	-	-	{ A[i] -> B[i] : 0<=i<=1 }	false
+prefix_tie	{ A[i] -> [i,0]; B[i] -> [i,1] }	A|B	{ A[i] -> [i]; B[i] -> [i] }	{ A[i] -> B[i] }	false
+prefix_order	{ A[i] -> [i,0]; B[i] -> [i,1] }	A|B	{ A[i] -> [i]; B[i] -> [i] }	{ B[i] -> A[i+1] }	true
+root_unordered	{ A[i] -> [0,i]; B[i] -> [1,i] }	A|B	{ A[i] -> []; B[i] -> [] }	{ A[0] -> B[1] }	false
+mixed_children	{ A[i] -> [i,0]; B[i] -> [i,1]; C[i] -> [i,2] }	A,B|C	{ A[i] -> [i]; B[i] -> [i]; C[i] -> [i] }	{ A[i] -> B[i]; B[i] -> C[i+1] }	true
+parameter_guard	[N] -> { A[i] -> [i] : 0<=i<N; B[i] -> [i+1] : 0<=i<N }	-	-	[N] -> { A[i] -> B[i] : 0<=i<N }	true
+parameter_hole	[N] -> { A[i] -> [i] : 0<=i<N; B[i] -> [i+1] : 0<=i<N }	-	-	[N] -> { A[i] -> B[i] : 0<=i<=N }	false

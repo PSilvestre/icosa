@@ -1,0 +1,17 @@
+# Affine exposes a borrowed exact integer through intercept(). Its term storage stays private.
+field-leak icosa::solver::affine::Affine::constant
+# A deadline set to now is already expired at the first check. Neither test waits.
+time-in-test icosa::requests::controls_distinguish_deadlines_local_limits_and_cancel
+time-in-test icosa::workspace::interrupts_take_priority_over_workspace_fallback
+# Callers read the parts of a checked schedule. Only its constructors and edits change them.
+field-leak icosa::schedule::loops::partial::Schedule::notes
+field-leak icosa::schedule::loops::partial::Schedule::problem
+field-leak icosa::schedule::loops::partial::Schedule::times
+# The timeline draws the edges that an analysis could not decide.
+field-leak icosa::schedule::Dependences::ambiguous
+# Sets, relations and their exact operations are one public type.
+shallow-module icosa::algebra::space
+# The Python classes return each other, as in `problem.solve().problem`.
+module-cycle icosa::analysis,icosa::builder,icosa::diagnostics,icosa::plot,icosa::scheduling
+# Ranking reports read the public choices. Only Frontier updates capacities and preferences.
+field-leak icosa::schedule::retention::optimize::Frontier::choices

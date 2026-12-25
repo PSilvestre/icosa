@@ -1,0 +1,229 @@
+"""Run the public notebook apps and compare native traces with Icosa."""
+
+import runpy
+import subprocess
+import unittest
+from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+from bs4 import BeautifulSoup
+
+from book import render
+from classroom import LESSONS, ORDER, filename
+
+HERE = Path(__file__).parent
+
+
+def notebook(number):
+    return runpy.run_path(str(HERE / filename(number)))["app"]
+
+
+def settings(control):
+    if isinstance(control.value, bool):
+        return [False, True]
+    if isinstance(control.value, dict):
+        return [control.value]
+    return range(control.start, control.stop + 1)
+
+
+def compile_and_run(compiler, flags, source):
+    with TemporaryDirectory() as directory:
+        binary = Path(directory) / "trace"
+        subprocess.run(
+            [compiler, *flags, "-", "-o", binary], input=source, text=True, check=True
+        )
+        return subprocess.check_output([binary], text=True).splitlines()
+
+
+class Course(unittest.TestCase):
+    def test_farkas(self):
+        app = notebook(13)
+        points = [(x, y) for x in range(7) for y in range(x + 1)]
+        for a, b in product(range(-4, 5), repeat=2):
+            with self.subTest(a=a, b=b):
+                control = SimpleNamespace(value={"coefficients": [a, b]})
+                _, state = app.run(defs={"control": control})
+                delays = {(x, y): 6 + a * x + b * y for x, y in points}
+                u, v, w = state["weights"]
+                for (x, y), delay in delays.items():
+                    self.assertEqual(u * (6 - x) + v * (x - y) + w * y, delay)
+                self.assertEqual(
+                    {tuple(p) for _, (_, p) in state["reversals"].pairs()},
+                    {p for p, d in delays.items() if d < 0},
+                )
+                self.assertEqual(
+                    {tuple(p) for _, (_, p) in state["ties"].pairs()},
+                    {p for p, d in delays.items() if d == 0},
+                )
+
+    def test_ring_buffer(self):
+        app = notebook(18)
+        for depth, slots in product(range(1, 5), repeat=2):
+            with self.subTest(depth=depth, slots=slots):
+                outputs, _ = app.run(
+                    defs={
+                        "control": SimpleNamespace(value=depth),
+                        "capacity": SimpleNamespace(value=slots),
+                    }
+                )
+                diagram = next(
+                    o.text
+                    for o in outputs
+                    if "Trial allocation by slot" in getattr(o, "text", "")
+                )
+                self.assertEqual("×" in diagram, slots < depth)
+
+    def test_book(self):
+        with TemporaryDirectory() as output:
+            directory = Path(output)
+            sections = render(directory)
+            for chapter in sections:
+                for name in chapter["result"]["images"]:
+                    self.assertIn("<svg", (directory / name).read_text())
+        self.assertEqual(
+            [section["lesson"] for section in sections],
+            [filename(n)[:-3] for n in ORDER],
+        )
+        self.assertEqual(
+            [int(section["number"]) for section in sections],
+            list(range(1, len(ORDER) + 1)),
+        )
+        for chapter in sections:
+            with self.subTest(section=chapter["slug"]):
+                doc = BeautifulSoup(chapter["body"], "html5lib")
+                self.assertIsNotNone(doc.h2)
+                self.assertIsNotNone(doc.select_one(".setting"))
+                self.assertTrue(doc.svg or doc.select_one("[data-farkas]"))
+                self.assertIsNone(doc.select_one("script, iframe, marimo-ui-element"))
+                links = {a["data-chapter"] for a in doc.select("a[data-chapter]")}
+                self.assertTrue(links)
+                self.assertLessEqual(
+                    links, {slug for slug, _ in LESSONS} - {chapter["slug"]}
+                )
+                quiz = chapter["quiz"]
+                self.assertTrue(quiz["question"] and quiz["explanation"])
+                self.assertIn(quiz["correct"], quiz["options"])
+                if chapter["slug"] == "farkas":
+                    self.assertIn(
+                        "How a polyhedral scheduler uses the lemma", doc.get_text()
+                    )
+                    self.assertIn("Farkas multiplier", doc.get_text())
+                    self.assertTrue(doc.select('[data-math="block"]'))
+                    self.assertIn("6 − x", quiz["explanation"])
+                result = chapter["result"]
+                self.assertTrue(any(result.values()))
+                if chapter["slug"] == "trees":
+                    self.assertEqual(len(result["tree"]["edges"]), 2)
+                if chapter["slug"] == "rewrites":
+                    self.assertEqual(result["tree"]["branches"], [0])
+                    self.assertEqual(result["tree"]["unordered"], [0])
+                    self.assertEqual(result["tree"]["edges"], [])
+                if chapter["slug"] == "extension":
+                    self.assertEqual(result["tree"]["edges"], [["A[]", "S[]"]])
+                if chapter["slug"] == "solvers":
+                    for column in result["comparison"]:
+                        self.assertEqual(len(column["times"]), 9)
+
+    def test_links(self):
+        self.assertEqual(sorted(ORDER), list(range(1, len(LESSONS) + 1)))
+        outputs, _ = notebook(0).run()
+        names = {filename(i) for i in range(1, len(LESSONS) + 1)}
+        self.assertEqual(
+            names | {filename(0)}, {p.name for p in HERE.glob("[0-9][0-9]_*.py")}
+        )
+        for name in names:
+            self.assertIn(f"?file={name}", outputs[-1].text)
+
+    def test_lessons(self):
+        for number, (slug, title) in enumerate(LESSONS, 1):
+            with self.subTest(lesson=slug):
+                app = notebook(number)
+                outputs, defaults = app.run()
+                self.assertTrue(
+                    any(title in getattr(output, "text", "") for output in outputs)
+                )
+                self.assertIsNone(defaults["answer"].value)
+                for value in settings(defaults["control"]):
+                    with self.subTest(control=value):
+                        _, state = app.run(
+                            defs={"control": SimpleNamespace(value=value)}
+                        )
+                        options = state["answer"].options
+                        self.assertGreaterEqual(len(options), 2)
+                        self.assertIn(state["expected"], options.values())
+                correct = defaults["expected"]
+                other = next(
+                    x for x in defaults["answer"].options.values() if x != correct
+                )
+                for choice, message in [(correct, "Correct."), (other, "Try again.")]:
+                    outputs, _ = app.run(
+                        defs={
+                            "answer": SimpleNamespace(value=choice),
+                            "expected": correct,
+                        }
+                    )
+                    self.assertIn(message, outputs[-1].text)
+                    if choice == correct:
+                        following = (ORDER + [0])[ORDER.index(number) + 1]
+                        self.assertIn(f"?file={filename(following)}", outputs[-1].text)
+
+    def test_rust(self):
+        _, state = notebook(23).run()
+        program = (
+            state["source"]
+            + r"""
+fn main() {
+    run(&Default::default(), |name, p| {
+        assert_eq!(name, "Sum");
+        println!("{}", p[0]);
+    }).unwrap();
+}
+"""
+        )
+        rows = compile_and_run("rustc", ["--edition=2024"], program)
+        self.assertEqual(list(map(int, rows)), state["order"])
+
+    def test_c(self):
+        _, state = notebook(24).run()
+        program = (
+            state["source"]
+            + r"""
+#include <stdio.h>
+void visit(int i, int j) { printf("%d %d\n", i, j); }
+int main(void) { scan(visit); }
+"""
+        )
+        rows = compile_and_run("cc", ["-x", "c", "-std=c11"], program)
+        self.assertEqual(
+            [tuple(map(int, row.split())) for row in rows], state["visits"]
+        )
+
+    def test_simulated_lanes(self):
+        _, state = notebook(25).run()
+        program = (
+            """
+#define __global__
+struct Index { unsigned x; } blockIdx, blockDim, threadIdx;
+"""
+            + state["source"]
+            + f"""
+#include <cassert>
+int main() {{
+    unsigned x[16] = {{}}, out[16] = {{}};
+    for (unsigned i=0; i<16; ++i) x[i] = i+1;
+    blockDim.x = {state["threads"]};
+    for (blockIdx.x=0; blockIdx.x<{state["blocks"]}; ++blockIdx.x)
+        for (threadIdx.x=0; threadIdx.x<blockDim.x; ++threadIdx.x)
+            twice(x, out);
+    for (unsigned i=0; i<16; ++i)
+        assert(out[i] == (i<10 ? 2*(i+1) : 0));
+}}
+"""
+        )
+        compile_and_run("c++", ["-x", "c++", "-std=c++17"], program)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

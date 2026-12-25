@@ -1,0 +1,5 @@
+# The final producer feeds every reader. Reader 2 gates producer 3.
+domain = { Produce[i] : 0<=i<4; Read[i] : 0<=i<4; Gate[i] : 0<=i<4 }
+join = { Produce[3] -> Read[i] }
+step = { Read[i] -> Gate[i] }
+window = { Gate[i] -> Produce[i+1] }

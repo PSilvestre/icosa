@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" role="img"><title>Icosa</title>
+<clipPath id="slices">
+  <path d="M0 0H120V15L0 75Z M0 81L120 21V45L0 105Z M0 111L120 51V120H0Z"/>
+</clipPath>
+<g clip-path="url(#slices)">
+  <path fill="#107e80" d="M60 0L112 30V90L60 120L8 90V30Z"/>
+  <path fill="#1ac9aa" d="M60 0L8 30L60 21Z"/>
+  <path fill="#57e5bf" d="M60 0L112 30L60 21Z"/>
+  <path fill="#10ae99" d="M8 30L60 21L26 80Z"/>
+  <path fill="#13c0a3" d="M60 21L94 80L26 80Z"/>
+  <path fill="#168e87" d="M60 21L112 30L94 80Z"/>
+  <path fill="#0c526a" d="M112 30V90L94 80Z"/>
+  <path fill="#0b455e" d="M94 80L112 90L60 120Z"/>
+  <path fill="#09637a" d="M26 80H94L60 120Z"/>
+  <path fill="#148c85" d="M8 90L26 80L60 120Z"/>
+</g>
+</svg>

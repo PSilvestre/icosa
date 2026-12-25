@@ -1,0 +1,48 @@
+{
+  "icosa": "0.20.0",
+  "problem": {
+    "domain": "{PA[];SA[];CA[];PB[];SB[];CB[];PC[];SC[];CC[]}",
+    "rules": [
+      {
+        "name": "flow",
+        "kind": "before",
+        "pairs": "{PA[]->SA[];SA[]->CA[];PB[]->SB[];SB[]->CB[];PC[]->SC[];SC[]->CC[]}"
+      }
+    ]
+  },
+  "context": "{[]}",
+  "limit": 1000,
+  "machine": {
+    "timed": {
+      "capacities": {"gpu": 1, "link": 1},
+      "tasks": {
+        "PA": {"duration": 2, "demands": {"gpu": 1}},
+        "SA": {"duration": 4, "demands": {"link": 1}},
+        "CA": {"duration": 1, "demands": {"gpu": 1}},
+        "PB": {"duration": 2, "demands": {"gpu": 1}},
+        "SB": {"duration": 2, "demands": {"link": 1}},
+        "CB": {"duration": 4, "demands": {"gpu": 1}},
+        "PC": {"duration": 1, "demands": {"gpu": 1}},
+        "SC": {"duration": 3, "demands": {"link": 1}},
+        "CC": {"duration": 2, "demands": {"gpu": 1}}
+      },
+      "overrides": []
+    }
+  },
+  "layout": "none",
+  "costs": {},
+  "tiers": [{"worst": "makespan"}],
+  "request_limit": null,
+  "workspace_limit": null,
+  "call": {
+    "improve": {
+      "seed": {
+        "name": "serial",
+        "source": {
+          "schedule_map": "{PA[]->[0];SA[]->[1];CA[]->[2];PB[]->[3];SB[]->[4];CB[]->[5];PC[]->[6];SC[]->[7];CC[]->[8]}"
+        }
+      },
+      "search": {"attempts": 48}
+    }
+  }
+}

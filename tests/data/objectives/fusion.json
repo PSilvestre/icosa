@@ -1,0 +1,30 @@
+{
+  "icosa": "0.20.0",
+  "problem": {
+    "domain": "{W[i]:0<=i<8; R[i]:0<=i<8}",
+    "rules": [{"name": "flow", "kind": "before", "pairs": "{W[i]->R[i]}"}]
+  },
+  "context": "{[]}",
+  "limit": 1000,
+  "machine": "symbolic",
+  "layout": {
+    "pools": {
+      "values": "{X[i]:0<=i<8}",
+      "acquires": "{W[i]->X[i]:0<=i<8}",
+      "holds": "{R[i]->X[i]:0<=i<8}",
+      "backing": "{X[i]->X[i]:0<=i<8}",
+      "bytes": "{X[i]->[16]:0<=i<8}",
+      "pools": [{"name": "ram", "allocations": "{X[i]:0<=i<8}", "capacity": "16"}]
+    }
+  },
+  "costs": {},
+  "tiers": [{"worst": {"peak": "ram"}}],
+  "request_limit": null,
+  "workspace_limit": null,
+  "call": {
+    "improve": {
+      "seed": {"name": "separate", "source": {"schedule_map": "{W[i]->[0,i]:0<=i<8; R[i]->[1,i]:0<=i<8}"}},
+      "search": {"attempts": 12, "tile_sizes": [2]}
+    }
+  }
+}

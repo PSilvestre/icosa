@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-nextest,cargo-deny,cargo-machete,typos,deslop-please
+      - run: just verify
+      - run: cargo clippy -p icosa --locked --no-default-features --all-targets -- -D warnings
+      - run: cargo nextest run -p icosa --locked --no-default-features --all-targets
+      - run: just diagnostics
+
+  differential:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      - run: pacman -Syu --noconfirm --needed git clang llvm isl rustup python just
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: just differential --cases 128
+      - run: just adapter-test
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,uv
+      - run: just python-test
+      - run: uv run --no-project --python 3.13 --with islpy==2026.2.2 just differential-relations --cases 8 --seed 310
+      - run: just course-test

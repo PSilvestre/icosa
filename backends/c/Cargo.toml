@@ -1,0 +1,12 @@
+[package]
+name = "icosa-c"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+icosa = { path = "../..", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"
