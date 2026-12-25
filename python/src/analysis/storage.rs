@@ -1,5 +1,9 @@
 //! Check additional storage obligations under an already accepted clock.
-use crate::{Relation, Set, diagnostics::OrderWitness, request::detached};
+use crate::{
+    Relation, Set,
+    diagnostics::OrderWitness,
+    request::{detached, searching},
+};
 use engine as rs;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 use self_cell::self_cell;
@@ -80,7 +84,7 @@ impl Times {
 
     /// Does every source strictly precede its target for all applicable parameters?
     fn guarantees(&self, py: Python<'_>, required: &Relation) -> PyResult<bool> {
-        detached(py, || self.0.guarantees(&required.0))
+        searching(py, || self.0.guarantees(&required.0))
     }
 
     /// Return one failing pair or None when strict order holds.
@@ -259,7 +263,7 @@ impl Donation {
 
     /// Verify every obligation under the accepted order, including previously subtracted pairs.
     fn check(&self, py: Python<'_>, order: &Times) -> PyResult<StorageCheck> {
-        let check = detached(py, || self.0.borrow_dependent().check(&order.0))?;
+        let check = searching(py, || self.0.borrow_dependent().check(&order.0))?;
         let (status, witness) = match check {
             rs::DonationCheck::Safe => ("safe", None),
             rs::DonationCheck::MissingClock => ("missing_clock", None),

@@ -264,6 +264,11 @@ class Api(unittest.TestCase):
             stats = request.stats
             self.assertGreater(stats["total"], 0)
             self.assertEqual(result.map(), p.solve(separate).map())
+            bands = result.bands()
+            self.assertTrue(bands)
+            for band in bands:
+                self.assertEqual(band.coincident, [result.is_parallel(k) for k in band.levels])
+            bands.clear()
             self.assertTrue(result.bands())
             for n in (3, 5):
                 lowered = Request(context=ctx).run(lambda: result.rust(known={"N": n}))

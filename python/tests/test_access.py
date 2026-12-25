@@ -38,6 +38,7 @@ class AccessAnalysis(unittest.TestCase):
         split = Edit.split([Set("{S[0]}"), Set("{S[1]}")], unordered=True)
         changed = solved.edit([split])
         self.assertFalse(changed.guarantees(Relation("{S[0] -> S[1]}")))
+        self.assertEqual({tuple(band.path) for band in changed.bands()}, {(0,), (1,)})
         self.assertTrue(changed.order().is_empty())
         self.assertEqual(len(changed.map().pairs()), 2)
 

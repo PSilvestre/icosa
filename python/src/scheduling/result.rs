@@ -173,7 +173,7 @@ impl Schedule {
     /// run in any order do not occur.
     #[pyo3(signature=(depth=None))]
     fn order(&self, py: Python<'_>, depth: Option<usize>) -> PyResult<Relation> {
-        detached(py, || self.0.order(depth)).map(Relation)
+        searching(py, || self.0.order(depth)).map(Relation)
     }
 
     /// The order alone, for donation and reuse proofs.
@@ -182,14 +182,14 @@ impl Schedule {
         Times(self.0.times().clone())
     }
 
-    /// Every band with the strongest flags that hold. A shared clock has none.
+    /// Every band with the strongest flags that hold.
     fn bands(&self, py: Python<'_>) -> PyResult<Vec<Band>> {
         Ok(searching(py, || self.0.bands())?.into_iter().map(Band).collect())
     }
 
     /// Whether no required pair that ties on the levels before `level` advances on it.
     fn is_parallel(&self, py: Python<'_>, level: usize) -> PyResult<bool> {
-        detached(py, || self.0.is_parallel(level))
+        searching(py, || self.0.is_parallel(level))
     }
 
     /// One pair that keeps `level` serial, or None for a parallel level.
@@ -198,12 +198,12 @@ impl Schedule {
         py: Python<'_>,
         level: usize,
     ) -> PyResult<Option<DependenceWitness>> {
-        detached(py, || self.0.carried_dependence(level)).map(|w| w.map(DependenceWitness))
+        searching(py, || self.0.carried_dependence(level)).map(|w| w.map(DependenceWitness))
     }
 
     /// Prove strict order for every pair. Both endpoints must lie in the domain.
     fn guarantees(&self, py: Python<'_>, pairs: &Relation) -> PyResult<bool> {
-        detached(py, || self.0.guarantees(&pairs.0))
+        searching(py, || self.0.guarantees(&pairs.0))
     }
 
     /// Check the occupied steps and named observations at one parameter assignment.
@@ -230,7 +230,8 @@ impl Schedule {
         known: Option<Values>,
         #[pyo3(from_py_with = split)] split: rs::Split,
     ) -> PyResult<String> {
-        searching(py, || self.0.lower(&values(known), split)).map(|nodes| loops::describe(&nodes))
+        let known = values(known);
+        searching(py, || self.0.lower(&known, split)).map(|nodes| loops::describe(&nodes))
     }
 
     /// The same loops as `loops` in immutable instructions.
@@ -241,7 +242,8 @@ impl Schedule {
         known: Option<Values>,
         #[pyo3(from_py_with = split)] split: rs::Split,
     ) -> PyResult<crate::inspection::Tuple> {
-        let nodes = searching(py, || self.0.lower(&values(known), split))?;
+        let known = values(known);
+        let nodes = searching(py, || self.0.lower(&known, split))?;
         loops::tree(py, &nodes)
     }
 
@@ -253,7 +255,8 @@ impl Schedule {
         known: Option<Values>,
         #[pyo3(from_py_with = split)] split: rs::Split,
     ) -> PyResult<String> {
-        searching(py, || rs::schedule::rust(&self.0.lower(&values(known), split)?))
+        let known = values(known);
+        searching(py, || rs::schedule::rust(&self.0.lower(&known, split)?))
     }
 
     /// The problem, every level and the notes as JSON text.
@@ -264,7 +267,7 @@ impl Schedule {
     /// Read JSON text and check the schedule against its rules again.
     #[classmethod]
     fn from_json(_cls: &Bound<'_, PyType>, py: Python<'_>, source: &str) -> PyResult<Self> {
-        detached(py, || rs::Schedule::from_json(source)).map(Self)
+        searching(py, || rs::Schedule::from_json(source)).map(Self)
     }
 }
 
@@ -369,7 +372,7 @@ impl CheckedPlan {
 
     /// Check order only at this plan's parameter assignment.
     fn guarantees(&self, py: Python<'_>, pairs: &Relation) -> PyResult<bool> {
-        detached(py, || self.0.guarantees(&pairs.0))
+        searching(py, || self.0.guarantees(&pairs.0))
     }
 }
 

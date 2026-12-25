@@ -71,6 +71,11 @@ class ScheduleInterface(unittest.TestCase):
         with self.assertRaises(ValueError):
             solved.loops(split="invalid")
 
+    def test_explain_fills_the_evidence_of_its_request(self):
+        problem = Problem.parse("domain={A[i]:0<=i<4}\nnext={A[i]->A[i+1]}")
+        request = Request(explain=True)
+        self.assertEqual(problem.explain(request=request), request.explanation)
+
     def test_explanation_and_cycle_are_independent(self):
         problem = Problem.parse("domain={A[i]:0<=i<4}\nprev={A[i]->A[i-1]}")
         probe = Request(explain=True)

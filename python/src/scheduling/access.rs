@@ -97,7 +97,7 @@ impl Dependences {
     }
     /// Raise Violation if the schedule does not keep every dependence.
     fn check(&self, py: Python<'_>, schedule: &Schedule) -> PyResult<()> {
-        detached(py, || self.0.check(&schedule.0))
+        searching(py, || self.0.check(&schedule.0))
     }
     /// The number of access pairs that the analysis compared.
     #[getter]

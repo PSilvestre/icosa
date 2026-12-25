@@ -122,7 +122,6 @@ so you can reuse it after other solves.
 | `times` | The order alone, for [storage proofs](#check-storage-under-an-external-schedule) |
 | `to_json()` | A file for `Schedule.from_json`, which checks every rule again |
 
-A shared clock has no bands.
 `guarantees(pairs)` checks strict order for every parameter value and
 rejects pairs outside the domain.
 
@@ -766,9 +765,11 @@ Call `Case.solve` and `rank` outside `run` because each starts its own request.
   by the function and generators consumed after `run` returns are outside it.
 
 Long calls release the GIL, so another thread can call `request.cancel()`.
-Ctrl-C stops a long call on the main thread and raises `KeyboardInterrupt`.
-Inside `Request.run` it does so only if the request has a `Context`. Without
-one, it waits for the end of the current call. Under a request, witness
+On the main thread, Ctrl-C stops a search, count, enumeration, closure or check
+and raises `KeyboardInterrupt`. Operators such as `-` and `&` finish first.
+Inside `Request.run` it cancels a request that has a `Context`, and the function
+stops at its next call into Icosa. Without a context, Ctrl-C waits for the end of
+the current call. Under a request, witness
 searches run serially so that work counts stay deterministic.
 
 `Request(workspace_limit=64 << 20)` allows 64 MiB of

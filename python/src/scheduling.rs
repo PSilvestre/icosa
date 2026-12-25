@@ -214,7 +214,7 @@ impl Problem {
             events.into_iter().map(event).collect::<PyResult<_>>().map(Step::Sequence)
         };
         let plan = Plan(steps.into_iter().map(step).collect::<PyResult<_>>()?);
-        searching(py, || self.0.check_plan(plan, &fixed, limit)).map(CheckedPlan)
+        searching(py, || self.0.check_plan(plan.clone(), &fixed, limit)).map(CheckedPlan)
     }
 
     /// Find a legal serial order for a finite domain or report a cycle.
@@ -317,7 +317,7 @@ impl Problem {
 
     /// Check a supplied strict partial order, including all its transitive pairs.
     fn check_order(&self, py: Python<'_>, order: &Relation) -> PyResult<()> {
-        detached(py, || self.0.check_order(&order.0))
+        searching(py, || self.0.check_order(&order.0))
     }
 
     /// Search for a cycle across all assignments consistent with the supplied parameters.

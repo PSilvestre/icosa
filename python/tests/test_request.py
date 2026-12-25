@@ -56,6 +56,40 @@ class Interrupts(unittest.TestCase):
         request = Request(context=Context(1))
         self.interrupt(lambda: request.run(repeat))
 
+    def test_repeated_signals_raise_once(self):
+        stop = threading.Event()
+
+        def ignore():
+            while not stop.is_set():
+                try:
+                    Set("{A[i]:0<=i<4}")
+                except Cancelled:
+                    pass
+
+        request = Request(context=Context(1))
+        timers = [
+            threading.Timer(delay, os.kill, (os.getpid(), signal.SIGINT)) for delay in (0.1, 0.2)
+        ]
+        timers.append(threading.Timer(0.4, stop.set))
+        with self.assertRaises(KeyboardInterrupt):
+            for timer in timers:
+                timer.start()
+            request.run(ignore)
+        self.assertEqual(Set("{A[0]}").count(), 1)
+
+    def test_a_handler_that_returns_lets_the_call_finish(self):
+        seen = []
+        previous = signal.signal(signal.SIGINT, lambda *_: seen.append(True))
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+
+        def wait():
+            while not seen:
+                Set("{A[i]:0<=i<4}")
+            return 7
+
+        threading.Timer(0.1, os.kill, (os.getpid(), signal.SIGINT)).start()
+        self.assertEqual(Request(context=Context(1)).run(wait), 7)
+
 
 class RequestRun(unittest.TestCase):
     def test_operators_and_queries_share_one_hard_limit(self):

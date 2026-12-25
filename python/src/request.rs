@@ -5,8 +5,8 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 use rs::schedule::explain::Explanation;
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,10 @@ thread_local! {
 /// The time between two checks for signals.
 const POLL: Duration = Duration::from_millis(50);
 
-/// The stack of a main thread. Search depth must not depend on the thread.
+/// Work units that usually take less time than the start of a helper thread.
+const SHORT: usize = 256;
+
+/// The usual stack of a main thread, which is also that of a worker pool.
 const STACK: usize = 8 << 20;
 
 /// Release the interpreter lock during `operation` and raise its failure in Python.
@@ -30,16 +33,21 @@ pub(crate) fn detached<T: Send>(
     py.detach(operation).map_err(error)
 }
 
-/// Like `detached`, for work that can take long. A signal can stop it.
+/// Like `detached`, for work that can take long. It has a request on every thread, so its
+/// limits do not depend on the thread. A signal can stop it on the main thread. Short work
+/// finishes on this thread. Longer work starts again on a helper thread.
 pub(crate) fn searching<T: Send>(
     py: Python<'_>,
-    operation: impl FnOnce() -> rs::Result<T> + Send,
+    operation: impl Fn() -> rs::Result<T> + Send + Sync,
 ) -> PyResult<T> {
-    if !receives_signals(py)? {
+    if INSIDE.get() {
         return detached(py, operation);
     }
+    if let Some(value) = detached(py, || rs::runtime::with_budget(SHORT, &operation))? {
+        return Ok(value);
+    }
     let request = rs::Request::default();
-    polled(py, &request, || request.run(operation))?.map_err(error)
+    interruptible(py, &request, || request.run(operation))?.map_err(error)
 }
 
 /// Release the interpreter lock during `operation`, which starts `request` itself.
@@ -80,11 +88,10 @@ fn polled<T: Send>(
             let worker = thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work)?;
             let mut raised = None;
             while finished.recv_timeout(POLL) == Err(RecvTimeoutError::Timeout) {
-                if raised.is_none()
-                    && let Err(signal) = Python::attach(|py| py.check_signals())
-                {
+                // Later signals mean the same. Take them here, not in the caller's cleanup.
+                if let Err(signal) = Python::attach(|py| py.check_signals()) {
                     request.cancel();
-                    raised = Some(signal);
+                    raised.get_or_insert(signal);
                 }
             }
             let value = worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -114,7 +121,7 @@ impl Drop for Inside {
 pub(crate) struct Request {
     inner: rs::Request,
     context: Option<Py<Context>>,
-    report: Option<Box<OnceLock<Explanation>>>,
+    report: Option<Box<OnceLock<Arc<Explanation>>>>,
 }
 
 impl Request {
@@ -127,12 +134,17 @@ impl Request {
         &self,
         py: Python<'_>,
         search: impl FnOnce() -> rs::Result<T> + Send,
-    ) -> PyResult<(rs::Result<T>, Explanation)> {
+    ) -> PyResult<(rs::Result<T>, Arc<Explanation>)> {
         let run = || Explanation::run(&self.inner, search);
-        interruptible(py, &self.inner, || match &self.context {
+        let (result, report) = interruptible(py, &self.inner, || match &self.context {
             Some(context) => context.get().0.run(run),
             None => run(),
-        })
+        })?;
+        let report = Arc::new(report);
+        if let Some(slot) = &self.report {
+            let _ = slot.set(report.clone());
+        }
+        Ok((result, report))
     }
 }
 
@@ -173,8 +185,9 @@ impl Request {
     ///
     /// Every algebra and scheduling call inside shares this request, including
     /// operators. With a context the operation runs on a thread of its pool, and
-    /// a signal such as Ctrl-C cancels the request. Without one it runs on this
-    /// thread, where a signal waits for the end of the current call. `rank`,
+    /// a signal such as Ctrl-C cancels the request. The operation then stops at its
+    /// next call into Icosa. Without a context it runs on this thread, where a
+    /// signal waits for the end of the current call. `rank`,
     /// `Case.solve` and `Problem.explain` start their own requests, so call them
     /// outside.
     /// An exception raised by the operation propagates unchanged. A normal
@@ -199,7 +212,7 @@ impl Request {
                 report.detail = Some(detail);
             }
             if report.solver.is_some() {
-                let _ = slot.set(report);
+                let _ = slot.set(Arc::new(report));
             }
             finished
         };

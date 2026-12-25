@@ -2,6 +2,7 @@ from fractions import Fraction
 import unittest
 
 from icosa import Accesses, Bound, Edit, QuasiFold, QuasiPolynomial as Q, Relation, Rewrite, Set
+from icosa import Problem, Schedule, Violation
 
 
 class GuardedArithmetic(unittest.TestCase):
@@ -66,3 +67,27 @@ class CheckedRewrites(unittest.TestCase):
             tree.rewrite([Rewrite.branch([], False), Rewrite.reorder([], [0, 0])])
         self.assertEqual(tree.schedule.groups()[0].branch, "set")
         self.assertTrue(tree.schedule.order().is_empty())
+
+    def test_bound_schedules_repeat_reads_and_insert_instances(self):
+        problem = Problem.parse("domain={W[];R[]}")
+        old = Schedule.from_map(problem, Relation("{W[]->[0];R[]->[1]}"))
+        writes, reads = Relation("{W[]->M[]}"), Relation("{R[]->M[]}")
+        access = Accesses(must_writes=writes, reads=reads)
+        bound = Bound(old, access.analyze(problem.domain, old.times))
+        twice = Relation("{W[]->W[];C[i]->R[]:0<=i<2}")
+        copies = Schedule.from_map(
+            Problem(twice.domain(), []), Relation("{W[]->[0];C[i]->[i+1]:0<=i<2}")
+        )
+        repeated = Accesses(
+            must_writes=twice.then(writes), reads=twice.then(reads)
+        ).analyze(twice.domain(), copies.times)
+        expanded = bound.expand(copies, twice, repeated)
+        needed = Relation("{W[]->C[i]:0<=i<2}")
+        self.assertTrue(expanded.schedule.guarantees(needed))
+        # The file keeps the orders of the facts as rules.
+        saved = Schedule.from_json(expanded.schedule.to_json())
+        self.assertTrue(needed <= Relation.union_all([rule.pairs for rule in saved.problem.rules]))
+        reverse = Relation("{W[]->[0];C[i]->[-1-i]:0<=i<2}")
+        early = Schedule.from_map(Problem(twice.domain(), []), reverse)
+        with self.assertRaises(Violation):
+            bound.expand(early, twice, repeated)

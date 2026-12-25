@@ -18,7 +18,7 @@ use planning::memory::Memory;
 #[cfg(not(target_arch = "wasm32"))]
 use pyo3::types::PyBytes;
 use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
+    exceptions::PyValueError,
     prelude::*,
     types::{PyDict, PyTuple},
 };
@@ -29,7 +29,7 @@ fn error(e: draw::Error) -> PyErr {
         draw::Error::Engine(e) => crate::error(e),
         draw::Error::Invalid(reason) => PyValueError::new_err(reason),
         draw::Error::Io(e) => e.into(),
-        draw::Error::Export(reason) => PyRuntimeError::new_err(reason),
+        draw::Error::Export(reason) => crate::diagnostics::Error::new_err(reason),
     }
 }
 
@@ -144,25 +144,26 @@ fn sweep(input: &Bound<'_, PyDict>) -> PyResult<(String, Vec<rs::Int>)> {
 
 pub(crate) fn render(
     py: Python<'_>,
-    mut params: rs::Values,
+    params: rs::Values,
     frames: Option<Sweep<'_>>,
     limit: usize,
-    draw: impl Fn(&rs::Values) -> draw::Result<draw::Figure> + Send,
+    draw: impl Fn(&rs::Values) -> draw::Result<draw::Figure> + Send + Sync,
 ) -> PyResult<Figure> {
     if !(1..=512).contains(&limit) {
         return Err(PyValueError::new_err("limit must be between 1 and 512"));
     }
     let frames = frames.as_ref().map(sweep).transpose()?;
     let interactive = frames.is_some();
-    let build = move || {
-        let Some((parameter, steps)) = frames else { return draw(&params) };
-        let name = rs::Name::text(&parameter);
+    let build = || {
+        let Some((parameter, steps)) = &frames else { return draw(&params) };
+        let name = rs::Name::text(parameter);
         if params.contains_key(&name) {
             return Err(draw::Error::Invalid(format!(
                 "{parameter} supplied in both params and sweep"
             )));
         }
-        draw::Figure::sweep(&parameter, &steps, |step| {
+        let mut params = params.clone();
+        draw::Figure::sweep(parameter, steps, |step| {
             params.insert(name, step.clone());
             draw(&params)
         })

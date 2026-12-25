@@ -507,11 +507,10 @@ fn term((coefficient, factors): (&rs::Rational, &[(rs::Affine, rs::Int)])) -> Te
 fn evaluate_many(
     py: Python<'_>,
     inputs: Vec<Values>,
-    evaluate: impl Fn(&rs::Values) -> rs::Result<rs::Int> + Send,
+    evaluate: impl Fn(&rs::Values) -> rs::Result<rs::Int> + Send + Sync,
 ) -> PyResult<Vec<Int>> {
-    searching(py, move || {
-        inputs.into_iter().map(|params| evaluate(&values(Some(params))).map(|n| big(&n))).collect()
-    })
+    let inputs: Vec<_> = inputs.into_iter().map(|params| values(Some(params))).collect();
+    searching(py, || inputs.iter().map(|params| evaluate(params).map(|n| big(&n))).collect())
 }
 
 #[pymethods]
@@ -553,7 +552,8 @@ impl PiecewisePolynomial {
     /// The bindings where the sum exceeds the threshold.
     #[pyo3(signature=(limit, *, budget=None))]
     fn above(&self, py: Python<'_>, limit: Int, budget: Option<usize>) -> PyResult<Set> {
-        searching(py, || within(budget, || self.inner.above(&rs::Int::from(limit)))).map(Set)
+        let limit = rs::Int::from(limit);
+        searching(py, || within(budget, || self.inner.above(&limit))).map(Set)
     }
 
     /// Each piece is a guard and rational terms. Each factor is
@@ -703,7 +703,7 @@ algebra!(
     },
     /// Compose in traversal order: this relation, then `next`.
     fn then(&self, py: Python<'_>, next: &Self) -> PyResult<Self> {
-        detached(py, || self.0.then(&next.0)).map(Self)
+        searching(py, || self.0.then(&next.0)).map(Self)
     },
     /// The same as `reverse()`.
     #[getter]
@@ -732,7 +732,7 @@ algebra!(
     },
     /// Compute independent images in input order.
     fn image_many(&self, py: Python<'_>, sources: Vec<Py<Set>>) -> PyResult<Vec<Set>> {
-        detached(py, || {
+        searching(py, || {
             sources.iter().map(|source| self.0.image(&source.get().0).map(Set)).collect()
         })
     },
@@ -758,11 +758,11 @@ algebra!(
     },
     /// Keep the least target of each source. Raises Unbounded without one.
     fn lex_min(&self, py: Python<'_>) -> PyResult<Self> {
-        detached(py, || self.0.lex_min()).map(|p| Self(p.into_graph()))
+        searching(py, || self.0.lex_min()).map(|p| Self(p.into_graph()))
     },
     /// Keep the greatest target of each source. Raises Unbounded without one.
     fn lex_max(&self, py: Python<'_>) -> PyResult<Self> {
-        detached(py, || self.0.lex_max()).map(|p| Self(p.into_graph()))
+        searching(py, || self.0.lex_max()).map(|p| Self(p.into_graph()))
     },
     /// True if each source has at most one target.
     fn is_single_valued(&self, py: Python<'_>) -> PyResult<bool> {
@@ -774,7 +774,7 @@ algebra!(
     },
     /// Compose the relation with itself `steps` times.
     fn power(&self, py: Python<'_>, steps: usize) -> PyResult<Self> {
-        detached(py, || self.0.power(steps)).map(Self)
+        searching(py, || self.0.power(steps)).map(Self)
     },
     /// Reach over one or more steps. Without a proof within `budget`, a superset.
     #[pyo3(signature=(*,budget=4096))]
