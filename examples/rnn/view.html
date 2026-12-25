@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Icosa · Scheduling a two-layer RNN</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #071820;
+  --panel: #0c222d;
+  --ink: #eff8fa;
+  --dim: #abbdc5;
+  --line: #2a424c;
+  --mint: #58dfc3;
+  --gold: #ffcb78;
+  font: 16px/1.45 Inter, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+main { width: min(1056px, 94%); margin: 22px auto 40px }
+h1,h2,p { margin: 0 }
+h1 { font-size: clamp(20px, 2.7vw, 29px); letter-spacing: -.03em; font-weight: 630 }
+h2 { font-size: 17px; font-weight: 600 }
+header, .row, .weights, .controls, .track, .chips, footer { display: flex; align-items: center }
+header, .row, .controls, footer { justify-content: space-between; gap: 12px }
+header { margin: 0 2px 20px; flex-wrap: wrap }
+header svg { width: 124px; height: auto }
+header div { display: flex; align-items: center; gap: 16px }
+header small { color: var(--dim) }
+a,summary { color: var(--mint); text-underline-offset: .22em }
+section { border: 1px solid var(--line); background: var(--panel); border-radius: 16px; overflow: hidden }
+.top, .panes { display: grid; grid-template-columns: 1.63fr 1fr }
+.top { background: #102b37; align-items: center; border-bottom: 1px solid var(--line) }
+.top > div, article, aside, .transport { padding: 21px 26px }
+.top p, footer { color: var(--dim) }
+.top p { margin-top: 5px }
+#states span { flex-shrink: 0 }
+.weights { justify-content: space-between; gap: 16px }
+.weights label { font-size: 20px; min-width: 90px; white-space: nowrap }
+output { color: var(--mint); font-weight: 670 }
+.price { flex: 1; max-width: 260px; position: relative; padding-top: 5px }
+input { width: 100%; margin: 0; cursor: pointer; accent-color: var(--mint); height: 23px; display: block }
+.ticks { display: flex; justify-content: space-between; color: var(--dim); font-size: 14px }
+.ticks span { width: 18px; text-align: center }
+article, aside { min-width: 0 }
+aside { border-left: 1px solid var(--line) }
+#graph, #plot { display: block; width: 100%; overflow: visible }
+#graph { margin: 12px 0 17px }
+#plot { margin: 3px 0 0 }
+svg text { font-family: inherit; fill: var(--dim) }
+.metrics { display: flex; justify-content: space-between; gap: 10px; margin-top: 10px }
+.metrics div { display: grid; gap: 1px }
+.metrics b { font-size: clamp(23px,3vw,31px); font-weight: 600; line-height: 1.2; letter-spacing: -.03em }
+.metrics span { color: var(--dim); font-size: 15px }
+.metrics div:last-child { text-align: right }
+#peak { color: var(--mint) }
+#copies { color: var(--gold) }
+.chips { gap: 6px; justify-content: flex-end; flex-wrap: wrap }
+.chips b { font-weight: 550; background: var(--bg); border: 1px solid var(--line); padding: 5px 12px; border-radius: 6px; min-width: 92px; text-align: center }
+.buffer { padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 12px }
+#states { display: flex; gap: 4px }
+#states span { width: 26px; border-radius: 4px; background: var(--line); color: var(--dim); text-align: center; font-size: 14px; line-height: 28px }
+#states .live { background: var(--mint); color: var(--bg); font-weight: 700 }
+#status { font-size: 15px; color: var(--dim) }
+.transport { border-top: 1px solid var(--line); padding-top: 15px; padding-bottom: 17px }
+button { font: inherit; color: var(--ink); background: transparent; cursor: pointer; border: 0; border-radius: 6px }
+button:hover { background: var(--line) }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid white; outline-offset: 3px }
+.track { gap: 6px; margin-top: 12px }
+.track button { flex: 1; font-weight: 650; color: var(--bg); background: var(--paint); position: relative; height: 40px; font-size: 18px; padding: 0 }
+.track button[aria-current] { outline: 2px solid white; outline-offset: 2px }
+.track button.future { background: color-mix(in srgb,var(--paint) 16%,var(--panel)); color: var(--paint) }
+.track button:hover { filter: brightness(1.2) }
+@media (prefers-reduced-motion:no-preference) {
+  .track button { transition: background-color .18s, color .18s }
+  .pulse { animation: pulse .4s ease-out }
+  @keyframes pulse { from { stroke-width: 6; opacity: .4 } }
+}
+#play { min-width: 96px; justify-content: center; font-weight: 600; display: inline-flex; gap: 9px; align-items: center; padding: 6px 12px; background: var(--line) }
+#play:hover { background: #39525c }
+.controls > div { display: flex; align-items: center; gap: 16px }
+.controls small { color: var(--dim); font-size: 15px }
+footer { border-top: 1px solid var(--line); padding: 14px 26px; flex-wrap: wrap; font-size: 15px }
+footer strong { color: var(--mint); font-weight: 550 }
+code,pre { font-family: "DejaVu Sans Mono", monospace; font-size: .92em }
+details { margin: 20px 2px }
+summary { cursor: pointer; width: fit-content }
+details p { margin: 14px 0; max-width: 80ch; color: var(--dim) }
+pre { background: var(--panel); padding: 14px; border-radius: 8px; overflow-x: auto }
+@media(max-width:900px){
+  main { width: 96% }
+  .top, .panes { grid-template-columns: 1.43fr 1fr }
+  .top > div, article, aside, .transport, footer { padding: 16px }
+  .buffer .row { font-size: 15px }
+  .metrics span { font-size: 13px }
+  .track button { font-size: 16px }
+  #states span { width: 20px }
+}
+@media(max-width:710px){
+  main { width: calc(100% - 24px); margin-top: 14px }
+  header { gap: 6px; margin-bottom: 12px }
+  header div { gap: 10px }
+  header svg { width: 92px }
+  h1 { font-size: 20px }
+  .top, .panes { display: block }
+  .top > div, article, aside, .transport, footer { padding: 14px }
+  .top .weights { padding-top: 0 }
+  aside { border: 0; border-top: 1px solid var(--line) }
+  #graph { margin: 10px 0 }
+  .track { display: grid; grid-template-columns: repeat(6,1fr); gap: 9px }
+  .track button { height: 34px }
+  .controls > div { gap: 8px }
+  .controls { flex-wrap: wrap }
+  #play { min-width: 78px; padding: 6px }
+  .controls h2 { font-size: 15px }
+  #status { font-size: 14px }
+  .controls small, footer { font-size: 14px }
+  .top p, .buffer .row { font-size: 14px }
+  .top h2 { font-size: 16px }
+  .chips { gap: 3px }
+  .chips b { min-width: 68px; padding: 5px 7px }
+  .buffer .row { flex-wrap: wrap; gap: 6px }
+  .panes { display: contents }
+  section { display: flex; flex-direction: column }
+  aside { order: 1 }
+  footer { order: 2 }
+  #plot { max-width: 400px; margin: auto }
+}
+@media(max-width:365px){
+  .controls h2 { display:none }
+  .buffer .row { font-size:13px }
+  #states span { width:17px }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><!--LOGO--><small id="version"></small></div>
+  <a href="https://github.com/PSilvestre/icosa">GitHub ↗</a>
+</header>
+<section aria-label="RNN demonstration">
+  <div class="top">
+    <div>
+      <h1>Scheduling a two-layer RNN</h1>
+      <p>Minimize peak state bytes + λ × weight bytes copied</p>
+    </div>
+    <div class="weights">
+      <label for="price">λ = <output id="lambda"></output></label>
+      <div class="price">
+        <input id="price" type="range" min="0" max="2" step="0.25" value="1" aria-label="Cost per weight byte copied">
+        <div class="ticks" aria-hidden="true"><span>0</span><span>½</span><span>1</span><span>1½</span><span>2</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="panes">
+    <article>
+      <div class="row"><h2>Dependencies</h2><span id="status"></span></div>
+      <svg id="graph" role="img" aria-label="Each layer depends on its previous time step. Layer B also reads layer A at the same time step." viewBox="0 0 570 182"></svg>
+      <div class="buffer">
+        <div class="row"><span>Weight buffer · one layer</span><div class="chips"><b id="bank"></b></div></div>
+        <div class="row"><span>Live A states · <span id="live"></span></span><div id="states"></div></div>
+      </div>
+    </article>
+    <aside>
+      <h2>Trade-off across all orders</h2>
+      <div class="metrics" aria-live="polite">
+        <div><b id="peak"></b><span>Peak layer A state</span></div>
+        <div><b id="copies"></b><span>Weight loads</span></div>
+      </div>
+      <svg id="plot" role="img" aria-label="Weight loads versus peak first-layer state in KiB. Smaller values are better on both axes." viewBox="0 0 338 216"></svg>
+    </aside>
+  </div>
+  <div class="transport">
+    <div class="controls">
+      <div><button id="play" type="button">▶ Play</button><h2>Execution order</h2></div>
+      <small id="counter"></small>
+    </div>
+    <div class="track" role="group" aria-label="Select a call in the execution order"></div>
+  </div>
+  <footer>
+    <code id="call"></code>
+    <strong id="check"></strong>
+  </footer>
+</section>
+<details>
+  <summary>How the demo works</summary>
+  <p>Follow the arrows. Each call updates one layer for a batch of 256 sequences. Each layer has 128 hidden units. Layer A keeps each state until its last reader finishes. Layer B reads it at the same time step. Layer A also reads it at the next step, if one exists. The display includes the current call’s inputs and output.</p>
+  <p>One buffer holds one layer’s weights. The first call and each layer switch copy 128 KiB into it. Each live layer A state also costs 128 KiB. The peak excludes weights, layer B, inputs, outputs and temporary arithmetic. These are storage counts for this model.</p>
+  <p>The Python runner supplies all legal serial orders to Icosa. It counts a reload when any other call falls between two successive calls to the same layer. It executes each order in NumPy, compares output bytes with a layer-by-layer reference and checks every score against the observed counts. This page replays the results offline. Increasing λ makes weight copies more expensive. At λ = 0, only peak state matters, so orders with different load counts can tie. Icosa picks the first minimum in the supplied order.</p>
+  <pre><code id="source"></code></pre>
+  <p>The plot shows distinct cost pairs. Each point on the line trades fewer weight loads for more live state or vice versa. The highlighted point is Icosa’s winner for this price.</p>
+</details>
+</main>
+<script>
+const report = /*REPORT*/;
+const $ = id => document.getElementById(id);
+const price = $('price');
+const track = document.querySelector('.track');
+const mint = '#58dfc3', gold = '#ffcb78';
+const color = layer => layer === 'A' ? mint : gold;
+const name = layer => 'Layer ' + layer;
+let plan, calls, timer;
+let step = 3;
+
+function point([loads, bytes]) {
+  return [52 + (loads - 2) * 26, 169 - (bytes / 1024 - 256) * 0.255];
+}
+
+function plot() {
+  const frontier = report.points.filter(([x, y], i, points) =>
+    !points.some(([u, v], j) => i !== j && u <= x && v <= y));
+  let svg = '<g font-size="14">';
+  for (let k = 256; k <= 768; k += 128) {
+    const [, y] = point([0, k * 1024]);
+    svg += `<path d="M47 ${y}H322" stroke="#304953"/>
+      <text x="36" y="${y + 5}" text-anchor="end">${k}</text>`;
+  }
+  for (let i = 2; i <= 12; i += 2) {
+    svg += `<text x="${point([i, 0])[0]}" y="191" text-anchor="middle">${i}</text>`;
+  }
+  svg += `<text x="3" y="18">KiB</text><text x="182" y="213" text-anchor="middle">Weight loads</text></g>
+    <polyline points="${frontier.map(point).join(' ')}" fill="none" stroke="${mint}" stroke-width="2"/>`;
+  for (const pair of report.points) {
+    const [x, y] = point(pair);
+    const selected = pair[0] === plan.loads && pair[1] === plan.peak;
+    const fill = frontier.includes(pair) ? mint : '#738d99';
+    if (selected) svg += `<circle cx="${x}" cy="${y}" r="11" stroke="${gold}" stroke-width="2" fill="none"/>`;
+    svg += `<circle cx="${x}" cy="${y}" r="${selected ? 6 : 4.5}" fill="${selected ? gold : fill}">
+      <title>${pair[0]} loads, ${pair[1]/1024} KiB</title></circle>`;
+  }
+  $('plot').innerHTML = svg;
+}
+
+function graph() {
+  let svg = '<g font-size="20" text-anchor="middle">';
+  for (const [layer, y] of [['A', 50], ['B', 137]]) {
+    const paint = color(layer);
+    svg += `<text x="0" y="${y+7}" text-anchor="start" style="fill:${paint}" font-weight="600">${name(layer)}</text>`;
+    for (let i = 0; i < 6; i++) {
+      const x = 119 + i*84;
+      const call = calls.indexOf(layer + (i+1));
+      const active = step === call;
+      const done = step >= call;
+      const stroke = active ? 'white' : done ? paint : '#486471';
+      if (i) svg += arrow(x-60, y, 0, stroke);
+      if (layer === 'B') svg += arrow(x, 75, 90, stroke);
+      if (active) svg += `<circle class="pulse" cx="${x}" cy="${y}" r="30" fill="none" stroke="white" stroke-width="2"/>`;
+      svg += `<circle cx="${x}" cy="${y}" r="23" stroke="${stroke}" stroke-width="2" fill="${done ? paint : '#0c222d'}"/>
+        <text x="${x}" y="${y+8}" font-size="23" font-weight="650" style="fill:${done ? '#071820' : '#b4c6ce'}">${i+1}</text>`;
+    }
+  }
+  $('graph').innerHTML = svg + '</g>';
+}
+
+function arrow(x, y, angle, stroke) {
+  return `<path d="M1 0 H27 M20 -6 L27 0 L20 6" transform="translate(${x} ${y}) rotate(${angle})" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round" fill="none"/>`;
+}
+
+function seek(index) {
+  step = index;
+  const layer = plan.order[step];
+  const {live, loads} = plan.trace[step];
+  $('counter').textContent = `Call ${step+1} of ${calls.length}`;
+  $('status').textContent = `${name(layer)} · Step ${calls[step][1]}`;
+  $('bank').textContent = `${name(layer)} · Load ${loads}`;
+  $('bank').style.color = color(layer);
+  $('live').textContent = (live.length * report.stateBytes / 1024) + ' KiB';
+  $('states').innerHTML = Array.from({length: 6}, (_, i) =>
+    live.includes(i) ? `<span class="live">${i+1}</span>` : '<span>·</span>').join('');
+  for (const [i, button] of Array.from(track.children).entries()) {
+    button.classList.toggle('future', i > step);
+    if (i === step) button.setAttribute('aria-current','step');
+    else button.removeAttribute('aria-current');
+  }
+  graph();
+}
+
+function select() {
+  plan = report.plans.find(p => p.price === price.valueAsNumber);
+  const indices = {A:0, B:0};
+  calls = Array.from(plan.order, s => s + (++indices[s]));
+  $('lambda').textContent = plan.price;
+  price.setAttribute('aria-valuetext', plan.price);
+  $('peak').textContent = plan.peak / 1024 + ' KiB';
+  $('copies').textContent = plan.loads;
+  track.replaceChildren(...calls.map((call, i) => {
+    const button = document.createElement('button');
+    button.style.setProperty('--paint',color(call[0]));
+    button.textContent = call;
+    button.setAttribute('aria-label',`Call ${i+1}, ${name(call[0])}, step ${call[1]}`);
+    button.onclick = () => { pause(); seek(i); };
+    return button;
+  }));
+  plot();
+  seek(step);
+}
+
+function pause() {
+  clearInterval(timer);
+  timer = null;
+  $('play').textContent = '▶ Play';
+}
+
+$('play').onclick = () => {
+  if (timer) { pause(); return; }
+  if (step === calls.length-1) seek(0);
+  $('play').textContent = 'Ⅱ Pause';
+  timer = setInterval(() => {
+    seek(step + 1);
+    if (step === calls.length-1) pause();
+  }, 650);
+};
+$('version').textContent = 'v' + report.version;
+$('check').textContent = `✓ ${report.count} orders ranked · Outputs identical`;
+$('call').textContent = 'icosa.rank(json.dumps(request))';
+$('source').textContent = report.source;
+price.value = report.plans[report.initial].price;
+price.oninput = select;
+select();
+</script>
+</body>
+</html>

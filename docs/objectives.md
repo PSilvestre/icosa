@@ -36,6 +36,42 @@ report = json.loads(icosa.rank(path.read_text()))
 assert report["winner"] == "overlap"
 ```
 
+## Schedule a two-layer RNN
+
+Run `just rnn` and open the printed file URL. The [Python runner](../examples/rnn/demo.py)
+enumerates every legal serial order of six steps in two layers. Each layer
+reads its previous state. Layer B also reads layer A at the same step.
+So A can run ahead, but each state stays live through the last call that
+reads it. Running B sooner can release that state earlier.
+
+Icosa checks the orders and minimizes **peak live A bytes + λ × weight bytes
+copied**. The first call loads one layer’s weights into the only weight buffer.
+Each layer switch reloads it. To count reloads, the runner uses the work `w`
+between consecutive calls of the same layer. The expression
+`w - max(0, w - 1)` counts one reload whenever at least one call intervenes.
+
+| λ | Winning order | Peak live A state | Weight loads |
+|---|---|---:|---:|
+| 0.25 | `AABB AABB AABB` | 256 KiB | 6 |
+| 1 | `AAABBB AAABBB` | 384 KiB | 4 |
+| 2 | `AAAAAA BBBBBB` | 768 KiB | 2 |
+
+The animation ranks the same orders three ways. The first objective
+minimizes peak state and breaks ties with fewer copies. The second minimizes
+copies alone. The third gives each byte of state and copying equal weight.
+The viewer lets you vary that weight with λ.
+
+These results use Icosa 0.22.2 (commit `9bb604e`) on 2026-12-25. Reproduce all nine prices
+with `just rnn`. Each load copies 128 KiB. At λ = 1, moving from six loads
+to four saves 256 KiB of copying for 128 KiB of extra state. Removing the
+last two switches costs another 384 KiB of state, so four loads win.
+The score excludes other buffers and makes no prediction about runtime.
+
+The runner executes each order in NumPy, checks the outputs and compares
+Icosa’s scores with the observed live states and copies. The offline viewer
+replays those results. To refresh the README images, run
+`just rnn-preview --write` after `just rnn` with Chrome and FFmpeg installed.
+
 ## Improve one schedule
 
 Start with [two separate loops](../planning/tests/data/objectives/fusion.json).

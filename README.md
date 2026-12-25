@@ -19,32 +19,22 @@ parallel loops and generate Rust. Optional backends emit
 [C loops](backends/c) and [CUDA kernels](backends/cuda) for selected operations.
 Icosa needs no external solver.
 
+**One network, different schedules.** Running layer B sooner frees layer A’s
+states earlier. Each switch reloads weights. Change the
+[objective](docs/objectives.md#schedule-a-two-layer-rnn) and Icosa picks a
+different order for the same computation.
+
 <p align="center">
-  <a href="docs/demo.mp4"><picture>
-    <source media="(max-width: 600px)" srcset="docs/demo-compact.png">
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo.png">
-    <img src="docs/demo.webp" width="800" alt="Each dot is one loop iteration. Mapping (i, j) to step j minus i groups 36 iterations into eight waves.">
-  </picture></a><br>
-  <sub><a href="docs/demo.mp4">Watch (7:01)</a> · <a href="docs/slides.pdf">Slides</a> · <a href="docs/demo.index.txt">Transcript</a> · <a href="docs/demo.srt">Captions</a> · <a href="examples/wavefront.poly">Input</a> · <a href="examples/wavefront.rs">Rust example</a><br>The timings in the video are from Icosa v0.8.</sub>
+  <a href="examples/rnn/demo.py"><picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/rnn.png">
+    <img src="docs/rnn.webp" width="844" alt="All 132 schedules produce identical outputs. Pairs minimise peak state, one layer switch minimises weight loads, and groups of three minimise the sum of peak state and bytes copied.">
+  </picture></a>
 </p>
 
-**Which iterations can run together?** Each dot represents one loop iteration.
-Suppose `S[i, j]` stores the largest value from position `i` through `j`.
-To compute `S[2, 5]`, take the larger of `S[3, 5]` and `S[2, 4]`. Each read
-comes from the previous wave, so all iterations on the gold diagonal can
-run in parallel.
-
-Run the [wavefront example](examples/wavefront.rs) from the repository root with [just](https://just.systems).
-
-```sh
-just demo 8         # Show which intervals can run together
-just demo 1000000   # Count 500,000,500,000 intervals without listing them
-just demo --rust    # Print the generated loop nest
-```
-
-Without just, run `cargo run --locked --example wavefront -- 8`.
-
-You can also [derive the arrows from reads and writes](docs/accesses.md).
+Run `just rnn` with [just](https://just.systems) and [uv](https://docs.astral.sh/uv/)
+to reproduce the demo and explore the schedules locally.
+The [Python example](examples/rnn/demo.py) checks every output byte for byte
+with NumPy. Results use Icosa 0.22.2 (commit `9bb604e`) on 2026-12-25.
 
 ## Quick start
 
@@ -87,8 +77,35 @@ from all eight iterations. Each distinct target counts once.
 
 ### Find a parallel execution order
 
-Dependencies point the other way, from earlier to later. The last rule of
-the interval example asks Icosa to align intervals of equal length.
+<p align="center">
+  <a href="docs/demo.mp4"><picture>
+    <source media="(max-width: 600px)" srcset="docs/demo-compact.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo.png">
+    <img src="docs/demo.webp" width="800" alt="Each dot is one loop iteration. Mapping (i, j) to step j minus i groups 36 iterations into eight waves.">
+  </picture></a><br>
+  <sub><a href="docs/demo.mp4">Watch (7:01)</a> · <a href="docs/slides.pdf">Slides</a> · <a href="docs/demo.index.txt">Transcript</a> · <a href="docs/demo.srt">Captions</a> · <a href="examples/wavefront.poly">Input</a> · <a href="examples/wavefront.rs">Rust example</a><br>The timings in the video are from Icosa v0.8.</sub>
+</p>
+
+**Which iterations can run together?** Each dot represents one loop iteration.
+Suppose `S[i, j]` stores the largest value from position `i` through `j`.
+To compute `S[2, 5]`, take the larger of `S[3, 5]` and `S[2, 4]`. Each read
+comes from the previous wave, so all iterations on the gold diagonal can
+run in parallel.
+
+Run the [wavefront example](examples/wavefront.rs) from the repository root with [just](https://just.systems).
+
+```sh
+just demo 8         # Show which intervals can run together
+just demo 1000000   # Count 500,000,500,000 intervals without listing them
+just demo --rust    # Print the generated loop nest
+```
+
+Without just, run `cargo run --locked --example wavefront -- 8`.
+
+You can also [derive the arrows from reads and writes](docs/accesses.md).
+
+In the Rust example, dependencies point from earlier to later. The last
+rule asks Icosa to align intervals of equal length.
 
 ```rust
 use icosa::{Problem, Solver};

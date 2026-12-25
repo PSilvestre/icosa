@@ -97,6 +97,14 @@ run *args:
 demo size="8":
     @cargo run --quiet --locked --example wavefront -- {{quote(size)}}
 
+# Check the RNN schedules and export a self-contained viewer. Try just rnn --weight 2.
+rnn *args:
+    @{{quick}} CARGO_TARGET_DIR="$PWD/target/python" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --no-project --python 3.13 --with ./python --with numpy==2.5.5 python -B examples/rnn/demo.py "$@"
+
+# Check the RNN viewer and animation after just rnn. Add --write to refresh the README.
+rnn-preview *args:
+    @uv run --no-project --python 3.13 --with playwright==1.66.1 python -B tools/rnn_preview.py "$@"
+
 # Compare the two-batch schedules under a memory cap in bytes.
 batches cap="15":
     @python3 -B tools/batches.py {{quote(cap)}}
@@ -118,8 +126,8 @@ ci: verify serial diagnostics
 # The CI job that needs clang++, ISL with its headers and LLVM.
 ci-native: (differential "--cases" "128") bench-check adapter-test
 
-# The CI job that needs uv and clang++.
-ci-python: python-test cuda-compile (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering course-test
+# The CI job that needs uv, clang++ and Chrome.
+ci-python: python-test rnn rnn-preview cuda-compile (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering course-test
 
 # The CI job that builds the browser wheel.
 ci-web: course-wheel
