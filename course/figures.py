@@ -11,7 +11,17 @@ _STYLE = f"<style data-figures>{(_ASSETS / 'figures.css').read_text()}</style>"
 _PLAYER = (_ASSETS / "player.js").read_text()
 
 
-def study(title, body, caption="", answer="", *, problem=False, step=None, frames=None):
+def study(
+    title,
+    body,
+    caption="",
+    answer="",
+    *,
+    problem=False,
+    step=None,
+    frames=None,
+    rounds=None,
+):
     """Render the computed case. A playback frame contains markup, caption and answer."""
     heading = f'<div class="question">{title}</div>'
     verdict = "explain wrong" if problem else "explain"
@@ -25,29 +35,25 @@ def study(title, body, caption="", answer="", *, problem=False, step=None, frame
             )
         )
 
-    if frames is None:
+    if frames is None and rounds is None:
         return mo.Html(
             f'{_STYLE}<div class="ic-figure">{heading}{content(body, caption, answer)}</div>'
         )
 
-    last = len(frames) - 1
-    if step is None or not 0 <= step <= last:
-        raise ValueError("Choose an existing frame for the reading edition")
-    views = "".join(
-        f'<div data-frame="{i}"{"" if i == step else " hidden"}>{content(*frame)}</div>'
-        for i, frame in enumerate(frames)
-    )
+    if frames is not None:
+        if step is None or not 0 <= step < len(frames):
+            raise ValueError("Choose an existing frame for the reading edition")
+        views = "".join(
+            f'<div data-frame="{i}"{"" if i == step else " hidden"}>{content(*frame)}</div>'
+            for i, frame in enumerate(frames)
+        )
+    else:
+        views = content(body, caption, answer)
+    timing = f' data-rounds="{rounds}"' if rounds else ""
     return mo.iframe(
         f"""<!doctype html><html lang="en"><style>body{{margin:0}}</style>{_STYLE}
-        <div class="ic-figure">
-        {heading}
-        <div class="playback">
-        <button data-play>Play</button>
-        <button data-back aria-label="Previous step">−</button>
-        <input aria-label="Step" type="range" min="0" max="{last}" value="{step}">
-        <button data-next aria-label="Next step">+</button>
-        <output aria-live="polite">Step {step} / {last}</output>
-        </div>{views}</div><script>{_PLAYER}</script></html>""",
+        <div class="ic-figure"{timing}>{heading}{views}</div>
+        <script>{_PLAYER}</script></html>""",
         height="490px",
     )
 

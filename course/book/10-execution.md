@@ -86,21 +86,23 @@ Two complete blocks cover ten elements. None are idle. That arithmetic alone can
 
 ## 26 · Pad a row to avoid bank conflicts
 
-Try row pitches four, five and six with four banks. Write down each address modulo four. Compare the busiest bank with the number of requests. Which number determines the service time in this model?
+Compare all three layouts, then add pitch seven. Predict which banks will serve the four reads before running the code.
 
 ```python
-pitch = 5
 column = ic.Set("{ Cell[i,0]:0<=i<4 }")
-word = ic.Relation(f"{{ Cell[i,j]->Word[{pitch}i+j] }}")
 bank = ic.Relation("{ Word[w]->Bank[w%4] }")
-where = word.then(bank).restrict(column)
-print(where.range().count(), "banks used")
-show(where.plot())
+print("pitch  banks in row order  rounds")
+for pitch in (4, 5, 6):
+    word = ic.Relation(f"{{ Cell[i,j]->Word[{pitch}i+j] }}")
+    where = word.then(bank).restrict(column)
+    banks = [b for _, (_, [b]) in sorted(where.pairs())]
+    rounds = max(banks.count(b) for b in banks)
+    print(f"{pitch:>5}  {str(banks):<18}  {rounds}")
 ```
 
-### What happens with pitch six?
+### How can pitch seven match pitch five?
 
-The residues alternate between 0 and 2. Two distinct words land in each occupied bank, so this model needs two service steps.
+Words 0, 7, 14 and 21 use banks 0, 3, 2 and 1. The bank order reverses, yet each bank still serves just one word. Pitch five gets the same service time with two fewer padding words per row.
 
 ## 27 · Find the halo of a shard
 

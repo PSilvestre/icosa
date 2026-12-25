@@ -5,6 +5,62 @@ from collections import Counter
 import figures as f
 
 
+def _bank_panel(pitch, requests):
+    queues = [[] for _ in range(4)]
+    for address, bank in requests:
+        queues[bank].append(address)
+    rounds = max(map(len, queues))
+
+    def word(address, bank):
+        served = queues[bank].index(address) + 1
+        style = "done" if served == 1 else "bad"
+        return f'<td data-round="{served}" class="{style}">{address}</td>'
+
+    memory = []
+    for address, bank in requests:
+        cells = word(address, bank)
+        for offset in range(1, pitch):
+            cells += f.td(address + offset, "off" if offset >= 4 else "")
+        memory.append(f.row(cells))
+    service = []
+    for r in range(4):
+        cells = f.th(f"R{r + 1}")
+        for bank, queue in enumerate(queues):
+            cells += word(queue[r], bank) if r < len(queue) else f.td("", "idle")
+        service.append(f.row(cells))
+    count = "1 round" if rounds == 1 else f"{rounds} rounds"
+    return (
+        '<div class="bank-case">'
+        f'<h3>Pitch {pitch}<span class="{"done" if rounds == 1 else "bad"}">{count}</span></h3>'
+        "<div>Word addresses"
+        + f.table(f"Pitch {pitch} in words", None, "".join(memory), "addresses")
+        + "</div><div>Service by bank"
+        + f.table(
+            f"Pitch {pitch} by round and bank",
+            ["", "B0", "B1", "B2", "B3"],
+            "".join(service),
+            "service",
+        )
+        + "</div></div>"
+    )
+
+
+def banks(layouts, selected):
+    """Match the first word of each row to its service round in each layout."""
+    panels = "".join(_bank_panel(pitch, items) for pitch, items in layouts.items())
+    sequence = [b for _, b in layouts[selected]]
+    return f.study(
+        "Same four reads. How many rounds?",
+        f'<div class="bank-cases">{panels}</div>'
+        + f.key(("First round", "done"), ("Extra rounds", "bad"), ("Padding", "off")),
+        "Read the first column down. Each boxed address appears again in its bank "
+        "column (B0–B3). Each row R1–R4 is one round. Lower addresses go first.",
+        f"Pitch {selected} sends the four reads to banks <b>{', '.join(map(str, sequence))}</b>. "
+        "The busiest bank sets the time.",
+        rounds=len(sequence),
+    )
+
+
 def frontier(costs, limit, *, across, up, selected=None):
     """Compare widths by work and space on fixed axes."""
     work, xs = across

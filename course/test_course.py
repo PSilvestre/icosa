@@ -125,6 +125,19 @@ class Course(unittest.TestCase):
                         [v.text for v in doc.select("td.focus")], ["−3", "−2", "−1"]
                     )
                     self.assertIn("pixel 0", doc.select_one(".note").text)
+                if chapter["slug"] == "layouts":
+                    self.assertEqual(
+                        [h.text for h in doc.select(".bank-case h3 span")],
+                        ["4 rounds", "1 round", "2 rounds"],
+                    )
+                    self.assertFalse(chapter["result"]["images"])
+                    self.assertEqual(
+                        [
+                            line.split()[-1]
+                            for line in chapter["result"]["text"].splitlines()[1:]
+                        ],
+                        ["4", "1", "2"],
+                    )
                 if chapter["slug"] == "streaming":
                     batch, stream = doc.select("table.stream")
                     self.assertEqual(len(stream.select("td[colspan='2']")), 5)
@@ -190,6 +203,26 @@ class Course(unittest.TestCase):
         self.assertIn(
             "tile 1 and lane 1", display(45, pixel=5).select_one(".note").text
         )
+        for padding in range(4):
+            doc = display(26, control=padding)
+            view = BeautifulSoup(doc.select_one("iframe")["srcdoc"], "html5lib")
+            panels = view.select(".bank-case")
+            self.assertEqual(len(panels), 3)
+            for panel, pitch in zip(panels, (4, 5, max(6, 4 + padding)), strict=True):
+                addresses = panel.select(".addresses [data-round]")
+                self.assertEqual(
+                    [int(c.text) for c in addresses], list(range(0, 4 * pitch, pitch))
+                )
+                self.assertEqual(len(panel.select(".addresses .off")), 4 * (pitch - 4))
+                self.assertEqual(len(panel.select(".service [data-round]")), 4)
+                for cell in addresses:
+                    r = int(cell["data-round"])
+                    b = int(cell.text) % 4
+                    target = panel.select(".service tbody tr")[r - 1].select("td")[b]
+                    self.assertEqual(
+                        (target.text, target["data-round"]), (cell.text, str(r))
+                    )
+
         for left in (True, False):
             doc = display(15, control=4, left=left)
             playback = BeautifulSoup(doc.select_one("iframe")["srcdoc"], "html5lib")

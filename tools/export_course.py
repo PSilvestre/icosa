@@ -65,7 +65,8 @@ def main():
             ]:
                 archive.write(path, path.relative_to(COURSE))
         shutil.copy(wheel, output)
-        shutil.copy(COURSE / "public" / "figures.css", output)
+        for asset in ("figures.css", "player.js"):
+            shutil.copy(COURSE / "public" / asset, output)
         shutil.copy(COURSE / "public" / "farkas.js", output / "farkas.mjs")
         catalog = {"version": version, "wheel": wheel.name, "chapters": render(output)}
         (output / "book.json").write_text(json.dumps(catalog, ensure_ascii=False))

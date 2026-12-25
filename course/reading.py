@@ -27,7 +27,6 @@ def _illustrations(doc):
         contents = _fragment(frame["srcdoc"])
         study = contents.select_one(".ic-figure")
         if study:
-            study.select_one(".playback").decompose()
             for other in study.select("[data-frame][hidden]"):
                 other.decompose()
             frame.replace_with(study)

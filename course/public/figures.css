@@ -84,6 +84,41 @@
   input { flex: 1; min-width: 62px; width: 62px; height: 36px; accent-color: var(--emerald) }
   output { white-space: nowrap; font-size: 14px }
 
+  .bank-cases {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin: 14px auto;
+    max-width: 860px;
+  }
+  .bank-case { display: grid; gap: 8px; align-content: start; color: var(--muted); font-size: 14px }
+  .bank-case h3 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--ink);
+    border-block-start: 2px solid #9dbbb4;
+    padding-top: 6px;
+    margin: 0 !important;
+  }
+  .bank-case h3 span { border-radius: 3px; padding: 2px 6px; font-size: 14px; font-weight: 650 }
+  .bank-case table { margin-top: 4px; border-spacing: 2px; color: var(--ink) }
+  .bank-case :is(td, th) { padding: 4px 0; height: 28px }
+  .bank-case th { font-size: 13px; font-weight: 650 }
+  .bank-case .addresses td { height: 35px }
+  .bank-case .addresses [data-round] { box-shadow: inset 0 0 0 1.5px currentColor; font-weight: 700 }
+  .bank-case .off { color: #536666 }
+  .bank-case .service [data-round] { font-weight: 700 }
+
+  @container lesson (max-width: 610px) {
+    .bank-cases { grid-template-columns: minmax(0, 1fr); max-width: 460px; gap: 12px }
+    .bank-case { grid-template-columns: 1.14fr 1fr; gap: 4px 10px; font-size: 13px }
+    .bank-case h3 { grid-column: 1 / -1 }
+    .bank-case table { border-spacing: 1px; margin-top: 2px }
+    .bank-case :is(td, th) { height: 24px; padding: 2px 0; font-size: 13px }
+    .bank-case .addresses td { height: 30px }
+  }
+
   @container lesson (max-width: 610px) {
     .pair { grid-template-columns: minmax(0,1fr); gap: 16px }
     .pair > div { width: 100%; max-width: 500px; margin: auto }
@@ -106,7 +141,14 @@
   }
 }
 
+@media screen {
+  .ic-figure [data-round].serving { background: var(--ink); color: white; outline: 2px solid var(--ink) }
+  .ic-figure [data-round].pending { background: white; color: var(--muted); outline: 1px dashed #829896; outline-offset: -2px }
+  .ic-figure .playback button:enabled { cursor: pointer }
+}
+
 @media print {
+  .ic-figure .playback { display: none }
   .ic-figure { margin: 9pt 0; padding: 8pt 0; font-size: 10.5pt }
   .ic-figure .question { font-size: 12pt; margin-bottom: 7pt }
   .ic-figure :is(.small, .key, th) { font-size: 10pt }

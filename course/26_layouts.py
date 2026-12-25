@@ -9,10 +9,11 @@ def _():
     import figures as f
     import icosa as ic
     import marimo as mo
+    import systems
     from classroom import Lesson
 
     page = Lesson(26)
-    return f, ic, mo, page
+    return f, ic, mo, page, systems
 
 
 @app.cell
@@ -37,70 +38,46 @@ def _(mo):
     In row-major storage the word address of (i,j) is `pitch*i + j`.
     Dividing this address by four leaves the bank number as the remainder.
 
-    Without padding, the four addresses are 0, 4, 8 and 12. All four
-    threads ask the same bank for different words. Each entry below
-    gives the requested word address. Red marks contention. Find a
-    pitch that gives every bank one request.
+    With no padding, the four addresses are 0, 4, 8 and 12. All four
+    leave remainder zero. Compare the same reads with one and two extra
+    words per row. Which layout lets all four threads read at once?
     """)
 
 
 @app.cell
 def _(mo):
     control = mo.ui.slider(
-        0, 3, value=0, show_value=True, label="Padding words per row"
+        0, 3, value=0, show_value=True, label="Padding to inspect (words per row)"
     )
     mo.as_html(control)
     return (control,)
 
 
 @app.cell
-def _(loads, pitch, placement):
-    from diagrams import trace as _trace
-
-    _requests = {(i, b) for (_, [i, _]), (_, [b]) in placement.pairs()}
-    _conflicts = {(i, b) for i, b in _requests if loads[b] > 1}
-    _busy = {(4, b) for b, count in enumerate(loads) if count > 1}
-    _trace(
-        f"{max(loads)}-way contention" if _busy else "One request per bank",
-        [f"Bank {b}" for b in range(4)],
-        [
-            (f"Row {i}", [i * pitch if (i, b) in _requests else None for b in range(4)])
-            for i in range(4)
-        ]
-        + [("Requests", loads)],
-        focus=_requests - _conflicts,
-        errors=_conflicts | _busy,
-    )
+def _(layouts, pitch, systems):
+    systems.banks(layouts, pitch)
 
 
 @app.cell
 def _(control, f, ic, mo):
-    pitch = 4 + control.value
-    column = ic.Set("{ Cell[i,0] : 0<=i<4 }")
-    address = ic.Relation(f"{{ Cell[i,j] -> Word[{pitch}*i+j] }}")
-    bank = ic.Relation("{ Word[w] -> Bank[w%4] }")
-    placement = address.then(bank).restrict(source=column)
-    mo.show_code(f.inspect_plot(placement.plot(domain=column)), position="above")
-    return address, column, pitch, placement
-
-
-@app.cell
-def _(address, column, ic, mo, pitch, placement):
     from math import gcd
 
-    loads = [placement.T[ic.Set(f"{{Bank[{b}]}}")].count() for b in range(4)]
-    rounds = max(loads)
-    assert address[column].count() == 4
-    assert sum(loads) == 4 and rounds == gcd(pitch, 4)
-    mo.md(f"""
-    Each row advances the address by **{pitch} words**. The preimage of
-    a bank lists the cells competing for it. Trace a bank back to those cells.
-
-    Words per bank are `{loads}`. The busiest bank needs **{rounds} round(s)**.
-    The bank index repeats every `4 / gcd(pitch, 4)` rows.
-    This is a simplified model of distinct addresses with no broadcast.
-    """)
-    return (loads,)
+    pitch = 4 + control.value
+    column = ic.Set("{ Cell[i,0] : 0<=i<4 }")
+    bank = ic.Relation("{ Word[w] -> Bank[w%4] }")
+    layouts = {}
+    for _p in (4, 5, max(6, pitch)):
+        _address = ic.Relation(f"{{ Cell[i,j] -> Word[{_p}*i+j] }}")
+        _words = _address[column]
+        _requests = bank.restrict(source=_words)
+        _pairs = sorted((w, b) for (_, [w]), (_, [b]) in _requests.pairs())
+        _loads = [_requests.T[ic.Set(f"{{ Bank[{b}] }}")].count() for b in range(4)]
+        assert len(_pairs) == 4 and max(_loads) == gcd(_p, 4)
+        layouts[_p] = _pairs
+        if _p == pitch:
+            _placement = _address.then(bank).restrict(source=column)
+    f.inspect_plot(_placement.plot(domain=column))
+    return layouts, pitch
 
 
 @app.cell
@@ -108,11 +85,15 @@ def _(mo):
     mo.md(r"""
     ## Why one word can help
 
-    Only the remainder of the pitch matters to the bank sequence. A pitch
-    of five advances by one bank per row and visits all four. A pitch of
-    six advances by two and alternates between two banks. The greatest
-    common divisor of pitch and bank count gives the number of requests
-    per occupied bank here. Padding spends space to reduce contention.
+    At pitch five the addresses are 0, 5, 10 and 15. Their remainders
+    are 0, 1, 2 and 3, so every bank can serve its word in the first
+    round. At pitch six the remainders alternate between 0 and 2.
+    Both banks need a second round. More padding can make a read slower.
+
+    Here the bank sequence repeats every `4 / gcd(pitch, 4)` rows.
+    Over four rows the busiest bank serves `gcd(pitch, 4)` distinct words.
+    This counts rounds under the one-word-per-bank rule. It does not
+    predict elapsed time on a particular GPU.
     """)
 
 
