@@ -1,16 +1,16 @@
 # Choosing a schedule
 
 Compare complete, legal schedules for the same problem. Give the
-[example pipeline](../tests/data/objectives/pipeline.json) a 14-byte HBM
+[example pipeline](../planning/tests/data/objectives/pipeline.json) a 14-byte HBM
 cap and the baseline wins in 13 ticks. At 15 bytes both fit, so the
 10-tick schedule wins. Put peak bytes first to prefer the baseline again.
 
 ```sh
-just replay tests/data/objectives/pipeline.json
+just replay planning/tests/data/objectives/pipeline.json
 ```
 
-Rust calls `schedule::objectives` directly. A ranking file saves one call
-for Python, the CLI and Rust's `RankingFile`.
+Rust calls `icosa_planning::objectives` directly. A ranking file saves one
+call for Python, the CLI and Rust's `RankingFile`.
 
 | Rust | Inputs | Result |
 |---|---|---|
@@ -21,7 +21,7 @@ for Python, the CLI and Rust's `RankingFile`.
 `Tier::goals(&problem, &family, Metric::Work)` turns the goals of a family
 into tiers, one per priority. `Ranking::best` gives the closest schedule even
 if nothing fits. `RankingFile::request` gives a request with the saved limits,
-and `run` works under the active request. In a file, `frontier` needs symbolic
+and `run` takes the request to work in. In a file, `frontier` needs symbolic
 execution, storage and an empty tier list.
 
 ```python
@@ -29,20 +29,20 @@ import json
 from pathlib import Path
 import icosa
 
-path = Path("tests/data/objectives/pipeline.json")
+path = Path("planning/tests/data/objectives/pipeline.json")
 report = json.loads(icosa.rank(path.read_text()))
 assert report["winner"] == "overlap"
 ```
 
 ## Improve one schedule
 
-Start with [two separate loops](../tests/data/objectives/fusion.json).
+Start with [two separate loops](../planning/tests/data/objectives/fusion.json).
 One writes eight 16-byte buffers and the other reads them. Moving the
 iteration coordinate ahead of the statement phase fuses the loops.
 Each read now follows its write, so peak storage falls from 128 to 16 bytes.
 
 ```sh
-just replay tests/data/objectives/fusion.json
+just replay planning/tests/data/objectives/fusion.json
 ```
 
 Use `Objectives::improve(&problem, &seed, &search)`. The file puts
@@ -74,7 +74,7 @@ different cost model. Rust accepts `Candidate::from(result)`. Each run
 checks the map again and measures it under the new inputs.
 
 ```python
-request = json.loads(Path("tests/data/objectives/nest.json").read_text())
+request = json.loads(Path("planning/tests/data/objectives/nest.json").read_text())
 request["call"]["improve"]["search"]["attempts"] = 1
 report = json.loads(icosa.rank(json.dumps(request)))
 request["call"]["improve"]["seed"] = report["best"]["candidate"]
@@ -98,7 +98,7 @@ from a serial map. Recheck costs after further edits.
 
 ## Candidates and limits
 
-Use the [pipeline file](../tests/data/objectives/pipeline.json) as a template.
+Use the [pipeline file](../planning/tests/data/objectives/pipeline.json) as a template.
 Set `icosa` to the producing version. Supply the parsed `problem` (domain
 and named rules), parameter `context`, `machine`, `storage` or null, `tiers`
 and one `call`. The `format` is 1, and another number is an error. Both
@@ -170,7 +170,7 @@ Use `distance` for locality in a timed execution. The simulator numbers
 events as it launches them, including launches at the same tick.
 A blocked event can launch later than its position in the schedule map
 suggests. Tiling can reduce `gap` while leaving every launch unchanged.
-The [loop nest](../tests/data/objectives/nest.json) reduces the worst
+The [loop nest](../planning/tests/data/objectives/nest.json) reduces the worst
 launch distance from 25 to 1 by fusing two dimensions.
 
 With `"symbolic"`, Icosa computes symbolic peak, gap and miss maxima.

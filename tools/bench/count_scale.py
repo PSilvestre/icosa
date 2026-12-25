@@ -90,7 +90,7 @@ def measure(args, case, phase, call, expected, evaluate=lambda x: x):
         before = thread_time_ns()
         try:
             result = request.run(call)
-        except (icosa.BudgetExceeded, icosa.Deadline) as exc:
+        except (icosa.Limit, icosa.Deadline) as exc:
             row.update(error=str(exc), trial=i, work=request.stats)
             print(json.dumps(row), flush=True)
             return None

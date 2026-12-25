@@ -6,7 +6,7 @@ from quality import measure
 
 
 def save(problem, solver="pluto", **limits):
-    return json.loads(ic.Case(problem, solver, **limits).json())
+    return json.loads(ic.Case(problem, solver, **limits).to_json())
 
 
 class Quality(unittest.TestCase):
@@ -21,12 +21,13 @@ class Quality(unittest.TestCase):
             "allocations": [{"bytes": 32, "pairs": "{ P[i] -> F[i] }"}],
         }
         report = measure(saved, storage=profile)
-        self.assertEqual(report["parallel"], problem.solve(solver).parallel)
+        bands = problem.solve(solver).bands()
+        self.assertEqual(report["parallel"], [flag for band in bands for flag in band.coincident])
         self.assertEqual(report["near_pairs"], 4)
         self.assertEqual(report["mean_near_steps"], 4)
         self.assertEqual(report["peak_bytes"], 128)
         self.assertEqual(report["eager_peak_bytes"], 128)
-        with self.assertRaises(ic.BudgetExceeded):
+        with self.assertRaises(ic.Limit):
             measure(saved, storage=profile, limit=8)
         profile["allocations"][0]["pairs"] = "{ P[i] -> Bad[i] }"
         with self.assertRaises(ValueError):
@@ -40,7 +41,7 @@ class Quality(unittest.TestCase):
         saved = save(problem, joint, workspace_limit=1 << 20)
         self.assertEqual(measure(saved)["peak_workspace_bytes"], request.peak_workspace_bytes)
         saved["workspace_limit"] = 0
-        self.assertEqual(measure(saved)["outcome"], "BudgetExceeded")
+        self.assertEqual(measure(saved)["outcome"], "Limit")
 
     def test_recorded_work_limit(self):
         problem = ic.Problem.parse("domain = { P[]; F[] }\nedge = { P[] -> F[] }")
@@ -49,4 +50,4 @@ class Quality(unittest.TestCase):
         saved["limit"] = report["work"]
         self.assertEqual(measure(saved)["work"], report["work"])
         saved["limit"] = report["work"] - 1
-        self.assertEqual(measure(saved)["outcome"], "BudgetExceeded")
+        self.assertEqual(measure(saved)["outcome"], "Limit")

@@ -8,7 +8,7 @@ from time import perf_counter
 
 import icosa as ic
 
-DATA = Path(__file__).resolve().parents[2] / "tests/data/objectives"
+DATA = Path(__file__).resolve().parents[2] / "planning/tests/data/objectives"
 PIPELINE = DATA / "pipeline.json"
 # Each row gives the makespan, memory-time, worst send wait and physical peak.
 REFERENCE = {"baseline": (13, 87, 2, 9), "overlap": (10, 85, 0, 15)}

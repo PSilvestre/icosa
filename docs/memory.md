@@ -8,8 +8,8 @@
 | What stays live with a fixed layout? | [`Retention`](retention.md) |
 | Can two writes safely share a cell? | [Storage proofs](storage-proofs.md) |
 
-Run `cargo run --locked --example diagnose` to see how delaying four
-reads raises peak storage from 128 MiB to 512 MiB. The [example](../examples/diagnose.rs)
+Run `cargo run --locked -p icosa-planning --example diagnose` to see how delaying four
+reads raises peak storage from 128 MiB to 512 MiB. The [example](../planning/examples/diagnose.rs)
 models declared buffers and their last reads. It excludes allocator overhead.
 
 ## Schedule a finite input for memory
@@ -17,7 +17,7 @@ models declared buffers and their last reads. It excludes allocator overhead.
 Measure the order you selected, or search for a smaller pool.
 
 ```rust
-use icosa::schedule::memory::Memory;
+use icosa_planning::memory::Memory;
 use icosa::{Problem, Values};
 
 let problem: Problem = "domain={A[i]:0<=i<8;B[i]:0<=i<8}
@@ -50,7 +50,7 @@ Among the orders it tries, the scheduler prefers a lower peak and then
 a smaller pool. It can trade parallelism for memory. A failed search
 does not prove that the budget is infeasible. See the
 [finite memory model](#finite-memory-plans) and run
-`cargo run --locked --example memory` for a comparison with affine schedules.
+`cargo run --locked -p icosa-planning --example memory` for a comparison with affine schedules.
 
 ## Finite memory plans
 
@@ -107,8 +107,8 @@ checked plan skips enumeration and validation.
 ## Optimize intervening work and live bytes
 
 ```rust
-use icosa::schedule::memory::Memory;
-use icosa::schedule::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
+use icosa_planning::memory::Memory;
+use icosa_planning::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 use icosa::{Problem, SharedOptions};
 
 let problem: Problem = "domain=[N]->{P[i]:0<=i<N; R[i]:0<=i<N}
@@ -140,7 +140,7 @@ apply to the context only. Each instance costs one unit by default.
 within one tick. The budget always applies. Live and reserved bytes rank
 only where a tier names them. The search tries statement permutations and
 offsets under `SharedOptions::budget`. The
-[tests](../tests/schedule/execution/mod.rs) cover both cases below.
+[tests](../planning/tests/planning/execution/mod.rs) cover both cases below.
 
 ### Keep a send out of the loop
 
@@ -177,7 +177,7 @@ shared by several live values counts once. Logical usage counts each value
 separately. Events tied at a cut overlap. See [live storage](retention.md)
 for symbolic cuts, capacity witnesses and per-pool measurements.
 
-Run `cargo run --locked --example retention` to compare symbolic and
+Run `cargo run --locked -p icosa-planning --example retention` to compare symbolic and
 replayed peaks for a window of 1,024 values of 8 MiB each. Run
-`cargo run --locked --example capacity` to [derive the stream lengths
+`cargo run --locked -p icosa-planning --example capacity` to [derive the stream lengths
 that fit](retention.md#parametric-capacity) for different pool sizes.

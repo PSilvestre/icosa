@@ -5,7 +5,7 @@ import json
 import subprocess
 from pathlib import Path
 
-PIPELINE = Path("tests/data/objectives/pipeline.json")
+PIPELINE = Path("planning/tests/data/objectives/pipeline.json")
 LABELS = {"baseline": "A first", "overlap": "B first"}
 
 
@@ -13,7 +13,7 @@ def compare(cap):
     source = json.loads(PIPELINE.read_text())
     source["storage"]["pools"][0]["capacity"] = str(cap)
     result = subprocess.run(
-        ["cargo", "run", "--quiet", "--locked", "--bin", "icosa-replay", "--", "-"],
+        ["cargo", "run", "--quiet", "--locked", "-p", "icosa-planning", "--bin", "icosa-replay", "--", "-"],
         input=json.dumps(source),
         text=True,
         stdout=subprocess.PIPE,

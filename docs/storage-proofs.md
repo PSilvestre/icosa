@@ -65,8 +65,9 @@ execution, but the fork permits both orders.
   instead.
 
 `guarantees` succeeds for an empty request. For every other request,
-`counterexample` returns `None` on success or a failing pair with
-parameter values and one of three reasons.
+`counterexample` returns `None` on success or an `OrderWitness`: the pair,
+its parameter values and one of three reasons. Its `rule` is `None`, since
+the relation has no name.
 
 | `OrderFailure` | What to check |
 |---|---|

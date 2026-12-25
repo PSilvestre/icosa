@@ -56,11 +56,11 @@ def measure(saved, *, repeat=1, storage=None, limit=100_000):
     samples = []
     for _ in range(repeat):
         start = perf_counter()
-        case = ic.Case.parse(source)
+        case = ic.Case.from_json(source)
         request = case.request()
         try:
             schedule = request.run(lambda: case.problem.solve(case.solver))
-        except (ic.BudgetExceeded, ic.Stalled, ic.Exhausted, ic.Cycle) as error:
+        except (ic.Limit, ic.Stalled, ic.Exhausted, ic.Cycle) as error:
             return {
                 "outcome": type(error).__name__,
                 "reason": str(error),
@@ -75,11 +75,12 @@ def measure(saved, *, repeat=1, storage=None, limit=100_000):
         "work": request.stats["total"],
         "peak_workspace_bytes": request.peak_workspace_bytes,
     }
-    bands = schedule.bands
-    if bands is not None:
-        report["band_starts"], report["parallel"] = bands
+    bands = schedule.bands()
+    if bands:
+        report["band_starts"] = [band.levels.start for band in bands]
+        report["parallel"] = [flag for band in bands for flag in band.coincident]
     if storage is not None:
-        report.update(_storage(saved, schedule.schedule_map, storage, limit))
+        report.update(_storage(saved, schedule.map(), storage, limit))
     return report
 
 

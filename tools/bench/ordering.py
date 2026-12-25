@@ -11,7 +11,7 @@ def solve(text, priority, request):
     """Solve under a tie order. The request also covers the exported map."""
     problem = Problem.parse(text)
     solver = Solver.pluto(goals=Goals().tie_break(list(priority)))
-    return problem, request.run(lambda: problem.solve(solver).schedule_map)
+    return problem, request.run(lambda: problem.solve(solver).map())
 
 
 def measure(case, text, priority):

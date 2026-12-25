@@ -8,12 +8,12 @@ symbolic. Only `check` and the search enumerate events.
 
 A capacity check assumes the supplied layout. If two writes share a cell,
 use [`Times::check_reuse`](storage-proofs.md#reuse-under-an-accepted-order) to check that each
-reader sees the intended write. In the [one-cell example](../tests/schedule/lifetimes/check.rs),
+reader sees the intended write. In the [one-cell example](../planning/tests/planning/lifetimes/check.rs),
 both orders fit 64 bytes, but only one reads the first value before the
 second write overwrites it.
 
-Use `icosa::schedule::retention` for layouts and measurements and
-[`icosa::schedule::objectives`](objectives.md) for bounded clock searches.
+Use `icosa_planning::retention` for layouts and measurements and
+[`icosa_planning::objectives`](objectives.md) for bounded clock searches.
 Every query returns `Result`. `Error::Invalid` reports malformed input.
 `Error::Unsupported`, `Error::Limit`, `Error::Unbounded`, `Error::Cancelled`
 and `Error::Deadline` propagate unchanged and never mean that a pool fits.
@@ -179,7 +179,7 @@ within this family and context only. Use `set_capacity` and `set_preference` to
 reprice the frontier without another integer solve. A near penalty is
 the largest absolute first-coordinate gap. Alignment costs one if any
 pair misses. Empty rules cost zero. Each maximum can occur at a different
-binding. Rank the family on a serial machine for work costs and memory-time. See the [capacity example](../examples/capacity.rs).
+binding. Rank the family on a serial machine for work costs and memory-time. See the [capacity example](../planning/examples/capacity.rs).
 
 ## Checking one binding
 
@@ -258,7 +258,7 @@ order, reuse and donation checks under the same assumptions.
 ## Complete example
 
 ```rust
-use icosa::schedule::retention::{Pool, Storage};
+use icosa_planning::retention::{Pool, Storage};
 use icosa::{Int, Relation, Set, Values};
 
 let clock: Relation = "{ P[i] -> [i, 0]; R[i] -> [i + 1, 1] }".parse()?;
@@ -295,7 +295,7 @@ profile.set_capacity("device", Some(64))?;
 assert!(profile.fitting()?.is_equal(&"[N] -> { [] : N = 1 }".parse()?)?);
 
 // Peak at one binding
-use icosa::schedule::retention::{Cut, RetentionCheck};
+use icosa_planning::retention::{Cut, RetentionCheck};
 
 let params = Values::from([("N".into(), Int::from(4))]);
 let RetentionCheck::Fits(peaks) = retention.check(&params, 2, 1_000)? else {
@@ -305,7 +305,7 @@ assert_eq!(peaks[0].physical, 128);
 assert_eq!(peaks[0].cut, Some(Cut::Time(vec![1.into(), 0.into()])));
 
 // Search for a clock
-use icosa::schedule::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
+use icosa_planning::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 use icosa::{Problem, SharedOptions};
 
 let problem: Problem = "domain=[N]->{P[i]:0<=i<N; R[i]:0<=i<N}

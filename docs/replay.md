@@ -141,7 +141,8 @@ This is a complete saved solve.
       "coefficients": [[1]],
       "max_offset": 4,
       "budget": 100000,
-      "goals": { "tiers": [], "ties": [], "preferences": [], "weights": [] }
+      "goals": { "tiers": [], "ties": [], "preferences": [] },
+      "weights": []
     }
   },
   "limit": 10000,

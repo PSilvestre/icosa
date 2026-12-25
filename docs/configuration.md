@@ -81,7 +81,7 @@ a context shared by a group of objects. Icosa passes them per call.
 | `max_operations`, reset, abort | `Request` with a limit, a deadline or `cancel` |
 | `on_error`, last error | `Result` in Rust, exceptions in Python |
 | `schedule_algorithm` | `Solver::Pluto`, `Feautrier`, `Shared` or `Auto` |
-| `schedule_max_coefficient`, `schedule_max_constant_term`, `schedule_parametric` | `Pluto::max_coefficient`, `max_offset`, `parametric`.  |
+| `schedule_max_coefficient`, `schedule_max_constant_term`, `schedule_parametric` | `AffineOptions::max_coefficient`, `max_offset`, `parametric` |
 | `schedule_outer_coincidence`, `schedule_maximize_coincidence` | `Goals::parallel` on named rules. Check with `is_parallel`. |
 | `schedule_whole_component`, `schedule_serialize_sccs` | `Fusion::Joint`, `Auto` or `Separate` |
 | `ast_build_group_coscheduled`, `ast_build_separation_bounds` | `Split::Ordered` or `Split::Whole` in `Schedule::lower` |

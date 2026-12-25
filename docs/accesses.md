@@ -7,7 +7,7 @@ directly. See the [Rust](../examples/range_max.rs)
 and [Python](../python/tests/test_access.py) examples.
 
 ```rust
-use icosa::{Accesses, Pluto, Solver, Times};
+use icosa::{Accesses, AffineOptions, Solver, Times};
 
 let domain = "{ W[]; R[] }".parse()?;
 let original = "{ W[] -> [0]; R[] -> [1] }".parse()?;
@@ -17,7 +17,7 @@ let access = Accesses {
     ..Accesses::default()
 };
 let facts = access.analyze(&domain, &Times::from_maps([&original])?)?;
-let schedule = facts.problem()?.solve(&Solver::Auto(Pluto::default()))?;
+let schedule = facts.problem()?.solve(&Solver::Auto(AffineOptions::default()))?;
 facts.check(&schedule)?;
 let source = schedule.rust()?;
 # Ok::<(), icosa::Error>(())
@@ -89,8 +89,8 @@ effects before running them in parallel.
   read and retain all outputs through exit.
 - Expansion requires a finite contraction and unchanged effects. Only
   read-only instances may repeat. Extension pins inserted work to a prefix
-  and checks that original reads and outputs survive. Both operations
-  currently require direct instance accesses.
+  and checks that original reads and outputs survive. Both are changes of a
+  [`Bound`](scheduling.md#rewrite-groups) schedule and need direct instance accesses.
 - [Private reductions](../tests/reductions.rs) need an operator, identity
   and permission to reassociate. Reordering operands needs a commutative
   monoid. Strict order is the default.

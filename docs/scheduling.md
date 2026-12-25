@@ -123,20 +123,21 @@ default options. Every solver returns the same `Schedule` type.
 |---|---|
 | `Solver::Pluto(options)` | Affine rows for each statement |
 | `Solver::Feautrier(options)` | Affine rows that first maximize the number of whole dependence pieces carried |
-| `Solver::Auto(options)` | Pluto with a Feautrier retry on a stall |
+| `Solver::Auto(options)` | Pluto, then Feautrier if Pluto finds nothing |
 | `Solver::Shared(options)` | One time formula for all statements, with an offset each. Use it to prove that no such clock is legal, or which one is best. |
 
 This example keeps the chain fixed and asks to place `B[]` close to `A[3]`.
 
 ```rust
-use icosa::{Goals, Pluto, Problem, Solver, Values};
+use icosa::{AffineOptions, Goals, Problem, Solver, Values};
 
 fn main() -> icosa::Result<()> {
     let domain = "{ A[i] : 0 <= i < 4; B[] }".parse()?;
     let edges = "{ A[i] -> A[i+1] }".parse()?;
     let problem = Problem::from_dependencies(domain, edges)?;
     let goals = Goals::new().near("{ A[3] -> B[] }".parse()?).tie_break(["A", "B"]);
-    let schedule = problem.solve(&Solver::Pluto(Pluto { goals, ..Default::default() }))?;
+    let options = AffineOptions { goals, ..Default::default() };
+    let schedule = problem.solve(&Solver::Pluto(options))?;
     assert!(schedule.guarantees(&"{ A[0] -> A[3] }".parse()?)?);
     assert!(!schedule.bands()?.is_empty());
     schedule.instantiate(&Values::new(), 10)?;
@@ -169,9 +170,9 @@ Every interface that selects a solver by name uses the same spellings.
 
 | Name | Rust | Options |
 |---|---|---|
-| `pluto` | `Solver::Pluto` | `Pluto` |
-| `feautrier` | `Solver::Feautrier` | `Pluto` |
-| `auto` | `Solver::Auto` | `Pluto` |
+| `pluto` | `Solver::Pluto` | `AffineOptions` |
+| `feautrier` | `Solver::Feautrier` | `AffineOptions` |
+| `auto` | `Solver::Auto` | `AffineOptions` |
 | `shared` | `Solver::Shared` | `SharedOptions` |
 | `family` | `objectives::Source::Family` | `SharedOptions`. For [objective candidates](objectives.md#candidates-and-limits) only. |
 
@@ -183,11 +184,13 @@ input.
 
 ## Retry a stalled affine search
 
-Choose `auto` to try Feautrier only when Pluto stalls. Limits, interruptions and validation errors stop the call.
+Choose `auto` to try Feautrier when Pluto stalls or meets a limit of its own, such as
+`budget`. A limit of the request, an interruption or invalid input stops the call. If
+Feautrier then stalls, the call returns the error of Pluto.
 
 | Caller | Opt in |
 |---|---|
-| Rust | `problem.solve(&Solver::Auto(Pluto::default()))?` |
+| Rust | `problem.solve(&Solver::Auto(AffineOptions::default()))?` |
 | Python | `problem.solve("auto")` |
 | CLI | `just replay tests/data/affine_retry.poly --solver auto --bands --explain` |
 
@@ -204,13 +207,14 @@ The next three examples load [pipeline.poly](../examples/pipeline.poly).
 If you use your own project, copy that file into its `examples/` directory.
 
 ```rust
-use icosa::{Goals, Problem, SharedOptions, Solver, Values};
+use icosa::{Problem, SharedOptions, Solver, Values};
 
 fn main() -> icosa::Result<()> {
     let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/pipeline.poly"));
     let problem: Problem = input.parse()?;
-    let goals = Goals::new().weigh("locality", 0, 3);
-    let schedule = problem.solve(&Solver::Shared(SharedOptions { goals, ..Default::default() }))?;
+    let weights = vec![("locality".into(), 0, 3)];
+    let schedule =
+        problem.solve(&Solver::Shared(SharedOptions { weights, ..Default::default() }))?;
     assert!(schedule.guarantees(&"{ B[0] -> F[3] }".parse()?)?);
     let checked = schedule.instantiate(&Values::new(), 100)?;
     assert_eq!(checked.observations()[&"pair".into()].gap, 0);
@@ -223,8 +227,8 @@ Statement rank and lexicographic coordinates break ties. The default uses
 the first coordinate and offsets 0 through 4. A `Clock` supplied to
 `check_clock` must satisfy the required rules for all parameter values.
 
-`Goals::weigh(name, priority, weight)` reprices one named preference of a
-shared clock. Lower priorities run first and a zero weight disables the rule.
+Each `(name, priority, weight)` in `SharedOptions::weights` reprices one named
+preference. Lower priorities run first and a zero weight disables the rule.
 By default missed alignment costs one at priority 0 and proximity
 costs the largest absolute tick gap at priority 1. The finite plan reports
 gaps in **occupied steps**, with a witness for each nonempty preference.
@@ -244,13 +248,14 @@ the locality gap. Assign competing rules to the same tier to trade them
 off by weight.
 
 ```rust
-use icosa::{Goals, Pluto, Problem, SharedOptions, Solver};
+use icosa::{AffineOptions, Goals, Problem, SharedOptions, Solver};
 
 fn main() -> icosa::Result<()> {
     let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/pipeline.poly"));
     let problem: Problem = input.parse()?;
     let goals = Goals::new().tier([("pair", 1)]).tier([("locality", 1)]);
-    let options = Pluto { goals: goals.clone(), max_coefficient: Some(8), ..Default::default() };
+    let options =
+        AffineOptions { goals: goals.clone(), max_coefficient: Some(8), ..Default::default() };
     problem.solve(&Solver::Shared(SharedOptions { goals, ..Default::default() }))?;
     problem.solve(&Solver::Pluto(options.clone()))?;
     problem.solve(&Solver::Feautrier(options))?;
@@ -261,7 +266,7 @@ fn main() -> icosa::Result<()> {
 Explicit tiers score only the listed objectives. Required order always holds.
 Give each name a positive weight and use it once. Empty `Goals` keeps each
 solver’s defaults: Pluto and shared clocks score every soft rule, and Feautrier
-scores none. For shared clocks, choose either `weigh` or tiers.
+scores none. A shared clock takes either `weights` or tiers.
 
 Affine solvers score one row at a time. The available directions and
 objective model depend on problem size and fusion settings. See
@@ -271,7 +276,7 @@ objective model depend on problem size and fusion settings. See
 ## Shape the schedule
 
 ```rust
-use icosa::{Goals, Pluto, Problem, Solver};
+use icosa::{AffineOptions, Goals, Problem, Solver};
 
 fn main() -> icosa::Result<()> {
     let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/pipeline.poly"));
@@ -280,7 +285,7 @@ fn main() -> icosa::Result<()> {
         .parallel([("data", 1)])
         .lifetime([("retention", 2)])
         .tie_break(["F", "B"]);
-    let options = Pluto { goals, ..Default::default() };
+    let options = AffineOptions { goals, ..Default::default() };
     let schedule = problem.solve(&Solver::Pluto(options))?;
     println!("Outer row parallel? {}", schedule.is_parallel(0)?);
     Ok(())
@@ -294,11 +299,13 @@ This estimates duration in clock coordinates and does not model live bytes.
 `tie_break` prefers ready statements at the same timestamp. Every dependency
 still applies.
 
-`Pluto.fusion` controls which statements share a loop. `Fusion::Auto`
+`AffineOptions::fusion` controls which statements share a loop. `Fusion::Auto`
 adapts to problem size, `Joint` requests a dense model and `Separate`
 orders dependent components separately. If no search meets the preferences,
 `Auto` and `Separate` solve the required orders alone and then fit the
-preferences to those rows. `budget` counts branches and trials over all
+preferences to those rows. The fit moves only offsets and makes every row a band
+of its own. It can therefore lose a tileable band of the first solve. To keep one,
+drop the preferences that conflict with it. `budget` counts branches and trials over all
 attempts. On small problems with default
 goals, Pluto can separate two phases when every producer iteration must
 finish before any consumer starts. Each phase can then run in parallel.
@@ -318,7 +325,7 @@ for a [cycle](replay.md#check-for-a-cycle).
 
 | Rust error | What it establishes |
 |---|---|
-| `Violation` | A supplied order fails a required pair. Inspect `before`, `after` and `unordered`. |
+| `Violation` | A supplied order fails a required pair. Inspect the pair and its `reason`. |
 | `Stalled` | The affine search could not extend its chosen schedule. |
 | `Exhausted` | The selected clock family contains no legal schedule. |
 | `Limit` | An allowance ran out. Feasibility remains open. |
@@ -365,7 +372,7 @@ To keep an equally good clock after an edit, take `clock` from
 `let (schedule, reason) = problem.reschedule(&options, &clock)?;`.
 It scores the old clock under the new objectives and checks the current rules.
 `ClockChange` distinguishes a better score, an explicit tie order, an excluded
-clock and a concrete violation. Run `cargo run --locked --example sensitivity` to
+clock and a concrete violation. Run `cargo run --locked -p icosa-planning --example sensitivity` to
 inspect the effects of small edits on fresh and cached solves.
 
 ### Search diagnostics
@@ -388,7 +395,7 @@ assert_eq!(report.carried[0].witness.rule, "prev".into());
 
 Wrap one solve. The report's `solver`
 names the requested policy. Each attempt's `solver` names the concrete
-algorithm. With `Solver::Auto`, a Pluto stall ends the current phase
+algorithm. With `Solver::Auto`, a failure of Pluto ends the current phase
 and starts Feautrier from the original scoped rules. The report observes
 the actual search, including retries. An attempt can produce a candidate
 before the original rules have been checked. The outer result includes
@@ -465,6 +472,18 @@ minimize by whole rule name at a complete binding.
 
 ## Check an external schedule
 
+Each question about an order has three forms.
+
+| You want | On all pairs of a relation | On the rules of a problem |
+|---|---|---|
+| Yes or no | `guarantees` of `Schedule` and `Times` | `is_parallel` for one level |
+| One pair that decides it | `Times::counterexample` | `Schedule::carried_dependence` for one level |
+| An error unless it holds | | `Problem::check_order`, `Schedule::check` |
+
+`counterexample`, `Error::Violation`, `ClockChange::Violation` and the
+[storage checks](storage-proofs.md#reuse-under-an-accepted-order) all return an `OrderWitness`:
+`before`, `after`, `parameters`, a `reason` and the `rule`, if a rule required the pair.
+
 | What you have | Check |
 |---|---|
 | One unique timestamp per instance | `Schedule::from_map(problem, &clock)?` |
@@ -476,13 +495,15 @@ The first three return a `Schedule` that you can query, edit and lower.
 `Problem` is a cheap handle, so clone it freely.
 
 ```rust
-use icosa::{Error, Problem, Relation, Schedule};
+use icosa::{Error, OrderFailure, Problem, Relation, Schedule};
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = "domain = { A[]; B[] }
         data = { A[] -> B[] }".parse()?;
-    let missing = problem.check_order(&Relation::default());
-    assert!(matches!(missing, Err(Error::Violation { unordered: true, .. })));
+    let Err(Error::Violation(pair)) = problem.check_order(&Relation::default()) else {
+        panic!("the order has no pairs")
+    };
+    assert_eq!((pair.rule, pair.reason), (Some("data".into()), OrderFailure::Unordered));
 
     let clock = "{ A[] -> [0]; B[] -> [1] }".parse()?;
     let schedule = Schedule::from_map(problem.clone(), &clock)?;
@@ -559,12 +580,13 @@ graft a child beside another, splice a fork or replace a subtree. A failed
 batch leaves the input intact. Guards and contexts must already follow
 from the reachable prefixes and parameter domain.
 
-Bind the original direct accesses with `bind_effects` before changing
-the domain. An expansion needs a finite contraction onto the original
-instances. Only pure reads may repeat. An extension needs a placement for
-each added instance and explicit orders. Both operations take the new
-candidate and its access facts. `Rewrite::Group` applies an `Edit` and preserves the checked facts.
-Schedule JSON cannot carry bound effects and rejects such schedules.
+To change the domain, put the schedule and its direct accesses in a
+`schedule::Bound` with `Bound::new(schedule, facts)?`. It has its own `edit` and
+`rewrite`, and also `expand` and `extend`. An expansion needs a finite contraction
+onto the original instances. Only pure reads may repeat. An extension needs a
+placement for each added instance and explicit orders. Both operations take the new
+candidate and its access facts. Every change checks the orders of those facts.
+`bound.schedule()` is an ordinary schedule. Its JSON keeps these orders, but not the facts.
 
 ## Generate Rust loops
 
@@ -652,12 +674,12 @@ Small problems stay serial, and more workers can be slower. Measure your own.
 ## Limit one request
 
 ```rust
-use icosa::{Context, Pluto, Problem, Request, Solver, Work};
+use icosa::{AffineOptions, Context, Problem, Request, Solver, Work};
 use std::time::{Duration, Instant};
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = "domain={ A[]; B[] }\nread={ A[] -> B[] }".parse()?;
-    let solver = Solver::Auto(Pluto::default());
+    let solver = Solver::Auto(AffineOptions::default());
     let pool = Context::new(1)?;
     let request = Request::new(Some(50_000), Some(Instant::now() + Duration::from_secs(2)));
     let result = pool.run(|| request.run(|| problem.solve(&solver)));

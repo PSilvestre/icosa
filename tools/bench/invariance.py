@@ -34,7 +34,7 @@ def schedule(size, variant):
 
     def legal(result):
         problem.check(result)
-        return result.schedule_map.is_injective()
+        return result.map().is_injective()
 
     return lambda: problem.solve(solver), legal
 

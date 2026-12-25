@@ -10,7 +10,7 @@ from icosa import Case, Relation, Set
 def simplify(saved: dict) -> dict:
     """Keep the original domain and prove each rule equivalent on that domain."""
     # Reject unknown fields and endpoints before either library can drop them.
-    Case.parse(json.dumps(saved))
+    Case.from_json(json.dumps(saved))
     variant = deepcopy(saved)
     problem = variant["problem"]
     [options] = variant["solver"].values()

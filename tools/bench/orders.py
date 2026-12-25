@@ -31,7 +31,7 @@ def schedules(edges, rounds):
     problem = ic.Problem(ic.Set(domain), ic.Relation(hard))
     solver = ic.Solver.pluto(goals=ic.Goals().near(ic.Relation(near)))
     solvers = {
-        "icosa": lambda: problem.solve(solver).schedule_map,
+        "icosa": lambda: problem.solve(solver).map(),
         "isl": lambda: sc.compute_schedule().get_map().intersect_domain(d),
     }
     samples = {engine: [] for engine in solvers}

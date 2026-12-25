@@ -50,7 +50,7 @@ def profile(size, context):
         return Relation.union_all([builder.relation(a, b) for a, b in endpoints])
 
     def schedule():
-        return Request(context=context).run(lambda: problem.solve().schedule_map)
+        return Request(context=context).run(lambda: problem.solve().map())
 
     assert (
         Relation(text)

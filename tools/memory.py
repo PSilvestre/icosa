@@ -2,7 +2,7 @@
 
 from itertools import permutations
 
-from icosa import Expr, MemoryBudgetExceeded, Problem
+from icosa import Expr, MemoryBudget, Problem
 
 SIZES = {"A": 8, "B": 3, "C": 1, "D": 5}
 
@@ -58,7 +58,7 @@ def check(edges, orders):
     for cap in range(optimum - 1, plan.reserved_bytes + 1):
         try:
             out = problem.memory_plan(symbolic, {"width": 4}, budget_bytes=4 * cap)
-        except MemoryBudgetExceeded:
+        except MemoryBudget:
             assert not fitted and cap < plan.reserved_bytes
             continue
         fitted = True

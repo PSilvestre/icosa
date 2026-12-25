@@ -1,7 +1,9 @@
 # Design
 
-One crate keeps exact integer algebra separate from schedule policy. The
-algebra has no concept of a schedule. Callers name the statements, tensors,
+The `icosa` crate keeps exact integer algebra separate from schedule policy.
+The algebra has no concept of a schedule. `icosa-planning` ranks checked
+schedules by time and storage. It uses only the public interface of `icosa`,
+which does not depend on it. Callers name the statements, tensors,
 machines, links and memory pools. The scheduler only sees rules, durations,
 capacities and bytes.
 
@@ -12,7 +14,7 @@ domain + named rules → Problem → Solver → candidate levels
                           │                      │
                           └── original rules ──► check ──► Schedule
                                                              │
-                              order, plans, memory, files, generated loops
+                              order, plans, files, generated loops
 ```
 
 - A **domain** declares every instance, including isolated work.
@@ -83,7 +85,7 @@ Scheduling
 | `../schedule.rs` | The public names of the scheduler |
 | `problem.rs`, `problem/text.rs` | `Rule` and `Problem`, the scope of rules and the reader of named rules |
 | `text.rs` | Algebra, names and exact integers as text in files |
-| `goals.rs` | Tiers, weights, temporary preferences and tie order, resolved against the rules |
+| `goals.rs` | Tiers, temporary preferences and tie order, resolved against the rules |
 | `solve/mod.rs` | `Solver`: its names, defaults and the retry of `Auto` |
 | `solve/file.rs` | Files of solves and schedules |
 | `search/` | Shared clocks: offset bounds, candidate search, preference costs and the reuse of an earlier clock |
@@ -96,18 +98,25 @@ Scheduling
 | `loops/order.rs` | The one comparison of two entries, with every query and check that uses it |
 | `loops/partial.rs` | `Schedule` and `Notes`: the check, one serial execution, bands and plans |
 | `loops/partial/{band,edit,transform}.rs` | Levels from maps, edits, pullbacks and changes of the instance set |
-| `loops/partial/variants.rs` | The moves of a guided search |
 | `loops/program.rs`, `loops/program/` | Levels to loops: bounds, cuts of a scan, tests that enclosing loops prove, the overflow proof and pseudocode |
 | `loops/emit.rs` | Rust source |
 | `prepared/` | Clocks from outside, storage reuse, last readers and donation |
 | `dependence/` | Access phases, frozen effects, conditional validity and reductions |
 | `diagnostics/`, `explain.rs` | Conflict and cycle proofs, and the record of a search |
-| `trace.rs`, `memory.rs` | Checked finite plans, and buffers for them |
-| `retention.rs`, `retention/` | Physical and logical usage for a supplied layout, capacity checks and symbolic peaks |
-| `execution/` | Serial work, timed machines and pool measurements over finite bindings |
-| `execution/objectives.rs`, `execution/objectives/` | Ranking, shared clock search, frontier repricing, guided improvement and file replay |
+| `trace.rs` | Checked finite plans |
 
-Outside the crate
+Planning
+
+| File in `planning/src/` | Responsibility |
+|---|---|
+| `memory.rs` | Reusable slots for the outputs of a finite plan |
+| `retention.rs`, `retention/` | Physical and logical usage for a supplied layout, capacity checks and symbolic peaks |
+| `timeline.rs` | A finite plan on resources with capacities |
+| `objectives.rs`, `objectives/` | Measurements, ranking, frontier repricing, guided improvement and ranking files |
+| `text.rs` | Names and byte counts as text in files |
+| `bin/icosa-replay.rs` | The command line tool |
+
+Outside both crates
 
 | Folder | Responsibility |
 |---|---|
@@ -156,7 +165,7 @@ lose a statement. A budget failure is an error and never an approximate set.
 for one offset per statement. Offsets satisfy difference constraints, which
 a graph search solves. Branch and bound ranks the named preferences. The
 family is small, so an exhausted search proves that no clock in it works.
-`Objectives::rank` uses it to rank clocks by intervening work or live bytes over a
+`Objectives::rank` in `icosa-planning` uses it to rank clocks by intervening work or live bytes over a
 bounded range of parameters.
 
 ### Pluto-style bands

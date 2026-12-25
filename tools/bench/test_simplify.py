@@ -16,11 +16,11 @@ class Simplify(unittest.TestCase):
         solver = Solver.pluto(goals=Goals().near(split).tie_break(["C", "P"]))
         case = Case(problem, solver, limit=1_000_000, workspace_limit=1 << 20)
         case.solve()
-        saved = json.loads(case.json())
+        saved = json.loads(case.to_json())
         original = deepcopy(saved)
         variant = simplify(saved)
         self.assertEqual(saved, original)
-        times = Case.parse(json.dumps(variant)).solve().schedule_map
+        times = Case.from_json(json.dumps(variant)).solve().map()
         problem.check_order(times.lex_less_than(times))
 
         def rules(file):
@@ -38,7 +38,7 @@ class Simplify(unittest.TestCase):
 
     def test_rejects_unknown_fields_and_endpoints(self):
         problem = Problem.parse("domain={ A[i] }\nread={ A[i]->A[i+1] }")
-        saved = json.loads(Case(problem).json())
+        saved = json.loads(Case(problem).to_json())
         with self.assertRaises(ValueError):
             simplify({**saved, "format": 4})
         saved["problem"]["rules"][0]["pairs"] = "{ A[i]->B[i] }"
