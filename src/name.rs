@@ -22,7 +22,8 @@ const TEXT: u32 = 1 << 31;
 ///
 /// Numeric names order by number, and before every text name. Text names order by
 /// spelling, so the order of a set or a schedule never depends on the order of interning.
-/// Comparing, hashing and copying a name never allocates.
+/// Comparing, hashing and copying a name never allocates. A numeric name compares faster, because
+/// a text name needs its spelling.
 ///
 /// Each distinct spelling passed to [`Name::text`] stays in memory for the life of the
 /// process, about its length plus two table entries. A service that derives names from
