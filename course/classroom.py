@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from textwrap import dedent
 
 import marimo as mo
+import practice
 
 PARTS = {
     "I · From a loop to a model": (1, 37),
@@ -226,9 +227,8 @@ class Lesson:
                 f'<a href="/projects/icosa/guide/{slug}/#practice-{slug}">'
                 "Try the follow-up exercise</a> &nbsp; " + link
             )
-        return mo.vstack(
-            [
-                mo.callout(mo.md(f"**Correct.** {explanation}"), kind="success"),
-                mo.Html(link),
-            ]
-        )
+        content = [mo.callout(mo.md(f"**Correct.** {explanation}"), kind="success")]
+        exercise = practice.notebook(LESSONS[self.number - 1][0])
+        if exercise is not None:
+            content.append(exercise)
+        return mo.vstack([*content, mo.Html(link)])

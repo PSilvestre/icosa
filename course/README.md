@@ -20,6 +20,9 @@ Predict an outcome before moving the slider or checkbox. Press Play in
 an animated grid or drag the time slider to inspect a step. Click a point
 in a linked plot to follow it across panels. Press Escape to clear it. Every
 exercise gives a hint after an incorrect answer and explains a correct one.
+When a worked example follows the quiz, compare the cases and predict what
+changes on a new input. The example uses its own settings. The reading edition
+includes the same figures and prints the solutions beside the questions.
 
 ## Run in a browser
 

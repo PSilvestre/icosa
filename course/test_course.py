@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+import icosa as ic
 from book import render
 from bs4 import BeautifulSoup
 from classroom import LESSONS, ORDER, filename
@@ -168,6 +169,21 @@ class Course(unittest.TestCase):
                     self.assertIn("6 − x", quiz["explanation"])
                 result = chapter["result"]
                 self.assertTrue(any(result.values()))
+                if result["images"] or result.get("tree"):
+                    self.assertTrue(chapter["practice"])
+                if chapter["practice"]:
+                    study = BeautifulSoup(chapter["practice"], "html5lib")
+                    self.assertEqual(
+                        study.select_one("[data-study]")["data-study"], chapter["slug"]
+                    )
+                    (correct,) = study.select('.choices [data-right="1"]')
+                    self.assertEqual(
+                        study.select_one(".solution strong").text, correct.text + "."
+                    )
+                    self.assertEqual(
+                        len(study.select(".switch button")), len(study.select(".view"))
+                    )
+
                 if chapter["slug"] == "trees":
                     self.assertEqual(len(result["tree"]["edges"]), 2)
                 if chapter["slug"] == "rewrites":
@@ -179,6 +195,57 @@ class Course(unittest.TestCase):
                 if chapter["slug"] == "solvers":
                     for column in result["comparison"]:
                         self.assertEqual(len(column["times"]), 9)
+
+    def test_practice(self):
+        def solved(number):
+            app = notebook(number)
+            _, defaults = app.run()
+            expected = defaults["expected"]
+            outputs, _ = app.run(
+                defs={"answer": SimpleNamespace(value=expected), "expected": expected}
+            )
+            frame = BeautifulSoup(outputs[-1].text, "html5lib").iframe
+            return BeautifulSoup(frame["srcdoc"], "html5lib")
+
+        bands = solved(73)
+        work = ic.Set("{P[i,j]:0<=i<3 and 0<=j<4}")
+        right = ic.Relation("{P[i,j]->P[i,j+1]}").restrict(work, work)
+        problem = ic.Problem(work, right)
+        clock = ic.Relation("{P[i,j]->[i,j]}").restrict(work)
+        separate = ic.Schedule.from_map(problem, clock).rewrite(
+            [ic.Rewrite.split_band([], 0, 1), ic.Rewrite.tile_band([], 1, [2])]
+        )
+        merged = separate.rewrite([ic.Rewrite.merge_bands([], 0)])
+        orders = (
+            separate.rewrite(
+                [ic.Rewrite.tile_band([], 0, [2]), ic.Rewrite.tile_band([], 1, [2, 2])]
+            ),
+            merged.rewrite([ic.Rewrite.tile_band([], 0, [2, 2, 2])]),
+        )
+        for grid, schedule in zip(bands.select("table.ranks"), orders, strict=True):
+            problem.check(schedule)
+            times = {tuple(p): t for (_, p), (_, t) in schedule.map().pairs()}
+            visits = sorted(times, key=times.get)
+            for i, row in enumerate(grid.select("tbody tr")):
+                self.assertEqual(
+                    [int(td.text) for td in row.select("td")],
+                    [i // 2] + [visits.index((i, j)) for j in range(4)],
+                )
+
+        costs = solved(30)
+        reads = ic.Relation("{Y[i]->Mid[i]; Y[i]->Mid[i+1]}")
+        for row in costs.select(".widths tbody tr"):
+            repeats, slots, _ = row.select("td")
+            for width in row.th.text.split(", "):
+                w = int(width[1:])
+                groups = ic.Relation(f"{{Y[i]->Tile[floor(i/{w})]:0<=i<8}}")
+                need = groups.T.then(reads)
+                self.assertEqual(
+                    int(repeats.text), need.wrap().count() - need.range().count()
+                )
+                self.assertEqual(
+                    int(slots.text), need.fibers(["tile"]).cardinality().maximum()
+                )
 
     def test_diagram_controls(self):
         def display(lesson, **settings):

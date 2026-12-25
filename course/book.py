@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
+import practice
 from bs4 import BeautifulSoup
-
 from classroom import LESSONS, ORDER, PARTS, filename
 from playground import execute
 from reading import read_chapter
@@ -53,5 +53,6 @@ def render(directory):
             name = f"{chapter['slug']}-{index}.svg"
             (directory / name).write_text(svg)
             images.append(name)
+        chapter["practice"] = practice.render(chapter["slug"])
         chapter["result"] = {**result, "images": images}
     return book

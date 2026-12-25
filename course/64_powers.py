@@ -98,7 +98,7 @@ def _(mo):
     The flag `is_exact` matters. If the symbolic search runs out of its frontier
     budget, the relation may be a **cover**. A missing pair still rules out a
     path, while a present pair may be spurious. For a specific length we can check
-    the corresponding power directly. A zero frontier budget differs from a
+    the corresponding power directly. A zero budget differs from a
     request limit that stops the computation with an exception.
     """)
 

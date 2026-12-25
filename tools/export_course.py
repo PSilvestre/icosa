@@ -58,14 +58,15 @@ def main():
                 COURSE / "foundations.py",
                 COURSE / "schedules.py",
                 COURSE / "systems.py",
-                COURSE / "public" / "figures.css",
+                *(COURSE / "practice").glob("*.py"),
+                *(COURSE / "public").glob("*.css"),
                 COURSE / "models.py",
                 COURSE / "playground.py",
                 *(COURSE / "public").glob("*.js"),
             ]:
                 archive.write(path, path.relative_to(COURSE))
         shutil.copy(wheel, output)
-        for asset in ("figures.css", "player.js"):
+        for asset in ("figures.css", "player.js", "practice.css", "practice.js"):
             shutil.copy(COURSE / "public" / asset, output)
         shutil.copy(COURSE / "public" / "farkas.js", output / "farkas.mjs")
         catalog = {"version": version, "wheel": wheel.name, "chapters": render(output)}
