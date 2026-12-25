@@ -1,7 +1,7 @@
 //! Optional interchange with system ISL. Only checked schedules can be exported.
 mod checked;
-use checked::Proof;
-pub use checked::{Executable, import_checked, import_effectful, import_staged};
+use checked::{Checks, Proof};
+pub use checked::{Executable, import_checked, import_staged};
 use icosa::schedule::{Anchor, Band, Entry, Mark};
 use icosa::{
     Affine, Error, Level, LoopIndex, Notes, Problem, Relation, Result, Schedule, Set, Space, Times,
@@ -62,14 +62,6 @@ fn axes(count: usize) -> Vec<String> {
     (0..count).map(|axis| format!("x{axis}")).collect()
 }
 
-/// The first `width` levels of `entries`, which partition `active`, as a map.
-fn functions(active: &Set, entries: Vec<Entry>, width: usize) -> Result<Relation> {
-    let free = Problem::new(active.clone(), [])?;
-    let map = Schedule::new(free, Times::new(entries)?, Notes::default())?.map()?;
-    let axes = axes(map.by_space().next().map_or(width, |(_, time, _)| time.arity()));
-    map.then(&format!("{{ [{}] -> [{}] }}", axes.join(","), axes[..width].join(",")).parse()?)
-}
-
 /// A position in the tree: the instances that reach it and the levels above it.
 #[derive(Clone)]
 struct Place {
@@ -99,14 +91,17 @@ impl Place {
         };
         self.active.spaces().map(entry).collect()
     }
+
+    /// The map from the instances to the levels above this position.
+    fn prefix(&self) -> Result<Relation> {
+        self.entries()?.iter().map(|entry| entry.prefix(self.depth)).collect()
+    }
 }
 
 #[derive(Default)]
 struct Decoder {
-    proofs: Option<Vec<Proof>>,
-    current: Option<Set>,
-    root: Option<Set>,
-    claims: Vec<Band>,
+    /// The state of an import that proves its conditions and changes of the domain.
+    checks: Option<Checks>,
     entries: Vec<Entry>,
     notes: Notes,
 }
@@ -125,22 +120,8 @@ impl Decoder {
                 }
                 "band" => self.band(input, &mut at)?,
                 kind @ ("sequence" | "set") => return self.children(input, &at, kind == "set"),
-                kind @ ("guard" | "context") if self.proofs.is_some() => {
-                    self.prove(&at, kind, field(input)?)?;
-                }
-                "context" => {
-                    return Err(Error::Unsupported("ISL context constrains the active prefix"));
-                }
-                "guard" => return Err(Error::Unsupported("ISL guard requires a checked prefix")),
-                kind @ ("expansion" | "extension") if self.current.is_some() => {
-                    self.change(&mut at, kind, input)?;
-                }
-                "expansion" => {
-                    return Err(Error::Unsupported("ISL expansion requires occurrence effects"));
-                }
-                "extension" => {
-                    return Err(Error::Unsupported("ISL extension requires inserted effects"));
-                }
+                kind @ ("guard" | "context") => self.prove(&at, kind, input)?,
+                kind @ ("expansion" | "extension") => self.change(&mut at, kind, input)?,
                 "filter" => {
                     return Err(Error::Unsupported("ISL filter outside a sequence or set"));
                 }
@@ -169,12 +150,14 @@ impl Decoder {
         }
         let (path, levels) = (at.path.clone(), start..at.depth);
         let band = Band { path: path.clone(), levels, permutable, coincident };
-        if self.proofs.is_some() && (permutable || band.coincident.contains(&true)) {
-            self.claims.push(band.clone());
+        if let Some(checks) = &mut self.checks
+            && (permutable || band.coincident.contains(&true))
+        {
+            checks.claims.push(band.clone());
         }
         self.notes.bands.push(band);
         if !option.is_empty() {
-            let prefix = functions(&at.active, at.entries()?, at.depth)?;
+            let prefix = at.prefix()?;
             let options = vec![option.to_owned()];
             self.notes.anchors.push(Anchor { path, depth: at.depth, options, prefix });
         }
@@ -186,7 +169,7 @@ impl Decoder {
         if count < 2 {
             return Err(invalid("expected at least two schedule children"));
         }
-        let mut remaining = self.current.as_ref().map(|_| at.active.clone());
+        let mut remaining = self.current().map(|_| at.active.clone());
         for index in 0..count {
             if field(input)? != "filter" {
                 return Err(invalid("ISL branch without a filter"));
@@ -236,24 +219,14 @@ fn domain(problem: &Problem, input: &mut Lines<'_>) -> Result<()> {
 }
 
 impl Decoder {
-    fn checking(root: Set) -> Self {
-        Self { root: Some(root), proofs: Some(vec![]), ..Self::default() }
-    }
-
-    fn into_proofs(self, after_change: Option<&Schedule>) -> Result<Vec<Proof>> {
-        if let Some(schedule) = after_change
-            && !self.claims.is_empty()
-        {
-            // Lifted rules can invalidate claims proved for the occurrences alone.
-            let notes = Notes { bands: self.claims, ..Notes::default() };
-            Schedule::new(schedule.problem().clone(), schedule.times().clone(), notes)?;
-        }
-        Ok(self.proofs.expect("checked decoder"))
+    /// The occurrences after the changes so far, in an import that allows changes.
+    fn current(&self) -> Option<&Set> {
+        self.checks.as_ref()?.current.as_ref()
     }
 
     fn finish(&mut self, problem: &Problem, input: &mut Lines<'_>) -> Result<Schedule> {
         let root = Place {
-            active: self.current.as_ref().unwrap_or(problem.domain()).clone(),
+            active: self.current().unwrap_or(problem.domain()).clone(),
             levels: BTreeMap::new(),
             depth: 0,
             branches: vec![],
@@ -365,8 +338,8 @@ impl Encoder<'_> {
                 nodes.push(self.band(path, &members, end..width)?);
             }
         }
-        let nest = |child: String, node: &String| format!(", child: {{ {node}{child} }}");
-        Ok(nodes.iter().rev().fold(String::new(), nest))
+        let wrap = |child: String, node: &String| format!(", child: {{ {node}{child} }}");
+        Ok(nodes.iter().rev().fold(String::new(), wrap))
     }
 
     // Pending changes are below this node or in unvisited siblings, where
@@ -437,7 +410,7 @@ fn band_map(members: &[Member<'_>], levels: &Range<usize>) -> Result<Relation> {
         }
         let width = levels.len();
         let entry = Entry::new(space.clone(), &active, forms, vec![], width)?;
-        maps.push(functions(&active, vec![entry], width)?);
+        maps.push(entry.prefix(width)?);
     }
     Ok(Relation::union_all(&maps))
 }

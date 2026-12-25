@@ -1,6 +1,9 @@
 //! How the levels of a schedule become loops.
+mod finish;
 mod regions;
 mod simplify;
+mod text;
+mod width;
 
 pub use crate::algebra::Index as LoopIndex;
 use crate::algebra::{Condition, Floor, Side};
@@ -12,6 +15,7 @@ use num_integer::Integer;
 use num_traits::One;
 use simplify::Context;
 use std::collections::BTreeMap;
+pub(super) use text::grouped;
 
 /// Whether the outermost varying scan may become several loops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +40,17 @@ pub struct LoopRange {
 
 /// A step of a loop program. [`LoopIndex::terms`] reads the variables of its forms. Each one is
 /// a parameter or has a binding in an enclosing `Let` or `Scan`.
+///
+/// It prints as pseudocode:
+/// ```
+/// use icosa::{Problem, Solver, Split, Values};
+/// let problem: Problem = "domain = [N] -> { A[i] : 0 <= i < N }
+///     next = { A[i] -> A[i+1] }".parse()?;
+/// let schedule = problem.solve(&Solver::default())?;
+/// let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+/// assert_eq!(nodes[0].to_string(), "for x0 in [0, $N - 1]:\n    emit A[x0]");
+/// # Ok::<(), icosa::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoopNode {
     /// Bind `index` to `floor(value)` in `body`.
@@ -43,7 +58,17 @@ pub enum LoopNode {
     /// Run `body` once if one of the conjunctions holds. No conjunction is empty.
     If { any: Vec<Vec<Condition>>, body: Vec<LoopNode> },
     /// Visit the union of `ranges` in increasing order, each value once.
-    Scan { index: LoopIndex, ranges: Vec<LoopRange>, body: Vec<LoopNode> },
+    Scan {
+        index: LoopIndex,
+        /// The position in the levels of [`Schedule::serial`]. After the last level the scan
+        /// looks for the coordinates of one instance.
+        level: usize,
+        /// No required pair runs from one value to another. Only [`Schedule::mark_parallel`]
+        /// proves and sets this.
+        parallel: bool,
+        ranges: Vec<LoopRange>,
+        body: Vec<LoopNode>,
+    },
     /// Call the statement with coordinates `0..arity`.
     Call { name: Name, arity: usize },
 }
@@ -135,24 +160,16 @@ impl Part {
 
     /// Ranges of `x` that cover its values at the enclosing indices. The call tests the rest.
     fn ranges(&self, x: Var) -> Result<Vec<LoopRange>> {
-        let ranges = self.guard.envelope(x, &self.free)?.into_iter();
-        ranges.map(|(lo, hi, stride, guard)| LoopRange::new(lo, hi, stride, guard)).collect()
+        let outer = |x: Var| Side::Temporary.index(x).is_some();
+        let spans = self.guard.envelope(x, &self.free, outer)?.into_iter();
+        spans.map(|s| LoopRange::new(s.lower, s.upper, s.residue, s.rest)).collect()
     }
 
     fn call(&self, context: &Context) -> Result<Vec<LoopNode>> {
-        let pieces = self.guard.pieces(&[])?.into_iter();
-        let any = pieces.map(|p| (p.floors, Formula::all(p.guards.iter().map(atom))));
+        let pieces = self.guard.explicit_pieces(&[], self.arity)?.into_iter();
+        let any = pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
         context.guarded(any, LoopNode::Call { name: self.name, arity: self.arity })
     }
-}
-
-/// `x` is the value of `level`.
-fn definition(x: Var, level: &Level) -> Formula {
-    let rest = level.value.clone() - Affine::variable(x) * level.divisor.clone();
-    if level.divisor.is_one() {
-        return Formula::all([Atom::eq(rest)]);
-    }
-    Formula::all(Atom::remainder_bounds(rest, level.divisor.clone()))
 }
 
 /// Join the parts of one statement whose levels are equal from `depth` on.
@@ -212,12 +229,13 @@ fn scan(
     context: &Context,
     split: Split,
 ) -> Result<Vec<LoopNode>> {
-    let coordinate = if let [part] = parts.as_slice() { part.coordinate(depth) } else { None };
+    let mut equal = parts.iter().map(|part| part.coordinate(depth));
+    let coordinate = equal.next().flatten().filter(|&x| equal.all(|y| y == Some(x)));
     let x = coordinate.unwrap_or_else(|| Side::Temporary.var(depth));
     let mut ranges = Vec::new();
     for (i, part) in parts.iter_mut().enumerate() {
         if coordinate.is_none() {
-            part.guard = part.guard.and(&definition(x, &part.levels[depth]))?;
+            part.guard = part.guard.and(&part.levels[depth].constraints(x))?;
         }
         part.free.retain(|&y| y != x);
         ranges.extend(part.ranges(x)?.into_iter().map(|range| (i, range)));
@@ -246,7 +264,7 @@ fn scan(
     }
     let mut nodes = Vec::new();
     for Loop { ranges, body } in loops {
-        nodes.extend(bind(x, ranges, body, context)?);
+        nodes.extend(bind(x, depth, ranges, body, context)?);
     }
     Ok(nodes)
 }
@@ -280,13 +298,14 @@ fn inside(
 /// The nodes that run `body` for each value of `x` in `ranges`.
 fn bind(
     x: Var,
+    level: usize,
     ranges: Vec<LoopRange>,
     body: Vec<LoopNode>,
     context: &Context,
 ) -> Result<Vec<LoopNode>> {
     let index = LoopIndex::of(x);
     let Some(value) = point(ranges.iter()).cloned() else {
-        return Ok(vec![LoopNode::Scan { index, ranges, body }]);
+        return Ok(vec![LoopNode::Scan { index, level, parallel: false, ranges, body }]);
     };
     let any: Vec<_> = ranges.iter().map(|range| (vec![], range.tests(&value))).collect();
     context.guarded(any, LoopNode::Let { index, value: whole(value), body })
@@ -353,10 +372,44 @@ impl Schedule {
             let free = Side::Input.vars(arity).collect();
             parts.push(Part { name, arity, guard, levels, free });
         }
-        let mut nodes = lower(parts, 0, &Context::default(), split)?;
+        let context = Context::default();
+        let mut nodes = lower(parts, 0, &context, split)?;
+        context.tighten(&mut nodes)?;
+        let mut nodes = finish::substituted(nodes, &BTreeMap::new());
         if split == Split::Ordered {
             share(&mut nodes);
         }
         Ok(nodes)
+    }
+
+    /// Prove for each scan whether its level carries a required pair, and set `parallel` where
+    /// it carries none. The nodes must come from [`Self::lower`].
+    pub fn mark_parallel(&self, nodes: &mut [LoopNode]) -> Result<()> {
+        fn mark(
+            nodes: &mut [LoopNode],
+            proof: &mut impl FnMut(usize) -> Result<bool>,
+        ) -> Result<()> {
+            for node in nodes {
+                match node {
+                    LoopNode::Scan { level, parallel, body, .. } => {
+                        *parallel = proof(*level)?;
+                        mark(body, proof)?;
+                    }
+                    LoopNode::Let { body, .. } | LoopNode::If { body, .. } => mark(body, proof)?,
+                    LoopNode::Call { .. } => {}
+                }
+            }
+            Ok(())
+        }
+        let serial = self.serial();
+        let mut proved = BTreeMap::new();
+        mark(nodes, &mut |level: usize| {
+            if let Some(&parallel) = proved.get(&level) {
+                return Ok(parallel);
+            }
+            let parallel = serial.times().carried(self.problem().rules(), &[], level)?.is_none();
+            proved.insert(level, parallel);
+            Ok(parallel)
+        })
     }
 }

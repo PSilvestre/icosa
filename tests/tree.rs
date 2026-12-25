@@ -315,7 +315,7 @@ fn an_anchor_includes_the_branch_rank_and_only_its_active_filter() -> Result<()>
     assert!(matches!(schedule.edit(&[fixed]), Err(Error::Unsupported(_))));
     let edited = schedule.edit(&[tile(&schedule.path(nm("B"))?, &[2])])?;
     let strip = Edit::Strip { statements: vec![nm("A")], level: 1, size: 2 };
-    assert!(matches!(edited.serial().edit(&[strip]), Err(Error::Invalid(_))));
+    assert!(matches!(edited.serial().edit(&[strip]), Err(Error::Unsupported(_))));
     Ok(())
 }
 

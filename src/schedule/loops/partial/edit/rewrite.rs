@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Rewrite {
-    /// Existing whole-group edits, including refinement by a partition of filters.
-    Legacy(Edit),
+    /// An edit of whole groups.
+    Group(Edit),
     /// Divide a band after the first `at` members.
     SplitBand { path: Vec<usize>, band: usize, at: usize },
     /// Join this band with its immediate successor.
@@ -81,7 +81,7 @@ impl Schedule {
 impl Draft {
     fn rewrite(&mut self, edit: &Rewrite) -> Result<()> {
         match edit {
-            Rewrite::Legacy(edit) => self.apply(edit),
+            Rewrite::Group(edit) => self.apply(edit),
             Rewrite::SplitBand { path, band, at } => {
                 let i = self.band_index(path, *band)?;
                 let levels = &mut self.notes.bands[i].levels;

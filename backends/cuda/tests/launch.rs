@@ -43,13 +43,13 @@ fn verify_bounds_before_launching() -> Result<()> {
 
 #[test]
 fn emitted_kernels_match_the_reference() -> Result<()> {
-    let mut before = [-17_i32; LAYOUT.elements as usize];
+    let mut before = vec![-17; usize::try_from(LAYOUT.elements).unwrap()];
     before[..INPUT.len()].copy_from_slice(&INPUT);
     let triangle: Problem = TRIANGLE.parse()?;
     let wavefront = Program::lower(&triangle, Body::Range(Op::Max), LAYOUT, 3)?;
     let blocks: Vec<_> = wavefront.launches().map(|l| l.blocks).collect();
     assert_eq!(blocks, [3, 3, 2, 2, 2, 1, 1, 1]);
-    let mut after = before;
+    let mut after = before.clone();
     for i in 0..INPUT.len() {
         for j in i..INPUT.len() {
             after[9 + 10 * i + j] = *INPUT[i..=j].iter().max().unwrap();
@@ -60,7 +60,7 @@ fn emitted_kernels_match_the_reference() -> Result<()> {
     let independent = "domain = { S[i] : 0 <= i < 8 }".parse()?;
     let map = Program::lower(&independent, Body::Map(Op::Xor, -3), LAYOUT, 3)?;
     assert_eq!(map.launches().count(), 1);
-    let mut after = before;
+    let mut after = before.clone();
     for (i, n) in INPUT.iter().enumerate() {
         after[9 + i] = n ^ -3;
     }
@@ -69,7 +69,7 @@ fn emitted_kernels_match_the_reference() -> Result<()> {
 }
 
 /// Compile the emitted source itself. Reverse blocks and lanes within each
-/// wave. With ICOSA_NVCC set, also compare the real launch wrapper on device.
+/// wave. With `ICOSA_NVCC` set, also compare the real launch wrapper on device.
 fn run(program: &Program, before: &[i32], after: &[i32]) {
     let mut simulate = String::new();
     for launch in program.launches() {
@@ -84,7 +84,7 @@ fn run(program: &Program, before: &[i32], after: &[i32]) {
         .unwrap();
     }
     let source = format!(
-        r#"
+        r"
 #ifndef __CUDACC__
 #define __global__
 struct Dim {{ unsigned x; }} blockDim, blockIdx, threadIdx;
@@ -108,7 +108,7 @@ int main() {{
         if (arena[i] != expected[i]) return 1;
     return 0;
 }}
-"#,
+",
         program.source(),
         csv(before),
         csv(after),

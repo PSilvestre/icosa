@@ -1,12 +1,29 @@
 //! Conditions are obligations on reachable prefixes. Occurrences need frozen effects.
-use super::{Anchor, Decoder, Place, domain, encode, field, functions, invalid, isl, quote};
-use icosa::{Dependences, Edit, Problem, Relation, Result, Rewrite, Schedule, Set};
+use super::{Anchor, Band, Decoder, Notes, Place, domain, encode, field, invalid, isl, quote};
+use icosa::{Dependences, Edit, Error, Problem, Relation, Result, Rewrite, Schedule, Set};
+use std::str::Lines;
+
+pub(super) struct Checks {
+    /// Every instance of the import, with those of each stage.
+    root: Set,
+    /// The occurrences after the changes so far. `None` if the domain cannot change.
+    pub(super) current: Option<Set>,
+    /// The bands that claim more than their times.
+    pub(super) claims: Vec<Band>,
+    proofs: Vec<Proof>,
+}
+
+impl Checks {
+    fn new(root: Set, current: Option<Set>) -> Self {
+        Self { root, current, claims: vec![], proofs: vec![] }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct Proof {
-    pub path: Vec<usize>,
-    pub depth: usize,
-    pub body: String,
+    pub(super) path: Vec<usize>,
+    pub(super) depth: usize,
+    pub(super) body: String,
     change: Option<Change>,
 }
 
@@ -42,12 +59,19 @@ impl Executable {
 }
 
 impl Decoder {
-    pub(super) fn prove(&mut self, at: &Place, kind: &str, text: &str) -> Result<()> {
+    pub(super) fn prove(&mut self, at: &Place, kind: &str, input: &mut Lines<'_>) -> Result<()> {
+        let Some(checks) = &mut self.checks else {
+            return Err(Error::Unsupported(if kind == "context" {
+                "ISL context constrains the active prefix"
+            } else {
+                "ISL guard requires a checked prefix"
+            }));
+        };
+        let text = field(input)?;
         let condition = text.parse::<Set>()?;
-        let prefix = functions(&at.active, at.entries()?, at.depth)?;
+        let prefix = at.prefix()?;
         let holds = if kind == "context" || at.depth == 0 {
-            let root = self.root.as_ref().ok_or_else(|| invalid("missing context domain"))?;
-            root.is_subset(&root.assuming(&condition)?)?
+            checks.root.is_subset(&checks.root.assuming(&condition)?)?
         } else if condition.spaces().all(|s| s.arity() == 0) {
             at.active.is_subset(&at.active.assuming(&condition)?)?
         } else {
@@ -62,7 +86,7 @@ impl Decoder {
             options: vec![],
             prefix,
         });
-        self.proofs.as_mut().unwrap().push(Proof {
+        checks.proofs.push(Proof {
             path: at.path.clone(),
             depth: at.depth,
             change: None,
@@ -73,18 +97,14 @@ impl Decoder {
 }
 
 /// Prove contexts and guards on the original domain. For a change of domain,
-/// supply the checked effects to [`import_effectful`].
+/// supply the checked effects to [`import_staged`].
 pub fn import_checked(problem: &Problem, text: &str) -> Result<Executable> {
     let source = isl("decode", text)?;
     let mut input = source.lines();
     domain(problem, &mut input)?;
-    let mut decoder = Decoder::checking(problem.domain().clone());
-    let schedule = decoder.finish(problem, &mut input)?;
-    Ok(Executable {
-        schedule,
-        domain: problem.domain().clone(),
-        proofs: decoder.into_proofs(None)?,
-    })
+    let domain = problem.domain().clone();
+    let (schedule, checks) = decode(problem, &mut input, Checks::new(domain.clone(), None))?;
+    Ok(Executable { schedule, domain, proofs: checks.proofs })
 }
 
 #[derive(Clone, Debug)]
@@ -159,11 +179,17 @@ impl Decoder {
         &mut self,
         at: &mut Place,
         kind: &str,
-        input: &mut std::str::Lines<'_>,
+        input: &mut Lines<'_>,
     ) -> Result<()> {
-        let domain = self.current.as_ref().unwrap();
+        let Some(Checks { current: Some(domain), proofs, .. }) = &mut self.checks else {
+            return Err(Error::Unsupported(if kind == "expansion" {
+                "ISL expansion requires occurrence effects"
+            } else {
+                "ISL extension requires inserted effects"
+            }));
+        };
         let outside = domain.difference(&at.active)?;
-        let prefix = functions(&at.active, at.entries()?, at.depth)?;
+        let prefix = at.prefix()?;
         let raw = field(input)?;
         let (body, active, prefix, change) = if kind == "expansion" {
             let contraction = field(input)?.parse::<Relation>()?;
@@ -190,7 +216,7 @@ impl Decoder {
         if !active.intersection(&outside)?.is_empty()? {
             return Err(invalid("domain change overlaps another branch"));
         }
-        self.current = Some(outside.union(&active));
+        *domain = outside.union(&active);
         at.rebase(active, &prefix)?;
         self.notes.anchors.push(Anchor {
             path: at.path.clone(),
@@ -198,28 +224,22 @@ impl Decoder {
             options: vec![],
             prefix,
         });
-        self.proofs.as_mut().unwrap().push(Proof {
-            path: at.path.clone(),
-            depth: at.depth,
-            body,
-            change: Some(change),
-        });
+        proofs.push(Proof { path: at.path.clone(), depth: at.depth, body, change: Some(change) });
         Ok(())
     }
 }
 
-/// Import one expansion or extension at any depth. Bind the original effects first.
-pub fn import_effectful(
-    original: &Schedule,
-    text: &str,
-    occurrences: &Problem,
-    effects: &Dependences,
-) -> Result<Executable> {
-    import_staged(original, text, &[], occurrences, effects)
+fn decode(problem: &Problem, input: &mut Lines<'_>, checks: Checks) -> Result<(Schedule, Checks)> {
+    let mut decoder = Decoder { checks: Some(checks), ..Decoder::default() };
+    let schedule = decoder.finish(problem, input)?;
+    Ok((schedule, decoder.checks.expect("the decoder keeps its checks")))
 }
 
-/// Supply the whole schedule and direct effects after each intermediate domain
-/// change in preorder. The tree supplies the last schedule.
+/// Import a tree with expansions and extensions at any depth. Bind the effects of `original`
+/// first.
+///
+/// `intermediate` has the whole schedule and the direct effects after each change of the domain
+/// but the last, in preorder. For the last change the tree supplies the schedule.
 pub fn import_staged(
     original: &Schedule,
     text: &str,
@@ -230,49 +250,38 @@ pub fn import_staged(
     let source = isl("decode", text)?;
     let mut input = source.lines();
     domain(original.problem(), &mut input)?;
+    let domain = original.problem().domain();
     let domains = intermediate.iter().map(|(s, _)| s.problem().domain());
-    let root = Set::union_all(domains.chain([original.problem().domain(), occurrences.domain()]));
-    Decoder::checking(root).staged(original, &mut input, intermediate, occurrences, effects)
-}
-
-impl Decoder {
-    fn staged(
-        mut self,
-        original: &Schedule,
-        input: &mut std::str::Lines<'_>,
-        intermediate: &[(&Schedule, &Dependences)],
-        occurrences: &Problem,
-        effects: &Dependences,
-    ) -> Result<Executable> {
-        let domain = original.problem().domain();
-        self.current = Some(domain.clone());
-        let candidate = self.finish(occurrences, input)?;
-        let mut stages =
-            intermediate.iter().map(|(s, e)| ((*s).clone(), *e)).chain([(candidate, effects)]);
-        let mut schedule = original.clone();
-        let mismatch = || invalid("expected one schedule and effects per domain change");
-        for proof in self.proofs.as_ref().unwrap() {
-            let Some(change) = &proof.change else { continue };
-            let (candidate, effects) = stages.next().ok_or_else(mismatch)?;
-            let candidate = Box::new(candidate);
-            let effects = Box::new(effects.clone());
-            let edit = match &change.placement {
-                None => {
-                    Rewrite::Expand { candidate, contraction: change.projection.clone(), effects }
-                }
-                Some(placement) => Rewrite::Extend {
-                    candidate,
-                    placement: placement.clone(),
-                    depth: proof.depth,
-                    effects,
-                },
-            };
-            schedule = schedule.rewrite(&[edit])?;
-        }
-        if stages.next().is_some() {
-            return Err(mismatch());
-        }
-        let proofs = self.into_proofs(Some(&schedule))?;
-        Ok(Executable { schedule, domain: domain.clone(), proofs })
+    let root = Set::union_all(domains.chain([domain, occurrences.domain()]));
+    let checks = Checks::new(root, Some(domain.clone()));
+    let (candidate, checks) = decode(occurrences, &mut input, checks)?;
+    let mut stages =
+        intermediate.iter().map(|(s, e)| ((*s).clone(), *e)).chain([(candidate, effects)]);
+    let mut schedule = original.clone();
+    let mismatch = || invalid("expected one schedule and effects per domain change");
+    for proof in &checks.proofs {
+        let Some(change) = &proof.change else { continue };
+        let (candidate, effects) = stages.next().ok_or_else(mismatch)?;
+        let candidate = Box::new(candidate);
+        let effects = Box::new(effects.clone());
+        let edit = match &change.placement {
+            None => Rewrite::Expand { candidate, contraction: change.projection.clone(), effects },
+            Some(placement) => Rewrite::Extend {
+                candidate,
+                placement: placement.clone(),
+                depth: proof.depth,
+                effects,
+            },
+        };
+        schedule = schedule.rewrite(&[edit])?;
     }
+    if stages.next().is_some() {
+        return Err(mismatch());
+    }
+    if !checks.claims.is_empty() {
+        // Lifted rules can invalidate claims proved for the occurrences alone.
+        let notes = Notes { bands: checks.claims, ..Notes::default() };
+        Schedule::new(schedule.problem().clone(), schedule.times().clone(), notes)?;
+    }
+    Ok(Executable { schedule, domain: domain.clone(), proofs: checks.proofs })
 }

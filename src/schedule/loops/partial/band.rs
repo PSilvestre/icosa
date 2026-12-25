@@ -47,17 +47,6 @@ pub(in crate::schedule) fn functions(graph: &Formula, size: usize) -> Result<Vec
     outputs.map(function).collect()
 }
 
-/// The points of a piece over the input coordinates.
-fn domain(piece: &Piece) -> Formula {
-    let guards = piece.guards().iter().map(|guard| Atom(guard.form.clone(), guard.test.clone()));
-    let floors = piece.floors().iter().enumerate().flat_map(|(k, Floor { numerator, divisor })| {
-        let multiple = Affine::variable(Side::Output.var(k)) * divisor.clone();
-        Atom::remainder_bounds(numerator.clone() - multiple, divisor.clone())
-    });
-    let points = Formula::all(guards.chain(floors));
-    points.rename(|x| if let Var::Output(k) = x { Var::Local(k.into()) } else { x }).canonical()
-}
-
 /// `level` where each variable of `pinned` has the value at its position in `piece`.
 fn resolve(level: &Level, pinned: &BTreeMap<Var, usize>, piece: &Piece) -> Option<Level> {
     let value = level.value.replace(&|x| {
@@ -128,12 +117,12 @@ impl Entry {
         let graph = graph.rename(|x| pinned.get(&x).map_or(x, |&k| Side::Output.var(k)));
         let outputs: Vec<_> = Side::Output.vars(pinned.len()).collect();
         let mut groups = BTreeMap::<Vec<Level>, Formula>::new();
-        for piece in graph.pieces(&outputs)? {
+        for piece in graph.explicit_pieces(&outputs, self.space.arity())? {
             let levels = self.levels.iter().map(|level| resolve(level, &pinned, &piece));
             let levels = levels.collect::<Option<_>>().ok_or(Error::Unsupported(
                 "a level is neither an affine form nor one floor of an affine form",
             ))?;
-            groups.entry(levels).or_default().append(domain(&piece));
+            groups.entry(levels).or_default().append(piece.domain());
         }
         let mut cases = Vec::with_capacity(groups.len());
         let mut earlier = Formula::default();

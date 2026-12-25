@@ -245,7 +245,6 @@ impl<'a> Ends<'a> {
 type Failure = (OrderFailure, Assignment);
 
 impl Times {
-    /// The entries of one statement.
     /// The instances of a statement, over the coordinates of `side`.
     fn instances(&self, space: &Space, side: Side) -> Cow<'_, Formula> {
         let Some((first, rest)) = self.of(space).split_first() else { return Cow::default() };

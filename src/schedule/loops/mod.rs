@@ -235,8 +235,8 @@ impl Entry {
         self.active.variables().chain(self.levels.iter().flat_map(|level| level.value.variables()))
     }
 
-    /// The map to the values of the first `depth` levels.
-    pub(in crate::schedule) fn prefix(&self, depth: usize) -> Result<Relation> {
+    /// The map to the values of the first `depth` levels. An absent level is zero.
+    pub fn prefix(&self, depth: usize) -> Result<Relation> {
         let target = Space::tuple(Name::ANONYMOUS, depth)?;
         let mut times = self.active.clone();
         for k in 0..depth {

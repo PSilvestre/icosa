@@ -1,132 +1,183 @@
 //! Prints a loop program as one Rust function.
-mod width;
-use super::program::{LoopIndex, LoopNode, LoopRange, Split};
+use super::program::{LoopIndex, LoopNode, LoopRange, Split, grouped};
 use crate::algebra::{Condition, Floor};
 use crate::schedule::Schedule;
 use crate::{Affine, Error, Int, LimitReason, Name, Result, Test, Values};
 use num_integer::Integer;
-use num_traits::{One, Zero};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-};
+use num_traits::{One, Signed, Zero};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use std::iter;
 
-const HEADER: &str = r"pub fn run(params: &std::collections::BTreeMap<String,i128>,
-    mut emit: impl FnMut(&str, &[i128])) -> Result<(), &'static str> {
-let _=(params,&mut emit);
+const HEADER: &str = "\
+pub fn run(
+    params: &std::collections::BTreeMap<String, i128>,
+    mut emit: impl FnMut(&str, &[i128]),
+) -> Result<(), &'static str> {
 ";
 /// Visits the union of closed intervals in order, without the holes between them.
-const INTERVALS: &str = r"    fn intervals<const N:usize>(mut ranges:[(I,I);N])->impl Iterator<Item=I> {
-        ranges.sort_unstable();
-        let mut previous=None;
-        ranges.into_iter().filter_map(move |(lo,hi)| {
-            if lo>hi || previous.is_some_and(|x|x>=hi) {return None;}
-            let start=previous.map_or(lo,|x:I|lo.max(x+1));
-            previous=Some(hi);
-            Some(start..=hi)
-        }).flatten()
-    }
+const INTERVALS: &str = "
+        fn intervals<const N: usize>(mut ranges: [(I, I); N]) -> impl Iterator<Item = I> {
+            ranges.sort_unstable();
+            let mut previous = None;
+            let next = move |(lo, hi): (I, I)| {
+                if lo > hi || previous.is_some_and(|x| x >= hi) {
+                    return None;
+                }
+                let start = previous.map_or(lo, |x: I| lo.max(x + 1));
+                previous = Some(hi);
+                Some(start..=hi)
+            };
+            ranges.into_iter().filter_map(next).flatten()
+        }
 ";
-const STRIDE: &str = r"    fn stride(lo:I,hi:I,r:I,d:I)->impl Iterator<Item=I> {
-        let delta=r.rem_euclid(d)-lo.rem_euclid(d);
-        let first=lo.checked_add(if delta<0 {delta+d} else {delta}).filter(|&x|x<=hi);
-        std::iter::successors(first,move |&x|x.checked_add(d).filter(|&v|v<=hi))
-    }
+const STRIDE: &str = "
+        fn stride(lo: I, hi: I, phase: I, step: I) -> impl Iterator<Item = I> {
+            let delta = phase.rem_euclid(step) - lo.rem_euclid(step);
+            let first = lo.checked_add(if delta < 0 { delta + step } else { delta });
+            let next = move |x: &I| x.checked_add(step).filter(|x| *x <= hi);
+            std::iter::successors(first.filter(|x| *x <= hi), next)
+        }
 ";
-const MERGE: &str = r"    fn merge<const N:usize>(ranges:[impl Iterator<Item=I>;N])->impl Iterator<Item=I> {
-        let mut cursors=ranges.map(Iterator::peekable);
-        std::iter::from_fn(move || {
-            let x=cursors.iter_mut().filter_map(|c|c.peek().copied()).min()?;
-            for c in &mut cursors {if c.peek()==Some(&x) {c.next();}}
-            Some(x)
-        })
-    }
+const MERGE: &str = "
+        fn merge<const N: usize>(ranges: [impl Iterator<Item = I>; N]) -> impl Iterator<Item = I> {
+            let mut cursors = ranges.map(Iterator::peekable);
+            std::iter::from_fn(move || {
+                let x = cursors.iter_mut().filter_map(|c| c.peek().copied()).min()?;
+                for c in &mut cursors {
+                    c.next_if_eq(&x);
+                }
+                Some(x)
+            })
+        }
 ";
-const CEIL: &str = r"    fn ceil(x:I,d:I)->I {x.div_euclid(d)+I::from(x.rem_euclid(d)!=0)}
+const CEIL: &str = "
+        fn ceil(x: I, d: I) -> I {
+            x.div_euclid(d) + I::from(x.rem_euclid(d) != 0)
+        }
 ";
 
 fn value(x: &Int) -> Result<i128> {
     i128::try_from(x).map_err(|_| Error::Limit(LimitReason::GeneratedI128Constant))
 }
 
-#[derive(Default)]
-struct Emitter {
-    params: BTreeMap<Name, usize>,
+/// Prints the scan in `i64` with plain operators, or in `i128` with checked ones.
+struct Emitter<'a> {
+    params: &'a BTreeMap<Name, usize>,
+    wide: bool,
     helpers: BTreeSet<&'static str>,
-    /// The suffix of each checked method and its operator.
-    operations: BTreeSet<(&'static str, char)>,
+    /// The checked operations that the text calls.
+    operations: BTreeSet<&'static str>,
+    depth: usize,
     body: String,
 }
 
-impl Emitter {
-    fn variable(&mut self, x: LoopIndex) -> String {
+impl Emitter<'_> {
+    fn line(&mut self, text: &str) {
+        self.body.push_str(&"    ".repeat(self.depth));
+        self.body.push_str(text);
+        self.body.push('\n');
+    }
+
+    fn open(&mut self, head: &str) {
+        self.line(&format!("{head} {{"));
+        self.depth += 1;
+    }
+
+    fn close(&mut self) {
+        self.depth -= 1;
+        self.line("}");
+    }
+
+    /// `items` on one line, or on one line each inside brackets.
+    fn array(&self, items: &[String]) -> String {
+        let pad = "    ".repeat(self.depth);
+        match items {
+            [item] => format!("[{item}]"),
+            _ => format!("[\n{pad}    {},\n{pad}]", items.join(&format!(",\n{pad}    "))),
+        }
+    }
+
+    fn variable(&self, x: LoopIndex) -> String {
         match x {
             LoopIndex::Outer(k) => format!("t{k}"),
             LoopIndex::Coordinate(k) => format!("x{k}"),
             LoopIndex::Floor(k) => format!("q{k}"),
-            LoopIndex::Parameter(name) => {
-                let index = self.params.len();
-                format!("p{}", self.params.entry(name).or_insert(index))
-            }
+            LoopIndex::Parameter(name) => format!("p{}", self.params[&name]),
         }
     }
 
-    fn expression(&mut self, f: &Affine) -> Result<String> {
-        let mut text = String::new();
-        let mut sums = Vec::new();
-        if !f.intercept().is_zero() || f.value().is_some() {
-            write!(text, "({} as I)", value(f.intercept())?).unwrap();
-        }
-        for (x, c) in LoopIndex::terms(f) {
-            let mut term = self.variable(x);
-            let subtract = !text.is_empty() && c == &Int::from(-1);
-            if !subtract && !c.is_one() {
-                self.operations.insert(("mul", '*'));
-                term = format!("poly_mul({term},{})?", value(c)?);
-            }
-            if text.is_empty() {
-                text = term;
-                continue;
-            }
-            let op = if subtract { ("sub", '-') } else { ("add", '+') };
-            self.operations.insert(op);
-            sums.push(format!("poly_{}(", op.0));
-            write!(text, ",{term})?").unwrap();
-        }
-        // Prefix the calls in reverse to keep left association without
-        // copying the accumulated expression for every coefficient.
-        sums.reverse();
-        sums.push(text);
-        Ok(sums.concat())
+    fn integer(&self) -> &'static str {
+        if self.wide { "i128" } else { "i64" }
     }
 
-    fn condition(&mut self, Condition { form, test }: &Condition) -> Result<String> {
-        let op = match test {
-            Test::Equal => "==",
-            Test::Unequal => "!=",
-            Test::Nonnegative => ">=",
-            Test::Divisible(d, yes) => {
-                // Keep the intercept on the right. Even x + 1 can overflow at
-                // a valid endpoint when testing x == -1 (mod d).
-                let (offset, terms) = form.clone().into_linear();
-                let target = (-offset).mod_floor(d);
-                let op = if *yes { "==" } else { "!=" };
-                return Ok(format!(
-                    "{}.rem_euclid({}) {op} {target}",
-                    self.expression(&terms)?,
-                    value(d)?
-                ));
-            }
+    fn literal(&self, x: i128) -> String {
+        format!("{x}_{}", self.integer())
+    }
+
+    /// `text` with a type if it is a literal.
+    fn typed(&self, text: String) -> String {
+        text.parse().map_or(text, |x| self.literal(x))
+    }
+
+    fn call(&mut self, operation: &'static str, left: &str, right: &str) -> String {
+        self.operations.insert(operation);
+        format!("{operation}({left}, {right})?")
+    }
+
+    /// `text` plus the product of `factor` and a variable, or plus the factor alone.
+    fn add(&mut self, text: Option<String>, x: Option<&str>, factor: &Int) -> Result<String> {
+        // The magnitude of the least `i128` has no literal.
+        let (operation, size) = match i128::try_from(&factor.abs()) {
+            Ok(size) if factor.is_negative() && (text.is_some() || x.is_some()) => ("sub", size),
+            _ => ("add", value(factor)?),
         };
-        // Compare the coordinate directly instead of forming a difference
-        // that can overflow near either endpoint of the i128 range.
-        if let Some((var, root, decreasing)) = form.unit_root()
-            && let Ok(rhs) = value(&root)
-        {
-            let op = if *test == Test::Nonnegative && decreasing { "<=" } else { op };
-            return Ok(format!("{} {op} {rhs}", self.variable(LoopIndex::of(var))));
+        let term = match x {
+            None => size.to_string(),
+            Some(x) if size == 1 => x.to_owned(),
+            Some(x) => self.call("mul", x, &size.to_string()),
+        };
+        Ok(match text {
+            None if operation == "add" => term,
+            text => self.call(operation, text.as_deref().unwrap_or("0"), &term),
+        })
+    }
+
+    fn expression(&mut self, form: &Affine) -> Result<String> {
+        if !self.wide {
+            return Ok(LoopIndex::sum(form, |x| self.variable(x)));
         }
-        Ok(format!("{} {op} 0", self.expression(form)?))
+        let mut text = None;
+        for (x, c) in LoopIndex::terms(form) {
+            let x = self.variable(x);
+            text = Some(self.add(text, Some(&x), c)?);
+        }
+        match text {
+            Some(text) if form.intercept().is_zero() => Ok(text),
+            text => self.add(text, None, form.intercept()),
+        }
+    }
+
+    /// The form as the receiver of a method.
+    fn receiver(&mut self, form: &Affine) -> Result<String> {
+        let text = self.expression(form)?;
+        Ok(if form.value().is_some() {
+            format!("({})", self.typed(text))
+        } else if self.wide {
+            text
+        } else {
+            grouped(text)
+        })
+    }
+
+    fn condition(&mut self, condition: &Condition) -> Result<String> {
+        let (left, operator, right) = condition.sides();
+        let right = self.expression(&right)?;
+        if let Test::Divisible(d, _) = &condition.test {
+            let left = self.receiver(&left)?;
+            return Ok(format!("{left}.rem_euclid({}) {operator} {right}", value(d)?));
+        }
+        Ok(format!("{} {operator} {right}", self.expression(&left)?))
     }
 
     fn clause(&mut self, tests: &[Condition]) -> Result<String> {
@@ -134,56 +185,76 @@ impl Emitter {
     }
 
     /// The numerator over the divisor, rounded down, or up for a lower bound.
-    fn quotient(&mut self, bound: &Floor, up: bool) -> Result<String> {
-        let x = self.expression(&bound.numerator)?;
-        if bound.divisor.is_one() {
-            return Ok(x);
+    fn quotient(&mut self, Floor { numerator, divisor }: &Floor, up: bool) -> Result<String> {
+        if divisor.is_one() {
+            return self.expression(numerator);
         }
-        let d = value(&bound.divisor)?;
+        let d = value(divisor)?;
         if up {
             self.helpers.insert(CEIL);
-            return Ok(format!("ceil({x},{d})"));
+            return Ok(format!("ceil({}, {d})", self.expression(numerator)?));
         }
-        Ok(format!("{x}.div_euclid({d})"))
+        Ok(format!("{}.div_euclid({d})", self.receiver(numerator)?))
     }
 
+    /// The greatest lower or the least upper bound. The constants become one literal.
     fn bound(&mut self, bounds: &[Floor], lower: bool) -> Result<String> {
-        let terms = bounds.iter().map(|b| self.quotient(b, lower)).collect::<Result<Vec<_>>>()?;
-        let op = if lower { "max" } else { "min" };
-        terms.into_iter().reduce(|x, y| format!("{x}.{op}({y})")).ok_or(Error::Unbounded)
+        let (constants, symbolic): (Vec<_>, Vec<_>) =
+            bounds.iter().partition(|b| b.numerator.value().is_some());
+        let constants = constants.into_iter().map(|Floor { numerator, divisor }| {
+            let n = numerator.intercept();
+            if lower { n.div_ceil(divisor) } else { n.div_floor(divisor) }
+        });
+        let constant = if lower { constants.max() } else { constants.min() };
+        let Some((first, rest)) = symbolic.split_first() else {
+            return Ok(value(&constant.expect("a range has bounds on each side"))?.to_string());
+        };
+        let mut text = self.quotient(first, lower)?;
+        if bounds.len() > 1 && first.divisor.is_one() {
+            text = self.receiver(&first.numerator)?;
+        }
+        let choice = if lower { "max" } else { "min" };
+        for bound in rest {
+            write!(text, ".{choice}({})", self.quotient(bound, lower)?).unwrap();
+        }
+        if let Some(constant) = constant {
+            write!(text, ".{choice}({})", value(&constant)?).unwrap();
+        }
+        Ok(text)
     }
 
-    /// An element of the argument of `intervals`, or of a cursor.
+    /// An element of the argument of `intervals`, or a cursor.
     fn member(&mut self, range: &LoopRange, dense: bool) -> Result<String> {
         let (lo, hi) = (self.bound(&range.lower, true)?, self.bound(&range.upper, false)?);
         let (member, empty) = if dense {
-            (format!("({lo},{hi})"), "(1,0)")
+            (format!("({lo}, {hi})"), "(1, 0)")
         } else {
+            self.helpers.insert(STRIDE);
             let (phase, step) = (self.expression(&range.phase)?, value(&range.step)?);
-            (format!("stride({lo},{hi},{phase},{step})"), "stride(1,0,0,1)")
+            (format!("stride({lo}, {hi}, {phase}, {step})"), "stride(1, 0, 0, 1)")
         };
         if range.guard.is_empty() {
             return Ok(member);
         }
-        Ok(format!("if {} {{{member}}} else {{{empty}}}", self.clause(&range.guard)?))
+        Ok(format!("if {} {{ {member} }} else {{ {empty} }}", self.clause(&range.guard)?))
     }
 
     /// Visit a small, constant union in order, including shared endpoints once.
-    fn ticks(spans: &[(i128, i128, &LoopRange)]) -> Option<String> {
+    fn ticks(&self, spans: &[(i128, i128, &LoopRange)]) -> Option<String> {
         let mut ticks = BTreeSet::new();
         for &(first, last, r) in spans {
             if !r.guard.is_empty() || r.phase.value().is_none() {
                 return None;
             }
             let step = value(&r.step).ok()?;
-            let values = std::iter::successors(Some(first), |x| x.checked_add(step));
+            let values = iter::successors(Some(first), |x| x.checked_add(step));
             ticks.extend(values.take(9).take_while(|&x| x <= last));
             if ticks.len() > 8 {
                 return None;
             }
         }
-        let values = ticks.iter().map(|x| format!("{x} as I")).collect::<Vec<_>>();
-        Some(format!("[{}]", values.join(",")))
+        let values: Vec<_> = ticks.into_iter().map(|x| self.literal(x)).collect();
+        Some(format!("[{}]", values.join(", ")))
     }
 
     /// Chain disjoint spans. At most one range may evaluate fallible expressions,
@@ -193,9 +264,6 @@ impl Emitter {
             let ([lo], [hi]) = (r.lower.as_slice(), r.upper.as_slice()) else { return None };
             let mut lo = lo.numerator.value()?.div_ceil(&lo.divisor);
             let mut hi = hi.numerator.value()?.div_floor(&hi.divisor);
-            if r.step <= Int::zero() {
-                return None;
-            }
             if let Some(phase) = r.phase.value() {
                 lo += (phase - &lo).mod_floor(&r.step);
                 hi -= (&hi - &lo).mod_floor(&r.step);
@@ -217,7 +285,7 @@ impl Emitter {
             join
         });
         if spans.windows(2).any(|w| w[0].1 >= w[1].0) {
-            return Self::ticks(&spans);
+            return self.ticks(&spans);
         }
         let mut parts = spans.into_iter().map(|(a, b, r)| self.progression(a, b, r));
         let mut text = parts.next()??;
@@ -228,91 +296,96 @@ impl Emitter {
     }
 
     fn progression(&mut self, first: i128, last: i128, r: &LoopRange) -> Option<String> {
-        Some(if r.phase.value().is_none() {
-            self.helpers.insert(STRIDE);
-            self.member(r, false).ok()?
-        } else if first == last && r.guard.is_empty() {
-            format!("std::iter::once({first} as I)")
+        if r.phase.value().is_none() {
+            return self.member(r, false).ok();
+        }
+        if first == last && r.guard.is_empty() {
+            return Some(format!("std::iter::once({})", self.literal(first)));
+        }
+        // The trip count and every k * step must fit the narrow scan.
+        let step = i64::try_from(&r.step).ok()?;
+        let width = i64::try_from(last.checked_sub(first)?).ok()?;
+        let count = (width / step).checked_add(1)?;
+        let limit = if r.guard.is_empty() {
+            count.to_string()
         } else {
-            // The trip count and every k * step must fit the narrow expansion.
-            let step = i64::try_from(&r.step).ok()?;
-            let width = i64::try_from(last.checked_sub(first)?).ok()?;
-            let count = (width / step).checked_add(1)?;
-            let limit = if r.guard.is_empty() {
-                count.to_string()
-            } else {
-                format!("if {} {{{count}}} else {{0}}", self.clause(&r.guard).ok()?)
-            };
-            format!("(0..{limit}).map(|k:I|{first}+{step}*k)")
-        })
+            format!("if {} {{ {count} }} else {{ 0 }}", self.clause(&r.guard).ok()?)
+        };
+        Some(format!("(0..{limit}).map(|k: {}| {first} + {step} * k)", self.integer()))
     }
 
-    /// Open the loop of `x` over a union of ranges.
-    fn union(&mut self, x: &str, ranges: &[LoopRange]) -> Result<()> {
+    /// An iterator over a union of ranges in increasing order.
+    fn union(&mut self, ranges: &[LoopRange]) -> Result<String> {
         let dense = ranges.iter().all(|range| range.step.is_one());
         if !dense && let Some(iter) = self.counted(ranges) {
-            writeln!(self.body, "for {x} in {iter} {{").unwrap();
-            return Ok(());
+            return Ok(iter);
         }
         let members = ranges.iter().map(|range| self.member(range, dense));
-        let members = members.collect::<Result<Vec<_>>>()?.join(",");
-        let iter = if dense {
-            self.helpers.insert(INTERVALS);
-            format!("intervals([{members}])")
-        } else {
-            self.helpers.insert(STRIDE);
-            if ranges.len() == 1 {
-                members
-            } else {
-                self.helpers.insert(MERGE);
-                format!("merge([{members}])")
-            }
+        let members = members.collect::<Result<Vec<_>>>()?;
+        let merge = match members.as_slice() {
+            _ if dense => "intervals",
+            [member] => return Ok(member.clone()),
+            _ => "merge",
         };
-        writeln!(self.body, "for {x} in {iter} {{").unwrap();
-        Ok(())
+        self.helpers.insert(if dense { INTERVALS } else { MERGE });
+        Ok(format!("{merge}({})", self.array(&members)))
     }
 
     fn scan(&mut self, index: LoopIndex, ranges: &[LoopRange], body: &[LoopNode]) -> Result<()> {
         let x = self.variable(index);
-        let mut close = "}\n";
-        match ranges {
+        let mut guarded = false;
+        let iter = match ranges {
             [range] if range.step.is_one() => {
-                if !range.guard.is_empty() {
+                guarded = !range.guard.is_empty();
+                if guarded {
                     let guard = self.clause(&range.guard)?;
-                    writeln!(self.body, "if {guard} {{").unwrap();
-                    close = "}}\n";
+                    self.open(&format!("if {guard}"));
                 }
                 let (lo, hi) = (self.bound(&range.lower, true)?, self.bound(&range.upper, false)?);
-                writeln!(self.body, "for {x} in {lo}..={hi} {{").unwrap();
+                format!("{lo}..={}", self.typed(hi))
             }
-            _ => self.union(&x, ranges)?,
-        }
+            _ => self.union(ranges)?,
+        };
+        self.open(&format!("for {x} in {iter}"));
         self.render(body)?;
-        self.body.push_str(close);
+        self.close();
+        if guarded {
+            self.close();
+        }
         Ok(())
     }
 
     fn render(&mut self, nodes: &[LoopNode]) -> Result<()> {
-        for node in nodes {
+        for (i, node) in nodes.iter().enumerate() {
             match node {
                 LoopNode::Let { index, value, body } => {
-                    let (x, value) = (self.variable(*index), self.quotient(value, false)?);
-                    writeln!(self.body, "{{ let {x} = {value};").unwrap();
+                    let value = self.quotient(value, false)?;
+                    let binding = format!("let {} = {};", self.variable(*index), self.typed(value));
+                    // The binding must not reach a later node.
+                    let last = i + 1 == nodes.len();
+                    if !last {
+                        self.line("{");
+                        self.depth += 1;
+                    }
+                    self.line(&binding);
                     self.render(body)?;
-                    self.body.push_str("}\n");
+                    if !last {
+                        self.close();
+                    }
                 }
                 LoopNode::If { any, body } => {
                     let any = any.iter().map(|all| self.clause(all)).collect::<Result<Vec<_>>>()?;
-                    writeln!(self.body, "if {} {{", any.join(" || ")).unwrap();
+                    let or = format!("\n{}|| ", "    ".repeat(self.depth + 1));
+                    self.open(&format!("if {}", any.join(&or)));
                     self.render(body)?;
-                    self.body.push_str("}\n");
+                    self.close();
                 }
-                LoopNode::Scan { index, ranges, body } => self.scan(*index, ranges, body)?,
+                LoopNode::Scan { index, ranges, body, .. } => self.scan(*index, ranges, body)?,
                 LoopNode::Call { name, arity } => {
-                    let coordinates: Vec<_> =
-                        (0..*arity).map(|k| format!("x{k} as i128")).collect();
-                    let (name, coordinates) = (name.to_string(), coordinates.join(","));
-                    writeln!(self.body, "emit({name:?}, &[{coordinates}]);").unwrap();
+                    let cast = if self.wide { "" } else { " as i128" };
+                    let coordinates: Vec<_> = (0..*arity).map(|k| format!("x{k}{cast}")).collect();
+                    let name = name.to_string();
+                    self.line(&format!("emit({name:?}, &[{}]);", coordinates.join(", ")));
                 }
             }
         }
@@ -320,13 +393,98 @@ impl Emitter {
     }
 }
 
-/// One self-contained Rust function that runs `nodes` with checked arithmetic and gives `emit`
-/// the name and the `i128` coordinates of each call. It reads every parameter before the first
-/// call.
-pub fn rust(nodes: &[LoopNode]) -> Result<String> {
-    let mut emitter = Emitter::default();
+/// The scan of `nodes` as a function inside `run`, and whether it can fail.
+fn function(
+    nodes: &[LoopNode],
+    params: &BTreeMap<Name, usize>,
+    wide: bool,
+) -> Result<(String, bool)> {
+    let (helpers, operations) = (BTreeSet::new(), BTreeSet::new());
+    let mut emitter = Emitter { params, wide, helpers, operations, depth: 2, body: String::new() };
     emitter.render(nodes)?;
-    Ok(width::finish(nodes, emitter))
+    let integer = emitter.integer();
+    let name = if wide { "wide" } else { "narrow" };
+    let mut text = format!("    fn {name}(");
+    text.extend(params.values().map(|slot| format!("p{slot}: {integer}, ")));
+    text.push_str("emit: &mut impl FnMut(&str, &[i128]))");
+    text.push_str(if wide { " -> Result<(), &'static str> {\n" } else { " {\n" });
+    if !emitter.helpers.is_empty() {
+        writeln!(text, "        type I = {integer};").unwrap();
+    }
+    for operation in &emitter.operations {
+        writeln!(
+            text,
+            "        fn {operation}(a: i128, b: i128) -> Result<i128, &'static str> {{
+            a.checked_{operation}(b).ok_or(\"overflow\")
+        }}"
+        )
+        .unwrap();
+    }
+    text.extend(emitter.helpers);
+    text.push_str(&emitter.body);
+    text.push_str(if wide { "        Ok(())\n    }\n" } else { "    }\n" });
+    Ok((text, !emitter.operations.is_empty()))
+}
+
+/// One self-contained Rust function `run` that gives `emit` the name and the `i128` coordinates
+/// of each call.
+///
+/// The scan uses plain `i64` arithmetic for the parameters that [`LoopNode::parameter_limit`]
+/// proves safe. For others it uses checked `i128` arithmetic and runs once without calls first.
+/// So `run` returns an error for a missing parameter or an overflow before the first call.
+pub fn rust(nodes: &[LoopNode]) -> Result<String> {
+    let mut text = HEADER.to_owned();
+    if nodes.is_empty() {
+        text.push_str("    let _ = (params, &mut emit);\n    Ok(())\n}\n");
+        return Ok(text);
+    }
+    let params: BTreeMap<Name, usize> = LoopNode::parameters(nodes).into_iter().zip(0..).collect();
+    let limit = LoopNode::parameter_limit(nodes);
+    if limit.is_some() {
+        text.push_str(&function(nodes, &params, false)?.0);
+    }
+    let checked = limit.is_none() || !params.is_empty();
+    let mut fallible = false;
+    if checked {
+        let (wide, can_fail) = function(nodes, &params, true)?;
+        text.push_str(&wide);
+        fallible = can_fail;
+    }
+    for (name, slot) in &params {
+        let name = name.to_string();
+        let read = format!("*params.get({name:?}).ok_or(\"missing parameter\")?");
+        writeln!(text, "    let p{slot} = {read};").unwrap();
+    }
+    if params.is_empty() {
+        text.push_str("    let _ = params;\n");
+    }
+    let slots: Vec<_> = params.values().map(|slot| format!("p{slot}")).collect();
+    let arguments = |cast: &str, emit: &str| {
+        let slots = slots.iter().map(|slot| format!("{slot}{cast}"));
+        slots.chain([emit.to_owned()]).collect::<Vec<_>>().join(", ")
+    };
+    if let Some(limit) = limit {
+        let narrow = format!("narrow({});", arguments(" as i64", "&mut emit"));
+        if !checked {
+            writeln!(text, "    {narrow}\n    Ok(())\n}}").unwrap();
+            return Ok(text);
+        }
+        writeln!(
+            text,
+            "    if [{}].iter().all(|p| (-{limit}..={limit}).contains(p)) {{
+        {narrow}
+        return Ok(());
+    }}",
+            slots.join(", ")
+        )
+        .unwrap();
+    }
+    if fallible {
+        let quiet = arguments("", "&mut |_: &str, _: &[i128]| {}");
+        writeln!(text, "    wide({quiet})?;").unwrap();
+    }
+    writeln!(text, "    wide({})\n}}", arguments("", "&mut emit")).unwrap();
+    Ok(text)
 }
 
 impl Schedule {

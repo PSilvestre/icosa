@@ -24,11 +24,8 @@ impl Default for Context {
 
 /// The bounds that give each floor its value.
 fn defined(floors: &[Floor]) -> Formula {
-    let bounds = |(k, Floor { numerator, divisor }): (usize, &Floor)| {
-        let floor = Affine::variable(Side::Output.var(k));
-        Atom::remainder_bounds(numerator.clone() - floor * divisor.clone(), divisor.clone())
-    };
-    Formula::all(floors.iter().enumerate().flat_map(bounds))
+    let bounds = floors.iter().zip(0..).flat_map(|(floor, k)| floor.bounds(Side::Output.var(k)));
+    Formula::all(bounds)
 }
 
 /// One range of a scan with its tests here.
@@ -147,6 +144,14 @@ impl Context {
         }
         rest.push(next);
         Ok(rest)
+    }
+
+    /// Whether every value of `x` in `range` is in `wide`.
+    pub(super) fn covers(&self, x: Var, wide: &LoopRange, range: &LoopRange) -> Result<bool> {
+        let tests = |range: &LoopRange| self.reduced(&range.tests(&Affine::variable(x)));
+        let wide = tests(wide);
+        let [row] = wide.clauses() else { return Ok(false) };
+        self.proves(&tests(range), row)
     }
 
     /// `range` without the conditions that hold here. `None` if it is empty here.

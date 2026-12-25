@@ -132,6 +132,7 @@ impl Draft {
     }
 
     fn strip(&mut self, statements: &[Name], level: usize, size: u32) -> Result<()> {
+        self.movable(&[])?;
         let chosen: BTreeSet<_> = statements.iter().copied().collect();
         if chosen.len() != statements.len() {
             return Err(invalid("strip needs distinct statements"));

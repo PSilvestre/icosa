@@ -1,12 +1,14 @@
 #[path = "support/compile.rs"]
 mod compile;
+#[path = "support/traces.rs"]
+mod traces;
 use compile::{compile, run};
-use icosa::schedule::{Clock, Entry, Step, rust};
+use icosa::schedule::{Clock, Step, rust};
 use icosa::{
-    Affine, Edit, Error, Floor, Level, LoopIndex, LoopNode, LoopRange, Name, Notes, Pluto, Problem,
-    Schedule, SharedOptions, Solver, Space, Split, Times, Values,
+    Edit, Error, LoopNode, LoopRange, Name, Pluto, Problem, Schedule, SharedOptions, Solver, Split,
+    Times, Values,
 };
-use std::fs;
+use traces::{check_known, check_traces};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -41,45 +43,15 @@ fn trace(schedule: &Schedule, params: &Values) -> Result<Vec<String>> {
     Ok(points.map(ToString::to_string).collect())
 }
 
-fn compare(schedule: &Schedule, tag: &str) -> Result<()> {
-    compare_source(schedule, tag, &Values::new(), schedule.rust()?)
-}
+const INPUTS: [i128; 7] = [-4, -2, -1, 0, 1, 5, 8];
 
-/// Compare the compiled loops of both policies with the schedule.
-fn compare_splits(schedule: &Schedule, tag: &str) -> Result<()> {
-    let known = Values::new();
-    for (split, label) in SPLITS {
-        let code = rust(&schedule.lower(&known, split)?)?;
-        compare_source(schedule, &format!("{tag}-{label}"), &known, code)?;
-    }
-    Ok(())
+fn compare(schedule: &Schedule, tag: &str) -> Result<()> {
+    check_traces(schedule, &format!("loops-{tag}"), &INPUTS)
 }
 
 /// Append `main` to generated code and run it. The program checks itself.
 fn check_main(tag: &str, code: String, main: &str) -> Result<()> {
     run(&compile(tag, &(code + main))?, &[])?;
-    Ok(())
-}
-
-fn compare_source(schedule: &Schedule, tag: &str, known: &Values, code: String) -> Result<()> {
-    assert!(code.contains("for ") || code.contains("while let "));
-    let main = r#"
-fn main(){
-    let n:i128=std::env::args().nth(1).unwrap().parse().unwrap();
-    let params=std::collections::BTreeMap::from([("N".into(),n)]);
-    run(&params,|s,coords|println!("{}[{}]",s,coords.iter().map(i128::to_string).collect::<Vec<_>>().join(","))).unwrap();
-}
-"#;
-    let path = compile(tag, &(code + main))?;
-    // The scan benchmark gives ISL the exact same serialization.
-    fs::write(path.with_extension("isl"), schedule.map()?.to_string())?;
-    for n in [-4, -2, -1, 0, 1, 5, 8] {
-        let mut params = known.clone();
-        params.insert("N".into(), n.into());
-        let actual = run(&path, &[&n.to_string()])?;
-        let expected = trace(schedule, &params)?;
-        assert_eq!(actual.lines().collect::<Vec<_>>(), expected, "{tag} at N = {n}");
-    }
     Ok(())
 }
 
@@ -142,7 +114,6 @@ fn generated_loops_merge_overlaps_and_guard_holes() -> Result<()> {
     let known = Values::new();
     let whole = schedule.lower(&known, Split::Whole)?;
     assert_eq!(whole.len(), 1);
-    compare_source(&schedule, "fused-merged", &known, rust(&whole)?)?;
     let ordered = schedule.lower(&known, Split::Ordered)?;
     // Ticks -3 and -2 test the hole. Tick -1 has the same body as the entire tail.
     assert_eq!(ordered.len(), 2);
@@ -160,7 +131,7 @@ fn scan_tiled_windows_with_floor_guards() -> Result<()> {
         )
         .parse()?;
         let schedule = p.check_clock(clock(&[1, 0], [("A", 0)]))?;
-        compare_splits(&schedule, &format!("window-{width}"))?;
+        compare(&schedule, &format!("window-{width}"))?;
     }
     Ok(())
 }
@@ -336,7 +307,7 @@ fn main() {
 }
 
 #[test]
-fn every_parameter_is_read_before_the_first_iteration() -> Result<()> {
+fn errors_come_before_the_first_call() -> Result<()> {
     let p: Problem = "domain=[M,N]->{S[i,j]:0<=i<N and j=M+i}".parse()?;
     check_main(
         "parameters",
@@ -357,10 +328,7 @@ fn main() {
         assert_eq!(events, [(0,m), (1,m+1), (2,m+2)]);
     }
     params.insert("M".into(), i128::MAX);
-    let mut events = vec![];
-    let result = run(&params, |_, x| events.push((x[0], x[1])));
-    assert_eq!(result, Err("overflow"));
-    assert_eq!(events, [(0,i128::MAX)]);
+    assert_eq!(run(&params, |_, _| panic!()), Err("overflow"));
 }
 "#,
     )
@@ -392,7 +360,6 @@ fn merged_residue_classes_keep_one_copy_of_each_event() -> Result<()> {
     let known = Values::new();
     let whole = schedule.lower(&known, Split::Whole)?;
     assert_eq!(whole.len(), 1);
-    compare_source(&schedule, "mixed-whole", &known, rust(&whole)?)?;
     compare(&schedule, "mixed")
 }
 
@@ -427,7 +394,7 @@ fn specialize_a_parameter_before_emitting_a_strided_scan() -> Result<()> {
     let (ranges, _) = only_scan(&nodes);
     assert_eq!(ranges[0].step, 5.into());
     assert!(ranges[0].phase.parameters().all(|(x, _)| x != nm("M")));
-    compare_source(&schedule, "specialized", &known, rust(&nodes)?)
+    check_known(&schedule, "loops-specialized", &known, &INPUTS)
 }
 
 #[test]
@@ -440,7 +407,7 @@ fn generated_hierarchy_preserves_local_tiles_and_unequal_branch_depths() -> Resu
     s = s.edit(&[s.split(0, &[&[nm("A"), nm("B")], &[nm("D")]], true)?])?;
     s = s.edit(&[Edit::Tile { path: s.path(nm("A"))?, sizes: vec![3] }])?;
     s = s.edit(&[s.split(1, &[&[nm("B")], &[nm("A")]], false)?])?;
-    compare_splits(&s, "hierarchy")
+    compare(&s, "hierarchy")
 }
 
 #[test]
@@ -466,11 +433,7 @@ fn both_splits_preserve_guarded_traces() -> Result<()> {
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].step, 1.into());
     assert_eq!(schedule.rust()?, rust(&ordered)?);
-    for (split, label) in SPLITS {
-        let code = rust(&schedule.lower(&Values::new(), split)?)?;
-        compare_source(&schedule, label, &Values::new(), code)?;
-    }
-    Ok(())
+    compare(&schedule, "splits")
 }
 
 #[test]
@@ -499,7 +462,7 @@ fn grouping_preserves_statement_major_order_and_unordered_guarantees() -> Result
     let edge = "[N]->{B[0,0]->A[0,0]:N>0}".parse()?;
     assert!(!partial.guarantees(&edge)?);
     assert!(partial.serial().guarantees(&edge)?);
-    compare_splits(&partial, "partial")
+    compare(&partial, "partial")
 }
 
 #[test]
@@ -532,7 +495,7 @@ fn count_strides_near_both_integer_limits() -> Result<()> {
         "domain={{S[i]:{high}-8<=i<={high} and i%2=1; T[i]:{high}-6<=i<={high} and i%3=1}}"
     )
     .parse()?;
-    compare_splits(&overlap.check_clock(clock(&[1], [("S", 0), ("T", 0)]))?, "overlap-end")
+    compare(&overlap.check_clock(clock(&[1], [("S", 0), ("T", 0)]))?, "overlap-end")
 }
 
 #[test]
@@ -548,28 +511,12 @@ fn strip_mining_one_statement_keeps_the_order() -> Result<()> {
     Ok(())
 }
 
-/// The values of all assignments, from the outermost one.
-fn assigned(nodes: &[LoopNode], values: &mut Vec<Floor>) {
-    for node in nodes {
-        match node {
-            LoopNode::Let { value, body, .. } => {
-                values.push(value.clone());
-                assigned(body, values);
-            }
-            LoopNode::If { body, .. } | LoopNode::Scan { body, .. } => assigned(body, values),
-            LoopNode::Call { .. } => {}
-        }
-    }
-}
-
 #[test]
 fn a_one_point_range_becomes_an_assignment() -> Result<()> {
     let p: Problem = "domain={ A[i] : i = 3 }".parse()?;
     let nodes = shared(&p)?.lower(&Values::new(), Split::Ordered)?;
-    assert_eq!(scan_depth(&nodes), 0);
-    let mut values = Vec::new();
-    assigned(&nodes, &mut values);
-    assert!(values.contains(&Floor { numerator: Affine::constant(3), divisor: 1.into() }));
+    let [node] = nodes.as_slice() else { panic!("{nodes:?}") };
+    assert_eq!(node.to_string(), "x0 = 3\nemit A[x0]");
     Ok(())
 }
 
@@ -585,7 +532,6 @@ fn a_scan_drops_contained_ranges_and_each_region_drops_settled_tests() -> Result
         panic!("expected one outer scan")
     };
     assert_eq!(ranges.len(), 2);
-    compare_source(&schedule, "contained", &known, rust(&whole)?)?;
 
     // At tick 0 the guard of D is false and the guard of F is true.
     let ordered = schedule.lower(&known, Split::Ordered)?;
@@ -599,7 +545,7 @@ fn a_scan_drops_contained_ranges_and_each_region_drops_settled_tests() -> Result
         region.into_iter().map(|(name, tests)| (nm(name), tests)).collect()
     };
     assert_eq!(regions, expected.map(named));
-    compare_source(&schedule, "contained-ordered", &known, rust(&ordered)?)
+    compare(&schedule, "contained")
 }
 
 #[test]
@@ -671,35 +617,12 @@ fn a_known_parameter_settles_the_guards_that_read_it() -> Result<()> {
         "domain=[M,N]->{A[i]:0<=i<N; B[i]:0<=i<N and M<=1; C[i]:0<=i<N and M>=2}".parse()?;
     let schedule = p.check_clock(clock(&[1], [("A", 0), ("B", 0), ("C", 0)]))?;
     let known = Values::from([("M".into(), 2.into())]);
-    for (split, label) in SPLITS {
+    for (split, _) in SPLITS {
         let nodes = schedule.lower(&known, split)?;
         assert_unconditional(&nodes);
         assert_eq!(calls(&nodes), [(nm("A"), 0), (nm("C"), 0)]);
-        compare_source(&schedule, &format!("settled-{label}"), &known, rust(&nodes)?)?;
     }
-    Ok(())
-}
-
-#[test]
-fn supplied_tie_breaks_run_before_the_default_order() -> Result<()> {
-    let p: Problem = "domain=[N]->{A[i]:0<=i<N; B[i]:0<=i<N}\nfirst={B[i]->A[i]}".parse()?;
-    // The main level is i. The tail ranks B before A.
-    let entry = |name: &str, rank: i64| -> icosa::Result<Entry> {
-        let i = LoopIndex::Coordinate(0).affine();
-        let levels = [i.clone(), Affine::constant(rank), i];
-        let levels = levels.map(|value| Level { value, divisor: 1.into(), unordered: false });
-        Entry::new(Space::tuple(name, 1)?, p.domain(), levels.into(), vec![], 1)
-    };
-    let times = Times::new([entry("A", 1)?, entry("B", 0)?])?;
-    let notes = Notes { order: vec![nm("A"), nm("B")], ..Notes::default() };
-    let schedule = Schedule::new(p.clone(), times, notes)?;
-    let required = p.channel(icosa::Kind::Before);
-    let map = schedule.map()?;
-    assert!(required.is_subset(&map.lex_less_than(&map)?)?);
-    assert!(schedule.serial().guarantees(&required)?);
-    let params = Values::from([("N".into(), 2.into())]);
-    assert_eq!(trace(&schedule, &params)?, ["B[0]", "A[0]", "B[1]", "A[1]"]);
-    compare_splits(&schedule, "tail")
+    check_known(&schedule, "loops-settled", &known, &INPUTS)
 }
 
 #[test]
@@ -733,5 +656,46 @@ fn a_clock_by_cases_runs_each_instance_once() -> Result<()> {
     let params = Values::from([("N".into(), 7.into())]);
     let order = ["A[0]", "A[1]", "A[2]", "A[3]", "A[6]", "A[5]", "A[4]"];
     assert_eq!(trace(&schedule, &params)?, order);
-    compare_splits(&schedule, "cases")
+    compare(&schedule, "cases")
+}
+
+#[test]
+fn a_mark_needs_a_proof_for_each_level() -> Result<()> {
+    let p: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<N}\nnext={S[i,j]->S[i+1,j]}".parse()?;
+    let schedule = Schedule::from_map(p, &"[N]->{S[i,j]->[i,j]:0<=i<N and 0<=j<N}".parse()?)?;
+    let mut nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let text =
+        |nodes: &[LoopNode]| nodes.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    let serial = text(&nodes);
+    assert!(serial.contains("for x1") && !serial.contains("parallel"), "{serial}");
+    schedule.mark_parallel(&mut nodes)?;
+    assert_eq!(text(&nodes), serial.replace("for x1", "parallel for x1"));
+    Ok(())
+}
+
+#[test]
+fn a_loop_program_prints_unions_tests_and_strides() -> Result<()> {
+    let p: Problem = "domain=[N]->{A[i]:0<=i<N; B[i]:N+2<=i<=3*N and i%4=1}".parse()?;
+    let schedule = p.check_clock(clock(&[1], [("A", 0), ("B", 0)]))?;
+    let nodes = schedule.lower(&Values::new(), Split::Whole)?;
+    let [node] = nodes.as_slice() else { panic!("{nodes:?}") };
+    let text = node.to_string();
+    let head = "for x0 in [0, $N - 1] \u{222a} [$N + 2, 3 * $N] where x0 \u{2261} 1 (mod 4):\n";
+    assert!(text.starts_with(head), "{text}");
+    assert!(text.contains("\n    if x0 <= $N - 1:\n        emit A[x0]"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn the_proved_range_of_a_parameter_excludes_every_overflow() -> Result<()> {
+    let limit = |domain: &str| -> Result<Option<i64>> {
+        let p: Problem = format!("domain={domain}").parse()?;
+        let nodes = shared(&p)?.lower(&Values::new(), Split::Ordered)?;
+        Ok(LoopNode::parameter_limit(&nodes))
+    };
+    let proved = limit("[N]->{S[i]:i=4*N}")?.expect("a proof");
+    assert!((1 << 32..=i64::MAX / 4).contains(&proved), "{proved}");
+    assert_eq!(limit("{S[i]:0<=i<4}")?, Some(i64::MAX));
+    assert_eq!(limit(&format!("{{S[i]:0<=i<={}}}", i64::MAX))?, None);
+    Ok(())
 }

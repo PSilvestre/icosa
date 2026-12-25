@@ -50,6 +50,9 @@ pub struct Program {
     threads: u32,
 }
 
+/// The offsets in `(i,j)` of the cells that an off-diagonal instance combines, in order.
+const INPUTS: [(i64, i64); 2] = [(1, 0), (0, -1)];
+
 impl Layout {
     fn check(&self, body: Body) -> Result<()> {
         let n = u64::from(self.n);
@@ -78,7 +81,7 @@ impl Body {
         let (instances, reads, writes, original, arity, wave) = match self {
             Self::Map(..) => (
                 format!("S[i] : 0 <= i < {n}"),
-                "{ S[i] -> X[i] }",
+                "{ S[i] -> X[i] }".to_owned(),
                 "{ S[i] -> Y[i] }",
                 "{ S[i] -> [i] }",
                 1,
@@ -86,7 +89,10 @@ impl Body {
             ),
             Self::Range(_) => (
                 format!("S[i,j] : 0 <= i <= j < {n}"),
-                "{ S[i,j] -> X[i] : i = j; S[i,j] -> Y[i+1,j] : i < j; S[i,j] -> Y[i,j-1] : i < j }",
+                format!(
+                    "{{ S[i,j] -> X[i] : i = j; {} }}",
+                    INPUTS.map(|(i, j)| format!("S[i,j] -> Y[i{i:+},j{j:+}] : i < j")).join("; ")
+                ),
                 "{ S[i,j] -> Y[i,j] }",
                 "{ S[i,j] -> [-i,j] }",
                 2,
@@ -105,7 +111,7 @@ impl Body {
         let scoped = |text: &str| text.parse::<Relation>()?.restrict_domain(&domain);
         let writes = scoped(writes)?;
         let accesses = Accesses {
-            reads: scoped(reads)?,
+            reads: scoped(&reads)?,
             entry: format!("{{ X[i] : 0 <= i < {n} }}").parse()?,
             exit: writes.range()?,
             must_writes: writes,
@@ -119,14 +125,12 @@ impl Body {
     }
 
     fn statement(self, pitch: u32) -> (&'static str, String, String) {
-        let (op, a, b, index) = match self {
-            Self::Map(op, c) => (op, "arena[i]".into(), format!("(int)({c}LL)"), "i".into()),
-            Self::Range(op) => (
-                op,
-                format!("out[k + {pitch}u]"),
-                "out[k - 1]".into(),
-                format!("i * {pitch}u + i + wave"),
-            ),
+        let (op, [a, b], index) = match self {
+            Self::Map(op, c) => (op, ["arena[i]".into(), format!("(int)({c}LL)")], "i".into()),
+            Self::Range(op) => {
+                let cell = |(i, j): (i64, i64)| format!("out[k {:+}]", i * i64::from(pitch) + j);
+                (op, INPUTS.map(cell), format!("i * {pitch}u + i + wave"))
+            }
         };
         let expr = match op {
             Op::Min => "a < b ? a : b",

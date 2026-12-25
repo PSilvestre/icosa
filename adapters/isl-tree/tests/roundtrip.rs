@@ -1,6 +1,6 @@
 use icosa::schedule::{Clock, Mark};
-use icosa::{Edit, Error, Flow, Problem, Relation};
-use icosa_isl_tree::{canonical, export, import};
+use icosa::{Accesses, Edit, Error, Flow, Problem, Relation, Schedule, Split, Values};
+use icosa_isl_tree::{canonical, export, import, import_checked, import_staged};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -25,6 +25,29 @@ fn map(text: &str) -> icosa::Result<Relation> {
 
 const BRANCHES: &str = include_str!("../../../tests/data/schedules/branches.st");
 
+/// The branch, mark, band and option of `BRANCHES` are where the text puts them.
+fn check_notes(copy: &Schedule, ordered: bool) -> icosa::Result<()> {
+    for entry in copy.times().entries() {
+        assert_eq!((entry.branches(), entry.path().len()), ([0].as_slice(), 1));
+        assert_eq!(entry.levels()[0].unordered, !ordered);
+    }
+    assert_eq!(copy.notes().marks, [Mark { path: vec![0], depth: 1, name: "evens".into() }]);
+    let bands = copy.bands()?;
+    let evens = bands.iter().find(|band| band.path == [0]).expect("lost band");
+    assert!(evens.levels == (1..2) && evens.permutable && evens.coincident == [true]);
+    let [anchor] = copy.notes().anchors.as_slice() else { panic!("lost option") };
+    assert_eq!((anchor.path.as_slice(), anchor.depth), ([0].as_slice(), 2));
+    assert!(anchor.options[0].contains("unroll"));
+    Ok(())
+}
+
+/// The loops of a schedule reach a statement.
+fn check_loops(schedule: &Schedule) -> icosa::Result<()> {
+    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    assert!(nodes.iter().any(|node| node.to_string().contains("emit ")));
+    Ok(())
+}
+
 #[test]
 fn same_flat_map_different_guarantees() -> Result {
     let problem: Problem = "domain={A[i]:0<=i<6}".parse()?;
@@ -40,17 +63,7 @@ fn same_flat_map_different_guarantees() -> Result {
         assert!(schedule.order(None)?.is_equal(&copy.order(None)?)?);
         assert_eq!(copy.guarantees(&sibling)?, ordered);
         assert!(copy.guarantees(&"{A[0]->A[2]; A[5]->A[3]}".parse()?)?);
-        for entry in copy.times().entries() {
-            assert_eq!((entry.branches(), entry.path().len()), ([0].as_slice(), 1));
-            assert_eq!(entry.levels()[0].unordered, !ordered);
-        }
-        assert_eq!(copy.notes().marks, [Mark { path: vec![0], depth: 1, name: "evens".into() }]);
-        let bands = copy.bands()?;
-        let evens = bands.iter().find(|band| band.path == [0]).expect("lost band");
-        assert!(evens.levels == (1..2) && evens.permutable && evens.coincident == [true]);
-        let [anchor] = copy.notes().anchors.as_slice() else { panic!("lost option") };
-        assert_eq!((anchor.path.as_slice(), anchor.depth), ([0].as_slice(), 2));
-        assert!(anchor.options[0].contains("unroll"));
+        check_notes(&copy, ordered)?;
     }
     Ok(())
 }
@@ -152,8 +165,6 @@ fn full_flow_matches_isl_for_serial_schedules() -> Result {
 
 #[test]
 fn checked_conditions_cover_every_reachable_prefix() -> Result {
-    use icosa::{Split, Values};
-    use icosa_isl_tree::import_checked;
     let problem: Problem = "domain={A[i]:0<=i<4}".parse()?;
     let text = r#"{ domain: "{ A[i] : 0<=i<4 }", child: { context: "{ : 1=1 }", child: {
         schedule: "[{ A[i] -> [i] }]", child: { guard: "{ [i] : i >= 0 }" } } } }"#;
@@ -161,7 +172,7 @@ fn checked_conditions_cover_every_reachable_prefix() -> Result {
     assert!(icosa_isl_tree::export(checked.schedule()).is_err());
     let exported = checked.export()?;
     assert!(exported.contains("context") && exported.contains("guard"));
-    assert!(!checked.schedule().lower(&Values::new(), Split::Ordered)?.is_empty());
+    check_loops(checked.schedule())?;
     assert!(import_checked(&problem, &text.replace("i >= 0", "i > 0")).is_err());
     assert!(import_checked(&problem, &text.replace("1=1", "1=0")).is_err());
     Ok(())
@@ -169,8 +180,6 @@ fn checked_conditions_cover_every_reachable_prefix() -> Result {
 
 #[test]
 fn root_expansion_retains_original_domain_after_edit() -> Result {
-    use icosa::{Accesses, Schedule, Split, Values};
-    use icosa_isl_tree::import_effectful;
     let p: Problem = "domain={A[]}".parse()?;
     let q: Problem = "domain={E[i]:0<=i<2}".parse()?;
     let old = Schedule::from_map(p.clone(), &"{A[]->[0]}".parse()?)?;
@@ -183,20 +192,18 @@ fn root_expansion_retains_original_domain_after_edit() -> Result {
     let old = old.bind_effects(&before)?;
     let text = r#"{ domain: "{ A[] }", child: { contraction: "{ E[i] -> A[] }",
         expansion: "{ A[] -> E[i] : 0<=i<2 }", child: { schedule: "[{ E[i] -> [i] }]" } } }"#;
-    let tree = import_effectful(&old, text, &q, &after)?;
+    let tree = import_staged(&old, text, &[], &q, &after)?;
     let tree = tree.edit(&[Edit::Mark { path: vec![], name: "copies".into() }])?;
     let copy = tree.export()?;
     assert!(copy.contains("expansion") && copy.contains("copies"));
-    assert!(!tree.schedule().lower(&Values::new(), Split::Ordered)?.is_empty());
-    assert!(import_effectful(&old, &copy, &q, &after)?.schedule().has_effects());
-    assert!(import_effectful(&old, &text.replace("0<=i<2", "0<=i<1"), &q, &after).is_err());
+    check_loops(tree.schedule())?;
+    assert!(import_staged(&old, &copy, &[], &q, &after)?.schedule().has_effects());
+    assert!(import_staged(&old, &text.replace("0<=i<2", "0<=i<1"), &[], &q, &after).is_err());
     Ok(())
 }
 
 #[test]
 fn root_extension_needs_the_inserted_effects_and_order() -> Result {
-    use icosa::{Accesses, Schedule, Split, Values};
-    use icosa_isl_tree::import_effectful;
     let p: Problem = "domain={A[]}".parse()?;
     let q: Problem = "domain={A[];S[]}\ninit={A[]->S[]}".parse()?;
     let old = Schedule::from_map(p.clone(), &"{A[]->[0]}".parse()?)?;
@@ -206,18 +213,16 @@ fn root_extension_needs_the_inserted_effects_and_order() -> Result {
     let after = extended.analyze(q.domain(), new.times())?;
     let text = r#"{ domain: "{ A[] }", child: { extension: "{ [] -> S[] }",
         child: { sequence: [ { filter: "{ A[] }" }, { filter: "{ S[] }" } ] } } }"#;
-    assert!(import_effectful(&old, text, &q, &after).is_err());
-    let tree = import_effectful(&old.bind_effects(&before)?, text, &q, &after)?;
+    assert!(import_staged(&old, text, &[], &q, &after).is_err());
+    let tree = import_staged(&old.bind_effects(&before)?, text, &[], &q, &after)?;
     assert!(tree.export()?.contains("extension"));
     assert!(tree.schedule().guarantees(&"{A[]->S[]}".parse()?)?);
-    assert!(!tree.schedule().lower(&Values::new(), Split::Ordered)?.is_empty());
+    check_loops(tree.schedule())?;
     Ok(())
 }
 
 #[test]
 fn expansion_in_a_set_keeps_the_original_filter_and_band() -> Result {
-    use icosa::{Accesses, Schedule};
-    use icosa_isl_tree::import_effectful;
     let p: Problem = "domain={A[i]:0<=i<3; B[i]:0<=i<3}".parse()?;
     let q: Problem = "domain={E[i,j]:0<=i<3 and 0<=j<2; B[i]:0<=i<3}".parse()?;
     let old = Schedule::from_map(p.clone(), &"{A[i]->[i,0]:0<=i<3;B[i]->[i,1]:0<=i<3}".parse()?)?;
@@ -238,18 +243,16 @@ fn expansion_in_a_set_keeps_the_original_filter_and_band() -> Result {
         { filter: "{ A[i] }", child: { contraction: "{ E[i,j]->A[i] }",
           expansion: "{ A[i]->E[i,j]:0<=j<2 }", child: { schedule: "[{ E[i,j]->[j] }]" } } },
         { filter: "{ B[i] }" } ] } } }"#;
-    let tree = import_effectful(&old, text, &q, &after)?;
+    let tree = import_staged(&old, text, &[], &q, &after)?;
     assert!(!tree.schedule().guarantees(&"{E[1,0]->B[1]}".parse()?)?);
     assert!(tree.schedule().guarantees(&"{E[1,1]->B[2]}".parse()?)?);
-    let copy = import_effectful(&old, &tree.export()?, &q, &after)?;
+    let copy = import_staged(&old, &tree.export()?, &[], &q, &after)?;
     assert!(copy.schedule().map()?.is_equal(&tree.schedule().map()?)?);
     Ok(())
 }
 
 #[test]
 fn extension_after_expansion_uses_the_reachable_band_prefix() -> Result {
-    use icosa::{Accesses, Schedule, Split, Values};
-    use icosa_isl_tree::{import_effectful, import_staged};
     let p: Problem = "domain={A[i]:0<=i<3}".parse()?;
     let q: Problem = "domain={E[i]:0<=i<3}".parse()?;
     let r: Problem = "domain={E[i]:0<=i<3; S[i]:0<=i<3}\ninit={E[i]->S[i]:0<=i<3}".parse()?;
@@ -269,9 +272,9 @@ fn extension_after_expansion_uses_the_reachable_band_prefix() -> Result {
     let read = |s: &str| import_staged(&old, s, &[(&mid, &renamed)], &r, &after);
     let tree = read(text)?;
     assert!(tree.schedule().guarantees(&"{E[1]->S[1]; S[1]->E[2]}".parse()?)?);
-    assert!(!tree.schedule().lower(&Values::new(), Split::Ordered)?.is_empty());
+    check_loops(tree.schedule())?;
     assert!(read(&tree.export()?)?.schedule().map()?.is_equal(&tree.schedule().map()?)?);
-    assert!(import_effectful(&old, text, &r, &after).is_err());
+    assert!(import_staged(&old, text, &[], &r, &after).is_err());
     assert!(read(&text.replace("i>=0", "i>0")).is_err());
     assert!(read(&text.replace("E[i]->A[i]", "E[i]->A[i+1]")).is_err());
     assert!(read(&text.replace("[i]->S[i]:0<=i<3", "[i]->S[i]:0<=i<4")).is_err());
@@ -280,8 +283,6 @@ fn extension_after_expansion_uses_the_reachable_band_prefix() -> Result {
 
 #[test]
 fn extension_in_a_sequence_counts_only_band_members() -> Result {
-    use icosa::{Accesses, Schedule};
-    use icosa_isl_tree::import_effectful;
     let p: Problem = "domain={A[]; B[]}".parse()?;
     let q: Problem = "domain={A[]; B[]; S[]}\ninit={A[]->S[]}".parse()?;
     let old = Schedule::from_map(p.clone(), &"{A[]->[0,2]; B[]->[1,0]}".parse()?)?;
@@ -296,7 +297,7 @@ fn extension_in_a_sequence_counts_only_band_members() -> Result {
           extension: "{ [2]->S[] }", child: { sequence: [
           { filter: "{ A[] }" }, { filter: "{ S[] }" } ] } } } },
         { filter: "{ B[] }" } ] } }"#;
-    let read = |s: &str| import_effectful(&old, s, &q, &after);
+    let read = |s: &str| import_staged(&old, s, &[], &q, &after);
     let tree = read(text)?;
     assert!(read(&tree.export()?)?.schedule().guarantees(&"{A[]->S[]; S[]->B[]}".parse()?)?);
     assert!(read(&text.replace("[2]->S", "[0,2]->S")).is_err());
