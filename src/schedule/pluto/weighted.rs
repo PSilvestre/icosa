@@ -1,9 +1,8 @@
 //! Split only additive objectives. Inside a large connected component,
 //! fix a direction and optimize one offset ceiling per named rule.
-use super::{
-    Candidate, Kind, Link, Next, Row, Solved, Solver, Start, explain, groups, place, required,
-    small, stalled, width,
-};
+use super::links::{Link, required, restrict};
+use super::route::{CLUSTER, DEPTH, Pass, Solver, Start, fits, gives_way};
+use super::{Candidate, Kind, Next, Row, Solved, explain, groups, place, stalled, width};
 use crate::{
     Error, Int, LimitReason, Result,
     schedule::search::{Score, Search},
@@ -24,10 +23,11 @@ impl Solver<'_> {
         dims: &[usize],
         mut links: Vec<Link>,
         start: Start,
+        pass: Pass,
     ) -> Result<Solved> {
         match start {
-            Start::Automatic => return self.recurse(dims, links, 0),
-            Start::Fallback => return self.decompose(dims, links, 0),
+            Start::Automatic => return self.recurse(dims, links, 0, pass),
+            Start::Fallback => return self.decompose(dims, links, 0, pass),
             Start::Separate => {}
         }
         if dims.is_empty() {
@@ -37,12 +37,18 @@ impl Solver<'_> {
             .priced(dims, &links, Direction::Groups(1))?
             .ok_or_else(|| stalled("no scalar row separates the weighted components", &links))?;
         let row = candidate.apply(&mut links)?;
-        Ok(prepend(row, self.recurse(dims, links, 0)?))
+        Ok(prepend(row, self.recurse(dims, links, 0, pass)?))
     }
 
-    fn recurse(&mut self, dims: &[usize], links: Vec<Link>, depth: usize) -> Result<Solved> {
+    fn recurse(
+        &mut self,
+        dims: &[usize],
+        links: Vec<Link>,
+        depth: usize,
+        pass: Pass,
+    ) -> Result<Solved> {
         explain::rows(depth);
-        if depth > 64 {
+        if depth > DEPTH {
             return Err(Error::Limit(LimitReason::ComponentRecursion));
         }
         // A new dense model would search all iterator dimensions again
@@ -50,24 +56,30 @@ impl Solver<'_> {
         if links.is_empty() {
             return self.local(dims, links);
         }
-        if depth == 0 && small(dims, &links) {
-            match self.local(dims, links.clone()) {
-                Err(error @ Error::Limit(LimitReason::Workspace { .. })) => {
-                    let next = Next::Route(Start::Fallback.route(), true);
-                    explain::transition(Some(&error), next);
+        if depth == 0 && fits(dims, &links) {
+            match self.model(dims, &links, pass.last) {
+                Err(error) if gives_way(&error) => {
+                    explain::transition(Some(&error), Next::Route("directions", pass.merge));
                 }
                 result => return result,
             }
         }
-        self.decompose(dims, links, depth)
+        self.decompose(dims, links, depth, pass)
     }
 
-    fn decompose(&mut self, dims: &[usize], mut links: Vec<Link>, depth: usize) -> Result<Solved> {
+    fn decompose(
+        &mut self,
+        dims: &[usize],
+        mut links: Vec<Link>,
+        depth: usize,
+        pass: Pass,
+    ) -> Result<Solved> {
         let ids = groups::connected(dims.len(), &links);
         if groups::count(&ids) > 1 {
             let mut parts = Vec::new();
             for group in groups::partition(dims, links, &ids) {
-                parts.push((group.members, self.recurse(&group.dims, group.links, depth)?));
+                let part = self.recurse(&group.dims, group.links, depth, pass)?;
+                parts.push((group.members, part));
             }
             return Ok(groups::join(dims, parts));
         }
@@ -81,18 +93,18 @@ impl Solver<'_> {
             }
             return Ok(out);
         }
-        let row = self.cheapest(dims, &links)?.apply(&mut links)?;
-        Ok(prepend(row, self.recurse(dims, links, depth + 1)?))
+        let row = self.cheapest(dims, &links, pass)?.apply(&mut links)?;
+        Ok(prepend(row, self.recurse(dims, links, depth + 1, pass)?))
     }
 
     /// The cheapest direction that carries a whole required link.
-    fn cheapest(&mut self, dims: &[usize], links: &[Link]) -> Result<Candidate> {
+    fn cheapest(&mut self, dims: &[usize], links: &[Link], pass: Pass) -> Result<Candidate> {
         let before = required(links).count();
         let dim = if self.opts.scalar_only() { 0 } else { width(dims) };
         let end = if dims.iter().all(|&d| d == dim) { dim } else { 2 * dim };
         let axes = (0..end).flat_map(|i| [Direction::Axis(i, 1), Direction::Axis(i, -1)]);
         let mut best = None;
-        let groups = [Direction::Groups(1), Direction::Groups(4)];
+        let groups = [Direction::Groups(1), Direction::Groups(CLUSTER)];
         for direction in groups.into_iter().chain(axes) {
             let Some((score, row)) = self.priced(dims, links, direction)? else { continue };
             let after = row.remaining(links);
@@ -111,7 +123,8 @@ impl Solver<'_> {
         // Use a legal proposal to select the slopes and edges to carry, then
         // fit all offsets together with the original named objectives.
         let validity = required(links).cloned().collect();
-        for proposal in self.solve(dims, validity, Start::Separate)?.rows {
+        let pass = Pass { modelled: false, ..pass };
+        for proposal in self.solve(dims, validity, Start::Separate, pass)?.rows {
             if let Some((_, row)) = self.priced(dims, links, Direction::Proposal(&proposal))?
                 && row.remaining(links) < before
             {
@@ -119,6 +132,37 @@ impl Solver<'_> {
             }
         }
         Err(stalled("no weighted direction or component proposal carries an order", links))
+    }
+
+    /// Fit the offsets of a legal solve to all preferences and keep its directions. A refitted
+    /// row ties no pair that the old one separates, so the rows after it stay legal.
+    pub(super) fn reprice(
+        &mut self,
+        dims: &[usize],
+        mut links: Vec<Link>,
+        mut solved: Solved,
+    ) -> Result<Solved> {
+        for e in &mut links {
+            e.named = true;
+        }
+        restrict(&mut links, &[])?;
+        for row in &mut solved.rows {
+            let fitted = match self.priced(dims, &links, Direction::Proposal(&*row)) {
+                // The orders are met, so a spent budget only leaves offsets as they are.
+                Err(Error::Limit(
+                    LimitReason::ComponentDirections | LimitReason::ClockFeasibilityChecks,
+                )) => None,
+                fitted => fitted?,
+            };
+            if let Some((_, fitted)) = fitted {
+                *row = fitted.apply(&mut links)?;
+            } else {
+                restrict(&mut links, std::slice::from_ref(&*row))?;
+            }
+        }
+        // A row fits the pairs that the rows before it leave, so it can start a band.
+        solved.starts = (0..solved.rows.len()).collect();
+        Ok(solved)
     }
 
     // A scalar row strictly separates groups. A signed axis can leave ties for
@@ -177,7 +221,7 @@ impl Solver<'_> {
                 }
                 ranges.push(bounds);
             }
-            if let Some(goal) = rule[0].goal {
+            if let Some(goal) = rule[0].goal() {
                 search.prefer(rule[0].kind, goal, soft);
             }
         }

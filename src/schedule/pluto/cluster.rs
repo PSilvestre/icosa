@@ -2,20 +2,17 @@
 //! committing to a scalar row that separates the components.
 use super::axes::{Cut, Scope};
 use super::groups::{Group, Incidence, components, count, direction, join, partition, spacing};
-use super::{
-    Kind, Link, Row, Solved, Solver, Start, explain, place, required, restrict, runtime, sinks,
-    stalled, width,
-};
-use crate::{Error, LimitReason, Result, algebra::Side, name::Var};
+use super::links::{Link, required, restrict};
+use super::route::{DEPTH, FUSION, Pass, Solver, Start, fits};
+use super::{Kind, Next, Row, Solved, explain, place, sinks, stalled, width};
+use crate::{Error, LimitReason, Result, algebra::Side, name::Var, runtime};
 use std::collections::BTreeSet;
-
-/// Maximum group size for greedy pairwise fusion.
-const FUSION: usize = 64;
 
 #[derive(Clone, Copy)]
 struct Level {
     fusion: usize,
     depth: usize,
+    pass: Pass,
 }
 
 impl Solver<'_> {
@@ -25,6 +22,7 @@ impl Solver<'_> {
         dims: &[usize],
         mut links: Vec<Link>,
         start: Start,
+        pass: Pass,
     ) -> Result<Solved> {
         let (fusion, loops) = match start {
             Start::Separate => (1, vec![]),
@@ -33,7 +31,7 @@ impl Solver<'_> {
             }
             Start::Automatic | Start::Fallback => (FUSION, vec![]),
         };
-        self.inside(dims, links, loops, Level { fusion, depth: 0 })
+        self.inside(dims, links, loops, Level { fusion, depth: 0, pass })
     }
 
     /// Group the components of the required order, and fuse them up to `limit` statements.
@@ -157,11 +155,12 @@ impl Solver<'_> {
         let fixed = |s: usize| -> BTreeSet<usize> {
             let single = loops.iter().filter_map(|row| {
                 let mut used = (0..dims[s]).filter(|&i| row[s].coefficients[i] != 0);
-                used.next().filter(|_| self.merge && used.next().is_none())
+                used.next().filter(|_| level.pass.merge && used.next().is_none())
             });
             single.collect()
         };
         let fixed: Vec<BTreeSet<usize>> = (0..dims.len()).map(fixed).collect();
+        self.merged |= fixed.iter().any(|axes| !axes.is_empty());
         let open: Vec<usize> = dims.iter().zip(&fixed).map(|(d, fixed)| d - fixed.len()).collect();
         let hidden = |e: &mut Link| -> Result<()> {
             let sides = [(Side::Input, &fixed[e.a]), (Side::Output, &fixed[e.b])];
@@ -175,10 +174,8 @@ impl Solver<'_> {
             e.pairs = e.pairs.derive((**e.pairs).clone().project(vars)?.rename(shift));
             Ok(())
         };
-        let projected = runtime::map(links.iter_mut(), hidden);
-        let mut out = projected
-            .and_then(|_| self.split(&open, links, level))
-            .inspect_err(|_| self.retry |= open != dims)?;
+        runtime::map(links.iter_mut(), hidden)?;
+        let mut out = self.split(&open, links, level)?;
         for row in &mut out.rows {
             for (plane, axes) in row.iter_mut().zip(&fixed) {
                 for &i in axes {
@@ -210,31 +207,38 @@ impl Solver<'_> {
         &mut self,
         dims: &[usize],
         mut links: Vec<Link>,
-        Level { fusion, depth }: Level,
+        Level { fusion, depth, pass }: Level,
     ) -> Result<Solved> {
         explain::rows(0);
-        if depth > 64 {
+        if depth > DEPTH {
             return Err(Error::Limit(LimitReason::ComponentRecursion));
         }
-        let next = Level { fusion: FUSION, depth: depth + 1 };
+        let next = Level { fusion: FUSION, depth: depth + 1, pass };
         let ids = self.groups(dims, &links, fusion)?;
         if count(&ids) <= 1 {
             if required(&links).next().is_none() {
                 return self.local(dims, vec![]);
             }
             let result = self.sparse(dims, &links, next);
-            return self.after_sparse(result, dims, links, depth);
+            // The model can still order components that no fixed direction orders.
+            let failed = depth == 0 && pass.modelled;
+            if !matches!(result, Err(Error::Stalled)) || failed || !fits(dims, &links) {
+                return result;
+            }
+            explain::transition(Some(&Error::Stalled), Next::Route("model", pass.merge));
+            let solved = self.model(dims, &links, pass.last)?;
+            explain::transition(None, Next::Route("directions", pass.merge));
+            return Ok(solved);
         }
         let times = spacing(&ids, &links)?;
-        let allow_placement = fusion > 1 && self.merge && !self.carry;
+        let allow_placement = fusion > 1 && pass.merge && !self.carry;
         let mut prefix = None;
         if allow_placement && depth == 0 {
-            match self.across_cut(dims, &links, &times).inspect_err(|_| self.retry = true)? {
+            match self.across_cut(dims, &links, &times)? {
                 Some(Cut::Project(candidate)) => {
-                    return candidate
-                        .apply(&mut links)
-                        .and_then(|row| self.inside(dims, links, vec![row], next))
-                        .inspect_err(|_| self.retry = true);
+                    self.merged = true;
+                    let row = candidate.apply(&mut links)?;
+                    return self.inside(dims, links, vec![row], next);
                 }
                 Some(Cut::Prefix(row)) => prefix = Some(row),
                 None => {}
@@ -244,6 +248,7 @@ impl Solver<'_> {
             return Err(stalled("component spacing exceeds the offset bound", &links));
         }
         let sinks = if allow_placement { sinks::collect(dims, &links, &times) } else { Vec::new() };
+        self.merged |= prefix.is_some() || !sinks.is_empty();
         let mut parts = Vec::new();
         for Group { members, dims: group, links: mut edges } in partition(dims, links, &ids) {
             // A cut separates groups. It does not prevent the statements
@@ -251,7 +256,8 @@ impl Solver<'_> {
             let loops = if group.len() > 1 {
                 // Alignment can join statements even if only a subset shares a loop.
                 // Greedy fusion requires a common loop for the whole group.
-                let aligned = self.merge && edges.iter().any(|e| e.kind == Kind::Align);
+                let aligned = pass.merge && edges.iter().any(|e| e.kind == Kind::Align);
+                self.merged |= aligned;
                 let scope = if aligned { Scope::Aligned } else { Scope::All };
                 self.shared_loops(&group, &mut edges, scope)?
             } else {
@@ -264,7 +270,7 @@ impl Solver<'_> {
         }
         let mut out = join(dims, parts);
         out.rows.insert(0, place(direction(dims, 0, 0), times));
-        self.place_sinks(&mut out.rows, &sinks).inspect_err(|_| self.retry = true)?;
+        self.place_sinks(&mut out.rows, &sinks)?;
         if let Some(row) = prefix {
             // The prefix is weakly legal. The original suffix still orders
             // all ties, and exact copies of the prefix cannot break a tie.

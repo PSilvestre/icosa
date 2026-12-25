@@ -1,9 +1,9 @@
 //! Affine Farkas constraints from integral generators, refined with
 //! counterexamples when the rational relaxation has fractional vertices.
 use super::{
-    Fusion, Hyperplane, Kind, Link, Pluto, Row, Solver,
-    groups::{self, Group},
-    required, width,
+    Hyperplane, Kind, Pluto, Row, groups,
+    links::{Link, required},
+    route::Solver,
 };
 use crate::{
     Affine, Error, Int, LimitReason, Matrix, Name, Optimum, Rational, Result, Simplex,
@@ -125,7 +125,7 @@ impl Model {
             .collect();
         let named: Vec<_> = links
             .chunk_by(|a, b| a.rule == b.rule)
-            .filter_map(|rule| Some((&rule[0], rule[0].goal?)))
+            .filter_map(|rule| Some((&rule[0], rule[0].goal()?)))
             .collect();
         let mut size = 0usize;
         let mut take = |columns: usize| -> Result<usize> {
@@ -262,9 +262,6 @@ impl Model {
         let start = self.columns[id].slope;
         let iterators = start..start + 2 * dim;
         let parameters = iterators.end..iterators.end + 2 * self.params.len();
-        if opts.max_norm != u32::MAX {
-            self.cap(iterators.clone(), opts.max_norm)?;
-        }
         for k in 0..dim + self.params.len() {
             let fixed = k >= dim && !opts.parametric;
             let limit = if fixed { Some(0) } else { opts.max_coefficient };
@@ -655,52 +652,10 @@ impl Model {
 }
 
 impl Solver<'_> {
-    /// The next dense row. It extends the band `rows`, or carries the most required pieces.
-    pub(super) fn next_row(
-        &mut self,
-        dims: &[usize],
-        links: &[Link],
-        rows: &[Row],
-    ) -> Result<Option<Row>> {
-        if !self.carry
-            && self.opts.fusion == Fusion::Auto
-            && !self.opts.goals.explicit()
-            && let Some(row) = self.coincident(dims, links, rows)?
-        {
-            return Ok(Some(row));
-        }
-        self.fit(dims, links, rows, width(dims), true)
-    }
-
-    // At zero distance the shared envelope is optimal. The remaining costs add
-    // across groups. Keep the rank deadline of the full band in every group.
-    fn coincident(&mut self, dims: &[usize], links: &[Link], rows: &[Row]) -> Result<Option<Row>> {
-        let height = width(dims);
-        let ids = groups::connected(dims.len(), links);
-        if groups::count(&ids) <= 1 {
-            return Ok(None);
-        }
-        let mut row = groups::direction(dims, 0, 0);
-        for Group { members, dims, mut links } in groups::partition(dims, links.to_vec(), &ids) {
-            for e in links.iter_mut().filter(|e| e.kind == Kind::Near) {
-                e.kind = Kind::Align;
-            }
-            let prefix: Vec<Row> =
-                rows.iter().map(|r| members.iter().map(|&s| r[s].clone()).collect()).collect();
-            let Some(part) = self.fit(&dims, &links, &prefix, height, false)? else {
-                return Ok(None);
-            };
-            for (s, plane) in members.into_iter().zip(part) {
-                row[s] = plane;
-            }
-        }
-        Ok(Some(row))
-    }
-
     /// Fit one dense row. In a band of `height` rows it must be independent of `rows`, but a
     /// carrying row can repeat a direction. Unless `relax` is set, the row must meet every
     /// alignment and the shared proximity bound.
-    fn fit(
+    pub(super) fn fit(
         &mut self,
         dims: &[usize],
         links: &[Link],

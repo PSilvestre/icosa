@@ -1,9 +1,8 @@
 //! Discover directions across statements and check their offsets against the scoped links.
 use super::groups::{Incidence, components, direction, plane};
-use super::{
-    Candidate, Hyperplane, Kind, Link, Row, Solver, distances, offset_graph, offsets, place,
-    required, restrict, width,
-};
+use super::links::{Link, distances, required, restrict};
+use super::route::Solver;
+use super::{Candidate, Hyperplane, Kind, Row, offset_graph, offsets, place, width};
 use crate::{Int, Result, algebra::Side};
 use std::collections::BTreeSet;
 
@@ -180,7 +179,7 @@ impl Solver<'_> {
         other: &[Axis],
     ) -> Result<Option<Row>> {
         let opts = self.opts;
-        let limit = i64::from(opts.max_coefficient.unwrap_or(u32::MAX).min(opts.max_norm - 1));
+        let limit = i64::from(opts.max_coefficient.unwrap_or(u32::MAX));
         let links: Vec<&Link> = required(links).collect();
         let planes = |factor: i64| -> Option<Row> {
             let mut planes = signed(dims, base, 1);

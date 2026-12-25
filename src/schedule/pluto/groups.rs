@@ -1,5 +1,6 @@
 //! Groups of statements and the links between them.
-use super::{Graph, Hyperplane, Kind, Link, Row, Solved, width};
+use super::{Hyperplane, Kind, Row, Solved, links::Link, width};
+use crate::schedule::search::Graph;
 use crate::{Int, Result, Values};
 use std::collections::BTreeMap;
 
@@ -166,7 +167,7 @@ pub(super) fn connected(n: usize, links: &[Link]) -> Vec<usize> {
     let edges = links.chunk_by(|a, b| a.rule == b.rule).flat_map(|rule| {
         rule.iter().flat_map(move |e| {
             // A named maximum over disjoint pairs still couples those pairs.
-            let a = if e.goal.is_some() { rule[0].a } else { e.a };
+            let a = if e.goal().is_some() { rule[0].a } else { e.a };
             [(a, e.a), (e.a, a), (a, e.b), (e.b, a)]
         })
     });
