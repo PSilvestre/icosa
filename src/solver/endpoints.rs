@@ -4,6 +4,7 @@ use super::linear::{coordinates, mirror, regions, split_exclusions};
 use super::{Affine, Atom, Clause, Formula, MAX_PIECES, joint_feasible, local_index, locals};
 use super::{next_index, rename, temporary_index, witnesses};
 use crate::name::Var;
+use crate::runtime::Meter;
 use crate::{Error, LimitReason, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -117,6 +118,7 @@ impl Formula {
         let mut left: Vec<_> = found.iter().map(|c| Self(vec![c.row.clone()])).collect();
         let rivals = if contested(&found) { found.as_slice() } else { &[] };
         let mut units = MAX_PIECES;
+        let mut meter = Meter::new(&mut units);
         for (j, rival) in rivals.iter().enumerate() {
             let beaten = rival.beaten(axes, first)?;
             for (i, (own, left)) in found.iter().zip(&mut left).enumerate() {
@@ -128,7 +130,7 @@ impl Formula {
                 let entries = &beaten[..own.bounded.min(rival.bounded) + usize::from(equal)];
                 let worse = Self(entries.iter().flat_map(|f| f.0.iter().cloned()).collect());
                 *left = std::mem::take(left)
-                    .without_defined(worse, &mut units)?
+                    .without_defined(worse, &mut meter)?
                     .ok_or(Error::Limit(LimitReason::EndpointComparisons))?;
             }
         }

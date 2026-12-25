@@ -47,7 +47,7 @@ reports print the same words.
 | Name | What it tells you |
 |---|---|
 | `violation`, `unordered` | A supplied schedule reverses a required pair, or leaves it in either order |
-| `cycle` | The required pairs contradict each other. No schedule exists. |
+| `cycle` | The required pairs contradict each other, so no schedule exists. Only operations that enumerate the pairs report it: `linearize`, `Memory::schedule` and `Objectives::rank`. A solver reports `stalled` or `exhausted`. |
 | `exhausted` | No clock of the searched family is legal |
 | `stalled` | The affine search stopped without an answer |
 | `limit`, `deadline`, `cancelled` | The question is undecided |
@@ -61,14 +61,10 @@ reports print the same words.
 ## Solver workspace
 
 `Request::default().with_workspace_limit(64 << 20)` allows 64 MiB for the
-dense tables of an affine scheduler, symbolic counts and measurements. The default is
-128 MiB. Read
-`request.peak_workspace_bytes()` afterwards.
-
-The limit covers coefficient rows, rank scratch space and simplex tables,
-including live branch copies. For counts it covers cones, hulls and shared
-floors. Measurement includes binding arrays, serial scratch, candidate records and trial evidence. Other set and relation operations, big integers and allocator overhead
-are outside it. Measure process memory separately.
+dense tables of schedulers, counts and measurements. The default is 128 MiB.
+Read `request.peak_workspace_bytes()` afterwards.
+[`with_workspace_limit`](../src/runtime.rs) lists what the limit covers.
+Measure process memory separately.
 
 `Fusion::Auto` splits a problem that does not fit. `Fusion::Joint` reports
 `LimitReason::Workspace` with the bytes requested and available. Neither
@@ -85,10 +81,9 @@ a context shared by a group of objects. Icosa passes them per call.
 | `max_operations`, reset, abort | `Request` with a limit, a deadline or `cancel` |
 | `on_error`, last error | `Result` in Rust, exceptions in Python |
 | `schedule_algorithm` | `Solver::Pluto`, `Feautrier`, `Shared` or `Auto` |
-| `schedule_max_coefficient`, `schedule_max_constant_term`, `schedule_parametric` | `Pluto::max_coefficient`, `max_offset`, `parametric`. `max_norm` limits the sum of iterator coefficients. |
+| `schedule_max_coefficient`, `schedule_max_constant_term`, `schedule_parametric` | `Pluto::max_coefficient`, `max_offset`, `parametric`.  |
 | `schedule_outer_coincidence`, `schedule_maximize_coincidence` | `Goals::parallel` on named rules. Check with `is_parallel`. |
 | `schedule_whole_component`, `schedule_serialize_sccs` | `Fusion::Joint`, `Auto` or `Separate` |
-| `schedule_maximize_band_depth` | `Pluto::maximize_band_depth` |
 | `ast_build_group_coscheduled`, `ast_build_separation_bounds` | `Split::Ordered` or `Split::Whole` in `Schedule::lower` |
 | `tile_scale_tile_loops`, `tile_shift_point_loops` | Tiles add floor-divided levels and keep the original points |
 | `context`, `gbr`, `closure`, `convex`, `bound` | Internal. Icosa selects the algorithm and reports exactness. |

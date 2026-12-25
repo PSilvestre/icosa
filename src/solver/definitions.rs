@@ -2,8 +2,10 @@
 //! witness for each input. Keep the residual tests as the domain guard.
 //! Locals without such a sequence become floors by a search for their domain.
 use super::linear::{mirror, regions, split_exclusions};
-use super::{Affine, Atom, Clause, Condition, Floor, Formula, Piece, Test, check_size, simplify};
-use super::{implies, locals, next_index, quantified, rename, substitute, temporary_index};
+use super::{Affine, Atom, Clause, Condition, Floor, Formula, MAX_PIECES, Piece, Test, check_size};
+use super::{
+    implies, locals, next_index, quantified, rename, simplify, substitute, temporary_index,
+};
 use crate::name::Var;
 use crate::{Error, Int, LimitReason, Result};
 use num_integer::Integer;
@@ -269,9 +271,9 @@ impl Formula {
         Ok(kept)
     }
 
-    /// The only way from a clause to a [`Piece`]. Without axes the pieces test membership. With
-    /// axes each clause must determine them. The input arity stays zero.
-    pub(crate) fn pieces(&self, axes: &[Var]) -> Result<Vec<Piece>> {
+    /// The only way from a clause to a [`Piece`], over `inputs` input coordinates. Without axes
+    /// the pieces test membership. With axes each clause must determine them.
+    pub(crate) fn explicit_pieces(&self, axes: &[Var], inputs: usize) -> Result<Vec<Piece>> {
         let undetermined = Error::Unsupported("implicit quasi-affine function");
         if self.variables().any(|x| matches!(x, Var::Output(_)) && !axes.contains(&x)) {
             return Err(undetermined);
@@ -286,7 +288,7 @@ impl Formula {
             // The tidy clause can state a residue of an axis without the local that fixes it.
             let known = [&tidy, row].into_iter().find_map(|row| Some((row, steps(row)?)));
             if let Some((row, steps)) = known {
-                out.extend(piece(row, steps, axes)?);
+                out.extend(piece(row, steps, axes, inputs)?);
                 continue;
             }
             let domain = Self(vec![tidy]);
@@ -298,7 +300,7 @@ impl Formula {
             }
             for row in domain.defined()?.0 {
                 let Some(steps) = steps(&row) else { return Err(undetermined) };
-                out.extend(piece(&row, steps, axes)?);
+                out.extend(piece(&row, steps, axes, inputs)?);
             }
         }
         Ok(out)
@@ -307,10 +309,16 @@ impl Formula {
     /// The same points with each clause in its `canonical` form, once, in the order of the first
     /// copies.
     pub(crate) fn canonical(self) -> Self {
-        let single = self.0.len() <= 1;
-        let mut seen = BTreeSet::new();
-        let rows = self.0.into_iter().filter_map(canonical);
-        Self(rows.filter(|row| single || seen.insert(row.clone())).collect())
+        let mut rows: Vec<Clause> = self.0.into_iter().filter_map(canonical).collect();
+        if rows.len() > 1 {
+            let fresh: Vec<bool> = {
+                let mut seen = BTreeSet::new();
+                rows.iter().map(|row| seen.insert(row)).collect()
+            };
+            let mut fresh = fresh.into_iter();
+            rows.retain(|_| fresh.next() == Some(true));
+        }
+        Self(rows)
     }
 }
 
@@ -390,13 +398,18 @@ fn residue_window(row: &[Atom], x: Var, unknown: &BTreeSet<Var>) -> Option<Vec<D
 
 /// `row` with the value of each unknown written out. In a form of the result `Var::Output(k)` is
 /// floor `k`. `None`: the clause is empty.
-fn piece(row: &Clause, steps: Vec<Definition>, axes: &[Var]) -> Result<Option<Piece>> {
+fn piece(
+    row: &Clause,
+    steps: Vec<Definition>,
+    axes: &[Var],
+    inputs: usize,
+) -> Result<Option<Piece>> {
     let mut values = BTreeMap::new();
-    let mut floors: Vec<FloorKey> = vec![];
+    let mut floors: Vec<Floor> = vec![];
     for (x, numerator, divisor) in steps {
         let mut value = numerator.replace(&known(&values));
         if !divisor.is_one() {
-            let floor = (value, divisor);
+            let floor = Floor { numerator: value, divisor };
             let k = floors.iter().position(|old| *old == floor).unwrap_or(floors.len());
             if k == floors.len() {
                 floors.push(floor);
@@ -409,18 +422,17 @@ fn piece(row: &Clause, steps: Vec<Definition>, axes: &[Var]) -> Result<Option<Pi
     }
     let value = known(&values);
     let tests = row.iter().map(|Atom(f, test)| Atom(f.replace(&value), test.clone())).collect();
-    let bounds = floors.iter().zip(0..).flat_map(|(key, k)| floor_bounds(Var::Output(k), key));
+    let bounds = floors.iter().zip(0..).flat_map(|(floor, k)| floor.bounds(Var::Output(k)));
     let (Some(tests), Some(bounds)) = (simplify(tests), simplify(bounds.collect())) else {
         return Ok(None);
     };
     // The bounds of a floor hold everywhere.
     let guards = tests.into_iter().filter(|a| !implies(&bounds, std::slice::from_ref(a)));
-    let floors = floors.into_iter().map(|(numerator, divisor)| Floor { numerator, divisor });
     Ok(Some(Piece {
-        floors: floors.collect(),
+        floors,
         guards: guards.map(|Atom(form, test)| Condition { form, test }).collect(),
         values: axes.iter().map(|&x| value(x)).collect(),
-        input_arity: 0,
+        input_arity: inputs,
     }))
 }
 
@@ -472,9 +484,8 @@ pub(super) fn reduced_floor((numerator, divisor): &FloorKey) -> (Affine, Option<
     (whole, Some((sign, (n, d))))
 }
 
-/// The bounds 0 <= numerator - d*x < d, which make `x` the floor.
-fn floor_bounds(x: Var, (numerator, d): &FloorKey) -> [Atom; 2] {
-    Atom::remainder_bounds(numerator.clone() - Affine::variable(x) * d.clone(), d.clone())
+fn floor_bounds(x: Var, (numerator, divisor): &FloorKey) -> [Atom; 2] {
+    Floor { numerator: numerator.clone(), divisor: divisor.clone() }.bounds(x)
 }
 
 /// Another name for each local, so that the names of locals are free for shared floors. No
@@ -563,12 +574,9 @@ impl Formula {
         axes: &[Var],
     ) -> Result<Option<(Self, Vec<Var>)>> {
         let [first, _, ..] = self.clauses() else { return Ok(None) };
-        let mut storage = crate::runtime::Workspace::for_model(0)?;
-        let probe = |row: &Clause, work: &mut crate::runtime::Workspace| -> Result<_> {
-            let terms = row.iter().fold(0usize, |n, a| n.saturating_add(a.0.terms().len()));
-            work.include::<(Var, Int)>(terms)?;
+        let steps_of = |row: &Clause| -> Result<_> {
+            let terms: usize = row.iter().map(|a| a.0.terms().len()).sum();
             let names = locals(row);
-            work.include::<Definition>(names.len())?;
             // Each missing coordinate can require an opposite-bound scan.
             let scans = row.len().saturating_mul(names.len());
             crate::runtime::charge_many(
@@ -577,21 +585,15 @@ impl Formula {
             )?;
             Ok(triangular(row, names))
         };
-        let Some(steps) = probe(first, &mut storage)? else { return Ok(None) };
+        let Some(steps) = steps_of(first)? else { return Ok(None) };
         let mut identical = true;
         for row in &self.0[1..] {
-            let Some(next) = probe(row, &mut storage.fork())? else { return Ok(None) };
+            let Some(next) = steps_of(row)? else { return Ok(None) };
             if next != steps {
                 identical = false;
                 break;
             }
         }
-        let check_names = |names: &BTreeSet<Var>| -> Result<()> {
-            if let Some(last) = names.iter().copied().filter_map(super::local_index).max() {
-                base.checked_add(last).ok_or(Error::ALLOCATION)?;
-            }
-            Ok(())
-        };
         let mut normalized = Self::default();
         let inputs: BTreeSet<_>;
         let (domain, names) = if identical {
@@ -599,6 +601,7 @@ impl Formula {
             let names = steps.into_iter().map(|(x, _, _)| x).collect::<BTreeSet<_>>();
             (self, names)
         } else {
+            let mut storage = crate::runtime::Workspace::for_model(0)?;
             let mut floors = Floors::default();
             let mut shared = None;
             for row in &self.0 {
@@ -608,13 +611,12 @@ impl Formula {
                 // for each original local. Limit speculative expansion per clause.
                 let rows = row.len().saturating_add(2 * names.len());
                 let cells = rows.saturating_mul(vars.len() + 1);
-                if check_size(cells, names.len().max(1)).is_err() {
+                if cells.saturating_mul(names.len().max(1)) > MAX_PIECES {
                     return Ok(None);
                 }
                 crate::runtime::charge_many(crate::Work::Region, names.len())?;
                 crate::runtime::expansion(cells * names.len())?;
                 storage.include::<Int>(cells)?;
-                check_names(&names)?;
                 let Some(part) = floors.restate(row) else { return Ok(None) };
                 let Some(row) = part.0.first() else { continue };
                 let used = locals(row);
@@ -628,8 +630,6 @@ impl Formula {
             (&normalized, shared.unwrap_or_default())
         };
         let expose = open(base);
-        check_names(&names)?;
-        storage.include::<Var>(names.len())?;
         // Slicing sums the last axis first. Sum the coordinates bounded by a
         // floor before projecting its quotient, keeping the numerator until last.
         let ordered = axes

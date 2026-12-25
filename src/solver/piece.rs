@@ -1,7 +1,7 @@
 //! Conjunctions with each floor and each value written as an executable affine form.
-use super::{Affine, Test};
+use super::{Affine, Atom, Formula, Test};
 use crate::name::Var;
-use crate::runtime::{Traversal, Workspace};
+use crate::runtime::Traversal;
 use crate::{Error, Int, Name, Result, Values, invalid};
 use num_integer::Integer;
 
@@ -57,6 +57,14 @@ pub struct Floor {
     pub divisor: Int,
 }
 
+impl Floor {
+    /// The bounds `0 <= numerator - divisor*x < divisor`, which make `x` the floor.
+    pub(crate) fn bounds(&self, x: Var) -> [Atom; 2] {
+        let multiple = Affine::variable(x) * self.divisor.clone();
+        Atom::remainder_bounds(self.numerator.clone() - multiple, self.divisor.clone())
+    }
+}
+
 /// A test of a form against zero.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Condition {
@@ -90,6 +98,15 @@ impl Piece {
         &self.values
     }
 
+    /// The points of the piece over the input coordinates, with each floor as a local.
+    pub(crate) fn domain(&self) -> Formula {
+        let guards = self.guards.iter().map(|guard| Atom(guard.form.clone(), guard.test.clone()));
+        let floors = self.floors.iter().zip(0..);
+        let floors = floors.flat_map(|(floor, k)| floor.bounds(Var::Output(k)));
+        let points = Formula::all(guards.chain(floors));
+        points.rename(|x| if let Var::Output(k) = x { Var::Local(k.into()) } else { x }).canonical()
+    }
+
     /// The output coordinates at `input`, or `None` outside the piece. Every parameter that
     /// the piece reads needs a value.
     pub fn evaluate(&self, input: &[Int], params: &Values) -> Result<Option<Vec<Int>>> {
@@ -97,9 +114,6 @@ impl Piece {
             return Err(invalid("expected one value per input coordinate"));
         }
         self.check_parameters(params)?;
-        let slots = self.floors.len() + self.values.len();
-        let mut workspace = Workspace::for_model(slots)?;
-        workspace.resize(slots)?;
         let at = |form: &Affine, floors: &[Int]| {
             form.evaluate_by(|x| match x {
                 Var::Input(k) => input.get(usize::from(k)),

@@ -5,6 +5,7 @@ use super::{
     Affine, Atom, Clause, Formula, MAX_PIECES, Test, difference, implies, joint_feasible,
     optional_proof, quantified, simplify,
 };
+use crate::runtime::{Meter, Traversal};
 use crate::{Error, Int, LimitReason, Result};
 use num_traits::Signed;
 use std::collections::{BTreeMap, BTreeSet};
@@ -118,7 +119,7 @@ pub(super) fn indexed_intersection<T>(
     right: &[Clause],
     mut probe: impl FnMut(&Clause, &Clause) -> Result<Option<T>>,
 ) -> Result<Option<T>> {
-    let mut visits = crate::runtime::Traversal::default();
+    let mut visits = Traversal::default();
     let mut forms: BTreeSet<_> = left[0]
         .iter()
         .filter(|a| a.1 == Test::Equal && !a.quantified())
@@ -204,6 +205,7 @@ impl Formula {
         if self.0.is_empty() || scopes.iter().any(|scope| scope.0.is_empty()) {
             return Ok(Self::default());
         }
+        let mut meter = Meter::new(comparisons);
         let mut out = self.with_shared(scopes)?;
         for &scope in scopes {
             // The shared atoms state a single clause without locals in full.
@@ -211,11 +213,8 @@ impl Formula {
                 continue;
             }
             let size = out.0.len();
-            let cost = size.saturating_mul(scope.0.len());
             let mut next = Self::default();
-            if let Some(rest) = comparisons.checked_sub(cost) {
-                *comparisons = rest;
-                crate::runtime::Traversal::default().add(cost)?;
+            if meter.take(size.saturating_mul(scope.0.len()))? {
                 for row in out.0 {
                     if scope.0.iter().any(|branch| implies(&row, branch)) {
                         next.0.push(row);
@@ -231,30 +230,37 @@ impl Formula {
             } else {
                 next = out.and(scope)?;
             }
-            out = if next.0.len() > size { next.absorb_copies(comparisons)? } else { next };
+            out = if next.0.len() > size { next.absorb_copies(&mut meter)? } else { next };
         }
         Ok(out.ordered())
     }
 
     // Copies of one witness must agree in name for containment tests.
-    fn absorb_copies(self, comparisons: &mut usize) -> Result<Self> {
+    fn absorb_copies(self, meter: &mut Meter<'_>) -> Result<Self> {
         let mut out = self.canonical();
-        let before = *comparisons;
-        out.absorb_within(comparisons);
-        crate::runtime::Traversal::default().add(before - *comparisons)?;
+        out.absorb_metered(meter)?;
         Ok(out)
     }
 
     /// Drop each clause that another clause contains, comparing at most `pairs` clause pairs;
-    /// past the budget the remaining clauses stay. The points do not change.
+    /// past the budget the remaining clauses stay. The points do not change. A stopped request
+    /// also leaves the remaining clauses, and reports the error itself.
     pub(crate) fn absorb_within(&mut self, pairs: &mut usize) {
+        self.absorb_metered(&mut Meter::new(pairs)).ok();
+    }
+
+    // Every clause has its points in the result, also after an error.
+    fn absorb_metered(&mut self, meter: &mut Meter<'_>) -> Result<()> {
         // A clause with fewer atoms can contain one with more, never the reverse.
         self.0.sort_by_key(Vec::len);
+        let mut stopped = Ok(());
         self.keep_widest(|kept| {
-            let rest = pairs.checked_sub(kept);
-            *pairs = rest.unwrap_or(*pairs);
-            rest.is_some()
+            meter.take(kept).unwrap_or_else(|error| {
+                stopped = Err(error);
+                false
+            })
         });
+        stopped
     }
 
     // Limit pair comparisons on large unions. An unproved branch stays.
@@ -309,7 +315,7 @@ impl Formula {
     // one disequality per interior point.
     fn coalesced_equalities(&self) -> Result<Option<Self>> {
         let [first, rest @ ..] = self.clauses() else { return Ok(None) };
-        let mut visits = crate::runtime::Traversal::default();
+        let mut visits = Traversal::default();
         let mut rows = rest.iter();
         let next = loop {
             let Some(row) = rows.next() else { return Ok(None) };
@@ -356,20 +362,51 @@ impl Formula {
     fn without_guards<'a>(
         mut self,
         guards: impl IntoIterator<Item = &'a Clause>,
-        units: &mut usize,
+        meter: &mut Meter<'_>,
     ) -> Result<Option<Self>> {
         for guard in guards {
-            let Some(rest) = units.checked_sub(self.0.len()) else { return Ok(None) };
-            *units = rest;
-            let mut next = Self::default();
+            if !meter.take(self.0.len())? {
+                return Ok(None);
+            }
+            let mut next = Vec::with_capacity(self.0.len());
             for prefix in self.0 {
-                if !implies(&prefix, guard) {
-                    next.0.extend(Self::split_clause(prefix, guard)?.0);
+                if implies(&prefix, guard) {
+                    continue;
+                }
+                match difference::intersects(&prefix, guard) {
+                    Some(false) => next.push(prefix),
+                    met => next.extend(Self::cut(prefix, guard, met.is_some())?.0),
                 }
             }
-            self = next;
+            self.0 = next;
         }
         Ok(Some(self))
+    }
+
+    /// Whether some point of `self` is outside each guard. No guard has a local. The search goes
+    /// depth first, so that one such point ends it.
+    pub(super) fn escapes(&self, guards: &[&Clause]) -> Result<bool> {
+        let mut visits = Traversal::default();
+        let mut pending: Vec<(Clause, usize)> =
+            self.0.iter().rev().map(|row| (row.clone(), 0)).collect();
+        'clauses: while let Some((row, first)) = pending.pop() {
+            for (i, &guard) in guards.iter().enumerate().skip(first) {
+                visits.step()?;
+                if implies(&row, guard) {
+                    continue 'clauses;
+                }
+                let met = difference::intersects(&row, guard);
+                if met != Some(false) {
+                    let outside = Self::cut(row, guard, met.is_some())?.0;
+                    pending.extend(outside.into_iter().rev().map(|part| (part, i + 1)));
+                    continue 'clauses;
+                }
+            }
+            if joint_feasible(&row, &[])? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The points of `self` outside `other`, where each local of `other` is a floor. A floor has
@@ -378,7 +415,7 @@ impl Formula {
     pub(super) fn without_defined(
         mut self,
         other: Self,
-        units: &mut usize,
+        meter: &mut Meter<'_>,
     ) -> Result<Option<Self>> {
         let mut pending = vec![(other, SHARED_FLOORS)];
         while !self.0.is_empty()
@@ -390,7 +427,7 @@ impl Formula {
                 pending.extend(other.0.into_iter().rev().map(alone));
                 continue;
             };
-            let Some(rest) = prefix.without_guards(&tests, units)? else { return Ok(None) };
+            let Some(rest) = prefix.without_guards(&tests, meter)? else { return Ok(None) };
             self = rest.canonical();
         }
         Ok(Some(self))
@@ -399,33 +436,39 @@ impl Formula {
     /// The points of `self` outside `other`. One unit for each comparison of two clauses and for
     /// each clause of `other` whose locals need a definition. `None` without enough units.
     pub(crate) fn without_bounded(&self, other: &Self, units: &mut usize) -> Result<Option<Self>> {
+        self.without(other, &mut Meter::new(units))
+    }
+
+    fn without(&self, other: &Self, meter: &mut Meter<'_>) -> Result<Option<Self>> {
         if self.0.is_empty() || self.0 == other.0 {
             return Ok(Some(Self::default()));
         }
         if !other.has_locals() {
             if other.0.len() > 1
-                && other.0.len() <= *units
+                && meter.covers(other.0.len())
                 && let Some(ranges) = other.coalesced_equalities()?
             {
-                return self.clone().without_guards(&ranges.0, units);
+                return self.clone().without_guards(&ranges.0, meter);
             }
-            return self.clone().without_guards(&other.0, units);
+            return self.clone().without_guards(&other.0, meter);
         }
         let plain = other.0.iter().filter(|row| !quantified(row));
-        let Some(rest) = self.clone().without_guards(plain, units)? else { return Ok(None) };
+        let Some(rest) = self.clone().without_guards(plain, meter)? else { return Ok(None) };
         if rest.0.is_empty() {
             return Ok(Some(rest));
         }
         let hidden: Vec<_> = other.0.iter().filter(|row| quantified(row)).cloned().collect();
-        let Some(left) = units.checked_sub(hidden.len()) else { return Ok(None) };
-        *units = left;
-        rest.without_defined(Self(hidden).defined()?, units)
+        if !meter.take(hidden.len())? {
+            return Ok(None);
+        }
+        rest.without_defined(Self(hidden).defined()?, meter)
     }
 
+    /// The points of `self` outside `other`. Only the request limits the comparisons.
     pub(crate) fn minus(&self, other: &Self) -> Result<Self> {
-        let mut units = MAX_PIECES;
-        let rest = self.without_bounded(other, &mut units)?;
-        rest.ok_or(Error::Limit(LimitReason::EndpointComparisons))
+        let mut unlimited = usize::MAX;
+        let rest = self.without_bounded(other, &mut unlimited)?;
+        Ok(rest.expect("fewer comparisons than the address space"))
     }
 
     pub(crate) fn is_subset(&self, other: &Self) -> Result<bool> {
@@ -443,6 +486,14 @@ impl Formula {
                 || covered(row, &other.0)
         };
         let remaining = Self(self.0.iter().filter(|row| !inside(row)).cloned().collect());
-        Ok(!remaining.minus(other)?.feasible()?)
+        if remaining.0.is_empty() {
+            return Ok(true);
+        }
+        if other.has_locals() {
+            return Ok(!remaining.minus(other)?.feasible()?);
+        }
+        let ranges = other.coalesced_equalities()?;
+        let guards: Vec<&Clause> = ranges.as_ref().unwrap_or(other).0.iter().collect();
+        Ok(!remaining.escapes(&guards)?)
     }
 }

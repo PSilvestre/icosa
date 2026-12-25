@@ -2,8 +2,9 @@
 use super::definitions::{Floors, canonical, known, local_groups, open, pinned};
 use super::linear::{dense, fix_residues, lower};
 use super::{Atom, Clause, Formula, Test, difference, implies, locals, quantified, simplify};
-use super::{next_index, temporary_index};
+use super::{next_index, optional_proof, temporary_index};
 use crate::name::Var;
+use crate::runtime::Meter;
 use crate::{Affine, Polyhedron, Result};
 use num_traits::Signed;
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,11 +117,26 @@ fn share(first: &Clause, second: &Clause) -> Option<(Floors, Formula)> {
     (locals(a) == locals(b)).then_some((floors, pair))
 }
 
-/// One clause with the points of both clauses in the context, or `None` without a proof. It
-/// states the bounds of each clause that hold on the other. Their convex hull can need new bounds
-/// with large coefficients, which are loose between the integer points. A floor that both clauses
-/// use is one more coordinate. An equality that both state stays, and removes a coordinate.
+/// Whether an integer strip between two opposite bounds separates two clauses that each have a
+/// point, all of difference constraints. A clause with the points of both then has a rational
+/// point in the strip, and so an integer point, which neither clause has.
+fn apart(left: &Clause, right: &Clause) -> bool {
+    let (a, b) = (bounds(left, right), bounds(right, left));
+    let strip = |x: &Atom, y: &Atom| x.0.bound_width(&y.0).is_some_and(|w| w < -crate::Int::ONE);
+    let plain = |atom: &Atom| !atom.quantified() && difference::constrains(atom);
+    a.iter().any(|x| plain(x) && b.iter().any(|y| plain(y) && strip(x, y)))
+        && left.iter().chain(right).all(plain)
+}
+
+/// One clause with the points of both clauses in the context, or `None` without a proof. Both
+/// have a point in the context. The result states the bounds of each clause that hold on the
+/// other. Their convex hull can need new bounds with large coefficients, which are loose
+/// between the integer points. A floor that both clauses use is one more coordinate. An
+/// equality that both state stays, and removes a coordinate.
 fn merge(left: &Clause, right: &Clause, context: &Formula) -> Result<Option<Clause>> {
+    if matches!(context.clauses(), [row] if row.is_empty()) && apart(left, right) {
+        return Ok(None);
+    }
     let facing = merge_facing(left, right, context)?;
     if facing.is_some() {
         return Ok(facing);
@@ -154,23 +170,11 @@ fn merge(left: &Clause, right: &Clause, context: &Formula) -> Result<Option<Clau
 }
 
 impl Formula {
-    fn insert_merged(
-        &mut self,
-        mut row: Clause,
-        context: &Formula,
-        mut budget: Option<&mut usize>,
-    ) -> Result<bool> {
+    /// Add `row`, merged with each clause that `merge` can join to it.
+    fn insert_merged(&mut self, mut row: Clause, context: &Formula) -> Result<()> {
         let mut i = 0;
         while i < self.0.len() {
-            let merged = if let Some(left) = budget.as_deref_mut() {
-                let Some(rest) = left.checked_sub(1) else { return Ok(false) };
-                *left = rest;
-                crate::runtime::charge(crate::Work::Region)?;
-                super::optional_proof(merge_facing(&self.0[i], &row, context))?
-            } else {
-                merge(&row, &self.0[i], context)?
-            };
-            if let Some(next) = merged {
+            if let Some(next) = merge(&row, &self.0[i], context)? {
                 self.0.swap_remove(i);
                 row = next;
                 i = 0;
@@ -179,27 +183,31 @@ impl Formula {
             }
         }
         self.0.push(row);
-        Ok(true)
+        Ok(())
     }
 
-    /// The points of `self` outside `known`. `None` without enough units for the comparisons and
-    /// the result.
-    pub(crate) fn fresh_points(&self, known: &Self, left: &mut usize) -> Result<Option<Self>> {
-        let Some(mut delta) = self.without_bounded(known, left)? else { return Ok(None) };
-        let Some(rest) = left.checked_sub(delta.0.len()) else { return Ok(None) };
-        *left = rest;
-        if !delta.feasible()? {
-            delta.0.clear();
-        }
-        Ok(Some(delta))
-    }
-
+    /// Add each clause of `incoming`, merged with those that `merge_facing` can join to it. One
+    /// unit for each attempt. `false` without enough units, and then `self` is incomplete.
     pub(crate) fn extend_merged(&mut self, incoming: &Self, left: &mut usize) -> Result<bool> {
         let everywhere = Self::all([]);
+        let mut meter = Meter::new(left);
         for row in &incoming.0 {
-            if !self.insert_merged(row.clone(), &everywhere, Some(left))? {
-                return Ok(false);
+            let mut row = row.clone();
+            let mut i = 0;
+            while i < self.0.len() {
+                if !meter.take(1)? {
+                    return Ok(false);
+                }
+                let merged = optional_proof(merge_facing(&self.0[i], &row, &everywhere))?;
+                if let Some(next) = merged {
+                    self.0.swap_remove(i);
+                    row = next;
+                    i = 0;
+                } else {
+                    i += 1;
+                }
             }
+            self.0.push(row);
         }
         Ok(true)
     }
@@ -299,12 +307,11 @@ pub(crate) fn reduce(f: &Formula, ctx: &Formula) -> Result<Formula> {
             continue;
         }
         out.0.retain(|old| !implies(old, &next));
-        let plain = out.0.iter().filter(|row| !quantified(row)).cloned();
-        let plain = Formula(plain.collect());
-        if !plain.0.is_empty() && !Formula::all(next.clone()).and(ctx)?.minus(&plain)?.feasible()? {
+        let plain: Vec<&Clause> = out.0.iter().filter(|row| !quantified(row)).collect();
+        if !plain.is_empty() && !Formula::all(next.clone()).and(ctx)?.escapes(&plain)? {
             continue;
         }
-        out.insert_merged(next, ctx, None)?;
+        out.insert_merged(next, ctx)?;
     }
     Ok(out)
 }

@@ -362,16 +362,22 @@ impl Formula {
         self
     }
 
-    // Split by the first failed test. Any locals in the guard must already
-    // have total, unique definitions in the prefix.
-    fn split_clause(mut prefix: Clause, row: &Clause) -> Result<(Vec<Clause>, Option<Clause>)> {
-        let overlap = match difference::intersects(&prefix, row) {
-            Some(true) => {
-                crate::runtime::charge(crate::Work::Sample)?;
-                true
-            }
-            Some(false) => false,
-            None => Self::all(prefix.iter().chain(row).cloned()).feasible()?,
+    /// The parts of `prefix` outside `row`, and the part inside. Any locals in `row` must
+    /// already have total, unique definitions in `prefix`.
+    fn split_clause(prefix: Clause, row: &Clause) -> Result<(Vec<Clause>, Option<Clause>)> {
+        match difference::intersects(&prefix, row) {
+            Some(false) => Ok((vec![prefix], None)),
+            met => Self::cut(prefix, row, met.is_some()),
+        }
+    }
+
+    // Split by the first failed test. `meets` states that the clauses are known to share a point.
+    fn cut(mut prefix: Clause, row: &Clause, meets: bool) -> Result<(Vec<Clause>, Option<Clause>)> {
+        let overlap = if meets {
+            crate::runtime::charge(crate::Work::Sample)?;
+            true
+        } else {
+            Self::all(prefix.iter().chain(row).cloned()).feasible()?
         };
         if !overlap {
             return Ok((vec![prefix], None));
@@ -438,11 +444,8 @@ impl Formula {
     /// Exact, and never with more clauses. A variable that cannot go becomes a local.
     pub(crate) fn project(mut self, vars: impl IntoIterator<Item = Var>) -> Result<Self> {
         for x in vars {
-            let mut rows = BTreeSet::new();
-            for row in self.0 {
-                rows.extend(project_variable(row, x)?);
-            }
-            self.0 = rows.into_iter().collect();
+            let rows = self.0.into_iter().filter_map(|row| project_variable(row, x).transpose());
+            self = Self(rows.collect::<Result<_>>()?).ordered();
         }
         Ok(self.substitute_pinned())
     }
@@ -608,6 +611,7 @@ const PROOF_CAPS: &[LimitReason] = &[
     LimitReason::SimplexPivots,
     LimitReason::IntegerBranches,
     LimitReason::IntegerImprovements,
+    LimitReason::ExtremeRays,
 ];
 
 // An optional proof may be inconclusive. Resource limits imposed by the

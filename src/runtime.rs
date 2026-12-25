@@ -18,7 +18,7 @@ use crate::{Error, Int, LimitReason, Result, invalid};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -62,7 +62,7 @@ work_events! {
     /// One started block of 256 logical cells per exported piece, minimum one.
     MatrixExport => "matrix_export",
     /// One full block of 32 structural visits in a traversal. Visits include
-    /// tuple-space lookups, candidate pairs and graph vertices or edges,
+    /// tuple-space lookups, candidate pairs, polynomial terms and graph vertices or edges,
     /// even when there are no constraints to solve.
     Traversal => "traversal",
 }
@@ -86,12 +86,11 @@ struct Allowance {
 }
 
 /// One invocation, including all nested library operations. Clones share
-/// cancellation and statistics. Keep a clone to interrupt running work.
+/// cancellation, statistics and limits. Keep a clone to interrupt running work.
 #[derive(Default, Clone, Debug)]
 pub struct Request {
     state: Arc<State>,
     local: Option<Arc<Allowance>>,
-    workspace_limit: Option<usize>,
 }
 
 impl Request {
@@ -100,10 +99,6 @@ impl Request {
             Some(local) => (Some(local.end), &local.exhausted),
             None => (self.state.limit, &self.state.exhausted),
         }
-    }
-
-    fn workspace_cap(&self) -> usize {
-        self.workspace_limit.unwrap_or(DEFAULT_WORKSPACE_BYTES)
     }
 
     fn check(&self) -> Result<()> {
@@ -145,29 +140,32 @@ impl Request {
         Self { state: Arc::new(state), ..Self::default() }
     }
 
-    /// Set the maximum live bytes of dense scheduling and measurement models,
-    /// shared across retries and workers. Defaults to 128 MiB. The model owns
-    /// its coefficient rows and simplex tables, including branch copies. Measurement
-    /// accounts for binding arrays, scratch, candidate records and search evidence.
+    /// Set the maximum live bytes of the workspace account, for this request and
+    /// its clones. `None` restores the default of 128 MiB. Retries and workers
+    /// share the account. It covers:
     ///
-    /// Set and relation operations, [`crate::Simplex::new`] and
-    /// [`crate::Polyhedron::simplex`] build tables outside this account. They
-    /// neither count toward the limit nor report
-    /// [`LimitReason::Workspace`]. Bound them with a work allowance or a
-    /// deadline. Heap digits of large integers are also outside it.
+    /// - The coefficient rows and simplex tables of an affine scheduler,
+    ///   including branch copies.
+    /// - Counts, sums and bounds of counts: cones, hulls, moment tables, shared
+    ///   floors and the values of an evaluation.
+    ///
+    /// Nothing else counts toward the limit or reports
+    /// [`LimitReason::Workspace`]: not the other set and relation operations,
+    /// [`crate::Simplex::new`], [`crate::Polyhedron::simplex`] or the heap digits
+    /// of large integers. Bound those with a work allowance or a deadline.
     #[must_use]
-    pub fn with_workspace_limit(mut self, bytes: impl Into<Option<usize>>) -> Self {
-        self.workspace_limit = bytes.into();
+    pub fn with_workspace_limit(self, bytes: impl Into<Option<usize>>) -> Self {
+        self.state.workspace.set_limit(bytes.into());
         self
     }
 
     /// Explicit byte allowance, or `None` for the default.
     pub fn workspace_limit(&self) -> Option<usize> {
-        self.workspace_limit
+        self.state.workspace.limit()
     }
 
     /// Largest simultaneous reservation in bytes, including failed attempts.
-    /// Zero when no scheduler model ran, whatever the algebra allocated.
+    /// Zero when nothing that the [account](Self::with_workspace_limit) covers ran.
     pub fn peak_workspace_bytes(&self) -> usize {
         self.state.workspace.peak.load(Relaxed)
     }
@@ -209,19 +207,20 @@ impl Request {
         self.check()?;
         result
     }
+
+    /// Whether this request, or a local allowance of it, is active on this thread.
+    pub(crate) fn is_active(&self) -> bool {
+        ACTIVE.with_borrow(|active| {
+            active.as_ref().is_some_and(|active| Arc::ptr_eq(&active.state, &self.state))
+        })
+    }
 }
 
 thread_local! {
-    static DEPTH: Cell<usize> = const { Cell::new(0) };
     static ACTIVE: RefCell<Option<Request>> = const { RefCell::new(None) };
 }
 
-/// Distinguish a worker's current job from a nested job, even without a request.
-pub(crate) fn scope_depth() -> usize {
-    DEPTH.get()
-}
-
-/// Current request work and high-water mark, without spending work.
+/// Work and high-water mark of the active request, without spending work.
 pub(crate) fn snapshot() -> (usize, usize) {
     ACTIVE.with_borrow(|r| r.as_ref().map_or((0, 0), |r| (r.total(), r.peak_workspace_bytes())))
 }
@@ -248,7 +247,8 @@ pub(crate) fn check() -> Result<()> {
 /// `Ok(None)` means this allowance ran out. An enclosing [`Request`] still
 /// accounts for all work, including failed attempts. Its limit takes
 /// precedence on a tie. Cancellation, deadlines, workspace limits and
-/// other errors propagate. No enclosing request is required.
+/// other errors propagate. No enclosing request is required, and none can
+/// start inside `operation`.
 ///
 /// Checks are cooperative. The allowance covers charged work only and
 /// does not undo mutations or side effects of the closure. It follows the
@@ -290,12 +290,28 @@ const DEFAULT_WORKSPACE_BYTES: usize = 128 * 1024 * 1024;
 struct Usage {
     live: AtomicUsize,
     peak: AtomicUsize,
+    /// The explicit limit, if `limited`.
+    limit: AtomicUsize,
+    limited: AtomicBool,
 }
 
 impl Usage {
+    fn set_limit(&self, bytes: Option<usize>) {
+        self.limit.store(bytes.unwrap_or_default(), Relaxed);
+        self.limited.store(bytes.is_some(), Relaxed);
+    }
+
+    fn limit(&self) -> Option<usize> {
+        self.limited.load(Relaxed).then(|| self.limit.load(Relaxed))
+    }
+
+    fn cap(&self) -> usize {
+        self.limit().unwrap_or(DEFAULT_WORKSPACE_BYTES)
+    }
+
     /// The live bytes after a reservation that fits within the limit.
     fn grown(live: usize, limit: usize, requested: usize) -> Result<usize> {
-        let available = limit - live;
+        let available = limit.saturating_sub(live);
         if requested > available {
             Err(Error::Limit(LimitReason::Workspace { requested, available }))
         } else {
@@ -303,7 +319,8 @@ impl Usage {
         }
     }
 
-    fn reserve(&self, limit: usize, requested: usize) -> Result<()> {
+    fn reserve(&self, requested: usize) -> Result<()> {
+        let limit = self.cap();
         let grow = |live| Self::grown(live, limit, requested).ok();
         // Success and failure both return the live bytes that decided them.
         let live = self.live.try_update(Relaxed, Relaxed, grow).unwrap_or_else(|live| live);
@@ -332,8 +349,8 @@ impl Workspace {
     pub(crate) fn for_model(min_cells: usize) -> Result<Self> {
         let request = current().unwrap_or_default();
         request.check()?;
-        let live = request.state.workspace.live.load(Relaxed);
-        Usage::grown(live, request.workspace_cap(), bytes(min_cells)?)?;
+        let usage = &request.state.workspace;
+        Usage::grown(usage.live.load(Relaxed), usage.cap(), bytes(min_cells)?)?;
         Ok(Self { request: Some(request), bytes: 0 })
     }
 
@@ -358,7 +375,7 @@ impl Workspace {
         let usage = &request.state.workspace;
         if next > self.bytes {
             request.check()?;
-            usage.reserve(request.workspace_cap(), next - self.bytes)?;
+            usage.reserve(next - self.bytes)?;
         } else if next < self.bytes {
             usage.release(self.bytes - next);
         }
@@ -399,6 +416,33 @@ impl Traversal {
     }
 }
 
+/// A local allowance of comparisons. Each unit spent also counts as a visit of
+/// the request, so a long walk stops at a deadline.
+pub(crate) struct Meter<'a> {
+    left: &'a mut usize,
+    visits: Traversal,
+}
+
+impl<'a> Meter<'a> {
+    /// Spend from `left`, which holds the units that remain for a later operation.
+    pub(crate) fn new(left: &'a mut usize) -> Self {
+        Self { left, visits: Traversal::default() }
+    }
+
+    /// Whether `units` remain.
+    pub(crate) fn covers(&self, units: usize) -> bool {
+        units <= *self.left
+    }
+
+    /// Spend `units` and charge the request. `false`: fewer remain, and none are spent.
+    pub(crate) fn take(&mut self, units: usize) -> Result<bool> {
+        let Some(rest) = self.left.checked_sub(units) else { return Ok(false) };
+        *self.left = rest;
+        self.visits.add(units)?;
+        Ok(true)
+    }
+}
+
 pub(crate) fn expansion(tests: usize) -> Result<()> {
     if tests < 32 {
         return Ok(());
@@ -420,12 +464,10 @@ fn scope<T>(request: Option<Request>, operation: impl FnOnce() -> T) -> T {
     struct Restore(Option<Request>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            DEPTH.set(DEPTH.get() - 1);
             ACTIVE.set(self.0.take());
         }
     }
     let _restore = Restore(ACTIVE.replace(request));
-    DEPTH.set(DEPTH.get() + 1);
     operation()
 }
 
@@ -505,8 +547,8 @@ fn large(n: usize) -> bool {
 
 /// The result of every item, or the error of the first item that fails.
 ///
-/// Under a request every item runs, also after a failure, and a stopped request
-/// decides the error. So neither the error nor the charge depends on the workers.
+/// Every item runs, also after a failure, and a stopped request decides the error.
+/// So neither the error nor the charge depends on the workers.
 pub(crate) fn map<T: Send, U: Send>(
     items: impl ExactSizeIterator<Item = T>,
     f: impl Fn(T) -> Result<U> + Sync,

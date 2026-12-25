@@ -1,4 +1,4 @@
-//! Project equalities and congruences through the schedule coordinates.
+//! Project equalities and congruences onto one coordinate.
 //! Fourier-Motzkin supplies a safe interval for the remaining constraints.
 use super::{
     Affine, Atom, Bounds, Clause, Formula, Test, check_size, simplify, solve_equality, substitute,
@@ -10,7 +10,15 @@ use num_traits::{One, Signed};
 use std::borrow::Cow;
 
 type Bound = (Affine, Int);
-type Span = (Vec<Bound>, Vec<Bound>, Bound, Clause);
+
+/// Values of an axis: `max(ceil(lower)) <= x <= min(floor(upper))` on the lattice `residue`,
+/// a start and a step, where the axis does not occur in `rest`.
+pub(crate) struct Span {
+    pub(crate) lower: Vec<Bound>,
+    pub(crate) upper: Vec<Bound>,
+    pub(crate) residue: Bound,
+    pub(crate) rest: Clause,
+}
 
 pub(super) fn sides(row: &[Atom], x: Var) -> (Vec<Bound>, Vec<Bound>, Vec<Atom>) {
     let (mut lo, mut hi, mut independent) = (vec![], vec![], vec![]);
@@ -123,17 +131,24 @@ fn project(row: &Clause, x: Var) -> Result<Option<Vec<Atom>>> {
     Ok(eliminate(row, x, false)?.and_then(simplify))
 }
 
-/// The bound of a span that holds exactly one point with divisor one. A
-/// bound that reads the schedule prefix comes first: it holds in every
-/// clause of a statement, so the clauses share one point and need no loop.
-fn point<'b>(lo: &'b [Bound], hi: &[Bound]) -> Option<&'b Bound> {
+/// The bound of a span that holds exactly one point with divisor one, if possible one that
+/// reads a `preferred` variable.
+fn point<'b>(lo: &'b [Bound], hi: &[Bound], preferred: impl Fn(Var) -> bool) -> Option<&'b Bound> {
     let unit = |b: &&Bound| b.1.is_one() && hi.contains(b);
-    let timed = |b: &&Bound| b.0.iter().any(|(x, _)| matches!(x, Var::Temporary(_)));
-    lo.iter().filter(unit).find(timed).or_else(|| lo.iter().find(unit))
+    let first = |b: &&Bound| b.0.variables().any(&preferred);
+    lo.iter().filter(unit).find(first).or_else(|| lo.iter().find(unit))
 }
 
 impl Formula {
-    pub(crate) fn envelope(&self, axis: Var, inner: &[Var]) -> Result<Vec<Span>> {
+    /// Spans that cover the values of `axis` in each clause, for all values of the `inner`
+    /// variables. Without inner variables a single point has one bound, which reads a `preferred`
+    /// variable if one of its equal bounds does.
+    pub(crate) fn envelope(
+        &self,
+        axis: Var,
+        inner: &[Var],
+        preferred: impl Fn(Var) -> bool,
+    ) -> Result<Vec<Span>> {
         let mut pieces = Vec::new();
         'piece: for clause in self.clauses() {
             let mut row = clause.clone();
@@ -143,16 +158,16 @@ impl Formula {
                 row = reduced;
             }
             if let Some(residue) = progression(&row, axis) {
-                let (mut lo, mut hi, prefix) = sides(&row, axis);
+                let (mut lower, mut upper, rest) = sides(&row, axis);
                 // A unit equality fixes the last coordinate. The exact
                 // leaf guard checks the rest without another loop.
                 if inner.is_empty()
-                    && let Some(v) = point(&lo, &hi).cloned()
+                    && let Some(v) = point(&lower, &upper, &preferred).cloned()
                 {
-                    lo = vec![v.clone()];
-                    hi = vec![v];
+                    lower = vec![v.clone()];
+                    upper = vec![v];
                 }
-                pieces.push((lo, hi, residue, prefix));
+                pieces.push(Span { lower, upper, residue, rest });
             }
         }
         Ok(pieces)

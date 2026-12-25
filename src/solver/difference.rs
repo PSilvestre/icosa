@@ -5,7 +5,7 @@ use crate::Int;
 use crate::name::{Assignment, Var};
 use num_traits::Zero;
 use smallvec::SmallVec;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy)]
 struct Visit {
@@ -120,8 +120,8 @@ impl Network {
     }
 }
 
-#[derive(Default)]
-struct Axes(BTreeMap<Var, usize>);
+/// The variables of a difference graph in order. Variable `k` is vertex `k + 1`.
+struct Axes(Vec<Var>);
 
 // Decode x_b - x_a. A missing term denotes the fixed zero vertex.
 fn endpoints(f: &Affine) -> Option<(Option<Var>, Option<Var>)> {
@@ -143,38 +143,72 @@ fn distance(Atom(f, test): &Atom) -> Option<i64> {
     i64::try_from(f.intercept()).ok()?.checked_neg()
 }
 
+/// A distance between two variables. A missing one is the fixed zero vertex.
+struct Edge {
+    from: Option<Var>,
+    to: Option<Var>,
+    distance: i64,
+    equal: bool,
+}
+
+impl Edge {
+    fn of(atom: &Atom) -> Option<Self> {
+        let distance = distance(atom)?;
+        let (from, to) = endpoints(&atom.0)?;
+        Some(Self { from, to, distance, equal: atom.1 == Test::Equal })
+    }
+}
+
+/// Whether the difference graph states the atom exactly.
+pub(super) fn constrains(atom: &Atom) -> bool {
+    Edge::of(atom).is_some()
+}
+
 impl Axes {
-    fn pair(&mut self, f: &Affine) -> Option<(usize, usize)> {
-        let (a, b) = endpoints(f)?;
-        let mut index = |x| {
-            let next = self.0.len() + 1;
-            *self.0.entry(x).or_insert(next)
-        };
-        Some((a.map_or(0, &mut index), b.map_or(0, index)))
-    }
-    fn add(&mut self, graph: &mut Network, atom: &Atom) -> Option<()> {
-        let d = distance(atom)?;
-        let (a, b) = self.pair(&atom.0)?;
-        graph.0.resize_with(self.0.len() + 1, SmallVec::new);
-        graph.add(a, b, d);
-        if atom.1 == Test::Equal {
-            graph.add(b, a, -d);
+    /// The graph of `edges`, with a vertex also for each variable of `more`.
+    fn network(edges: &[Edge], more: impl IntoIterator<Item = Var>) -> (Self, Network) {
+        let ends = edges.iter().flat_map(|edge| edge.from.into_iter().chain(edge.to));
+        let mut vars: Vec<Var> = ends.chain(more).collect();
+        vars.sort_unstable();
+        vars.dedup();
+        let axes = Self(vars);
+        let mut graph = Network::new(axes.0.len() + 1);
+        for edge in edges {
+            let (a, b) = (axes.vertex(edge.from), axes.vertex(edge.to));
+            graph.add(a, b, edge.distance);
+            if edge.equal {
+                graph.add(b, a, -edge.distance);
+            }
         }
-        Some(())
-    }
-    fn relaxation<'a>(&mut self, atoms: impl Iterator<Item = &'a Atom>) -> (Network, bool) {
-        let mut graph = Network::new(1);
-        let mut exact = true;
-        for atom in atoms {
-            exact &= self.add(&mut graph, atom).is_some();
-        }
-        (graph, exact)
+        (axes, graph)
     }
 
-    fn graph(&mut self, row: &Clause) -> Option<Network> {
-        let mut graph = Network::new(self.0.len() + 1);
-        row.iter().try_for_each(|atom| self.add(&mut graph, atom))?;
-        Some(graph)
+    /// The graph of the difference constraints among `atoms`, and whether these are all atoms.
+    fn relaxation<'a>(atoms: impl Iterator<Item = &'a Atom>) -> (Self, Network, bool) {
+        let mut exact = true;
+        let mut edges = Vec::new();
+        for atom in atoms {
+            let edge = Edge::of(atom);
+            exact &= edge.is_some();
+            edges.extend(edge);
+        }
+        let (axes, graph) = Self::network(&edges, []);
+        (axes, graph, exact)
+    }
+
+    /// The graph of a clause of difference constraints alone.
+    fn graph(row: &Clause, more: impl IntoIterator<Item = Var>) -> Option<(Self, Network)> {
+        let edges = row.iter().map(Edge::of).collect::<Option<Vec<_>>>()?;
+        Some(Self::network(&edges, more))
+    }
+
+    fn position(&self, x: Var) -> Option<usize> {
+        self.0.binary_search(&x).ok().map(|k| k + 1)
+    }
+
+    /// The vertex of a variable of the graph, or the zero vertex.
+    fn vertex(&self, x: Option<Var>) -> usize {
+        x.map_or(0, |x| self.position(x).expect("a variable of the graph"))
     }
 }
 
@@ -184,8 +218,7 @@ pub(super) fn intersects(left: &[Atom], right: &[Atom]) -> Option<bool> {
     if let Ok(answer) = compact(left, right) {
         return answer;
     }
-    let mut axes = Axes::default();
-    let (graph, exact) = axes.relaxation(left.iter().chain(right));
+    let (_, graph, exact) = Axes::relaxation(left.iter().chain(right));
     match graph.solve() {
         None => Some(false),
         Some(_) => exact.then_some(true),
@@ -283,11 +316,10 @@ impl Formula {
         arity: usize,
     ) -> crate::Result<Option<bool>> {
         let [row] = self.clauses() else { return Ok(None) };
-        let mut axes = Axes::default();
-        let Some(mut graph) = axes.graph(row) else { return Ok(None) };
+        let Some((axes, mut graph)) = Axes::graph(row, []) else { return Ok(None) };
         let mut other: Vec<_> = (0..graph.0.len()).collect();
         let mut candidates = Vec::new();
-        for (x, i) in axes.0 {
+        for (x, i) in axes.0.into_iter().zip(1..) {
             if side(x) {
                 candidates.push(i);
             }
@@ -321,8 +353,7 @@ pub(super) struct General;
 // below. Their maxima satisfy all edges simultaneously. A feasible sample
 // from the super-source can instead be strictly above a negative minimum.
 pub(super) fn minimum(row: &Clause, vars: &[Var]) -> Result<Option<Vec<Int>>, General> {
-    let mut axes = Axes(vars.iter().enumerate().map(|(i, &x)| (x, i + 1)).collect());
-    let graph = axes.graph(row).ok_or(General)?;
+    let (axes, graph) = Axes::graph(row, vars.iter().copied()).ok_or(General)?;
     if axes.0.len() != vars.len() {
         return Err(General);
     }
@@ -332,23 +363,22 @@ pub(super) fn minimum(row: &Clause, vars: &[Var]) -> Result<Option<Vec<Int>>, Ge
         // disconnected components before returning any coordinates.
         return Err(General);
     }
-    Ok(Some(dist.into_iter().skip(1).map(Int::from).collect()))
+    Ok(Some(vars.iter().map(|&x| Int::from(dist[axes.vertex(Some(x))])).collect()))
 }
 
 pub(super) fn sample(row: &Clause) -> Result<Option<Assignment>, General> {
-    let mut axes = Axes::default();
-    let graph = axes.graph(row).ok_or(General)?;
+    let (axes, graph) = Axes::graph(row, []).ok_or(General)?;
     Ok(graph
         .solve()
-        .map(|v| axes.0.into_iter().map(|(x, i)| (x, Int::from(v[i] - v[0]))).collect()))
+        .map(|v| axes.0.into_iter().zip(&v[1..]).map(|(x, n)| (x, Int::from(n - v[0]))).collect()))
 }
 
 pub(super) fn bounds(rows: &[Clause], expr: &Affine) -> Result<Option<Bounds>, General> {
     let mut result = None;
     for row in rows {
-        let mut axes = Axes::default();
-        let (a, b) = axes.pair(expr).ok_or(General)?;
-        let g = axes.graph(row).ok_or(General)?;
+        let (from, to) = endpoints(expr).ok_or(General)?;
+        let (axes, g) = Axes::graph(row, from.into_iter().chain(to)).ok_or(General)?;
+        let (a, b) = (axes.vertex(from), axes.vertex(to));
         if g.solve().is_none() {
             continue;
         }
@@ -372,14 +402,13 @@ impl Formula {
         for row in self.clauses() {
             visits.add(row.len().saturating_add(pairs.len()))?;
             crate::runtime::charge(crate::Work::Sample)?;
-            let mut axes = Axes::default();
-            let (graph, exact) = axes.relaxation(row.iter());
+            let (axes, graph, exact) = Axes::relaxation(row.iter());
             if graph.solve().is_none() {
                 continue;
             }
             // Two variables are equal when the longest paths between them have length zero.
             let proved = |x: Var, y: Var| {
-                let (Some(&a), Some(&b)) = (axes.0.get(&x), axes.0.get(&y)) else { return false };
+                let (Some(a), Some(b)) = (axes.position(x), axes.position(y)) else { return false };
                 [(a, b), (b, a)].iter().all(|&(a, b)| graph.bound(a, b).as_ref() == Some(&zero))
             };
             for (k, &(x, y)) in pairs.iter().enumerate() {
