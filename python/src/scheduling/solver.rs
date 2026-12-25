@@ -62,9 +62,7 @@ fn affine(
     goals: Option<&Goals>,
     budget: Option<usize>,
     fusion: Option<&str>,
-    maximize_band_depth: Option<bool>,
     max_coefficient: Option<u32>,
-    max_norm: Option<u32>,
     max_offset: Option<u32>,
     parametric: Option<bool>,
 ) -> PyResult<rs::Pluto> {
@@ -78,9 +76,7 @@ fn affine(
             Some("separate") => rs::Fusion::Separate,
             Some(_) => return Err(PyValueError::new_err("invalid fusion mode")),
         },
-        maximize_band_depth: maximize_band_depth.unwrap_or(defaults.maximize_band_depth),
         max_coefficient: max_coefficient.or(defaults.max_coefficient),
-        max_norm: max_norm.unwrap_or(defaults.max_norm),
         max_offset: max_offset.unwrap_or(defaults.max_offset),
         parametric: parametric.unwrap_or(defaults.parametric),
         budget: budget.unwrap_or(defaults.budget),
@@ -94,15 +90,13 @@ macro_rules! solvers {
             $(
                 $(#[$doc])*
                 #[staticmethod]
-                #[pyo3(signature=(*, goals=None, budget=None, fusion=None, maximize_band_depth=None, max_coefficient=None, max_norm=None, max_offset=None, parametric=None))]
+                #[pyo3(signature=(*, goals=None, budget=None, fusion=None, max_coefficient=None, max_offset=None, parametric=None))]
                 #[allow(clippy::too_many_arguments)]
                 fn $name(
                     goals: Option<&Goals>,
                     budget: Option<usize>,
                     fusion: Option<&str>,
-                    maximize_band_depth: Option<bool>,
                     max_coefficient: Option<u32>,
-                    max_norm: Option<u32>,
                     max_offset: Option<u32>,
                     parametric: Option<bool>,
                 ) -> PyResult<Self> {
@@ -110,9 +104,7 @@ macro_rules! solvers {
                         goals,
                         budget,
                         fusion,
-                        maximize_band_depth,
                         max_coefficient,
-                        max_norm,
                         max_offset,
                         parametric,
                     )?;

@@ -8,10 +8,10 @@ field-leak icosa::schedule::loops::partial::Schedule::notes
 field-leak icosa::schedule::loops::partial::Schedule::problem
 field-leak icosa::schedule::loops::partial::Schedule::times
 # The timeline draws the edges that an analysis could not decide.
-field-leak icosa::schedule::Dependences::ambiguous
+field-leak icosa::schedule::dependence::Dependences::ambiguous
 # Sets, relations and their exact operations are one public type.
 shallow-module icosa::algebra::space
 # The Python classes return each other, as in `problem.solve().problem`.
 module-cycle icosa::analysis,icosa::builder,icosa::diagnostics,icosa::plot,icosa::scheduling
 # Ranking reports read the public choices. Only Frontier updates capacities and preferences.
-field-leak icosa::schedule::retention::optimize::Frontier::choices
+field-leak icosa::schedule::execution::objectives::frontier::Frontier::choices

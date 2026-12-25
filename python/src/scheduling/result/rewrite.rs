@@ -13,8 +13,8 @@ pub(crate) struct Rewrite(pub(super) Op);
 #[pymethods]
 impl Rewrite {
     #[staticmethod]
-    fn legacy(edit: &Edit) -> Self {
-        Self(Op::Legacy(edit.0.clone()))
+    fn group(edit: &Edit) -> Self {
+        Self(Op::Group(edit.0.clone()))
     }
     #[staticmethod]
     fn split_band(path: Vec<usize>, band: usize, at: usize) -> Self {

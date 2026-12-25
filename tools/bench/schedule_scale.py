@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from statistics import median
 
-from count_scale import limits
+from isolate import limits
 
 
 def measure(args, mode, size):

@@ -46,7 +46,7 @@ def measure(repeat=3):
     for _ in range(repeat):
         for case in cases:
             capacity, peak_first, _winner = case
-            request["layout"]["pools"]["pools"][0]["capacity"] = str(capacity)
+            request["storage"]["pools"][0]["capacity"] = str(capacity)
             request["tiers"] = [{"worst": {"peak": "hbm"}}, *tiers] if peak_first else tiers
             source = json.dumps(request)
             start = perf_counter()
@@ -89,9 +89,9 @@ def search(attempts):
     request = json.loads(PIPELINE.read_text())
     seeds = list(_seeds(("Prepare", "Send", "Wait", "Finish"), "AB"))
     for lanes in [(1, 1, 1), (2, 1, 1), (2, 2, 1)]:
-        request["machine"]["timed"]["capacities"] = dict(zip(("gpu", "link", "host"), lanes))
+        request["machine"]["timed"]["resources"]["capacities"] = dict(zip(("gpu", "link", "host"), lanes))
         for cap in (8, 9, 14, 15):
-            request["layout"]["pools"]["pools"][0]["capacity"] = str(cap)
+            request["storage"]["pools"][0]["capacity"] = str(cap)
             request["call"]["rank"]["candidates"] = seeds
             ranking = json.loads(ic.rank(json.dumps(request)))
             optimum = min(map(_cost, ranking["candidates"]))
@@ -119,7 +119,7 @@ def quality(budgets):
     baseline = {row["name"]: _cost(row) for row in ranked["candidates"]}
     optimum = min(baseline.values())
     # One GPU must run every prepare and consume event. This bounds all orders.
-    tasks = request["machine"]["timed"]["tasks"].values()
+    tasks = request["machine"]["timed"]["resources"]["tasks"].values()
     lower_bound = sum(task["duration"] for task in tasks if "gpu" in task["demands"])
     if len(baseline) != 1680 or optimum != (0, lower_bound):
         raise AssertionError((len(baseline), optimum, lower_bound))

@@ -97,15 +97,13 @@ def compile_cpp(folder, schedule, label):
     return worker
 
 
-def compile_scans(folder, tag, baseline):
-    name = f"generated-{tag}"
-    current = Path("target")
-    schedule = isl.UnionMap((current / f"{name}.isl").read_text())
+def compile_scans(folder, tag, programs, baseline):
+    schedule = isl.UnionMap((programs / f"{tag}.isl").read_text())
     workers = {"isl": compile_cpp(folder, schedule, "isl")}
-    for label, root in [("icosa", current), ("baseline", baseline)]:
+    for label, root in [("icosa", programs), ("baseline", baseline)]:
         if root is None:
             continue
-        source = (root / f"{name}.rs").read_text()
+        source = (root / f"{tag}.rs").read_text()
         rust = folder / "scan.rs"
         rust.write_text(source.replace("\nfn main()", "\nfn trace()") + RUST)
         workers[label] = folder / label
@@ -147,17 +145,15 @@ def compare(tag, workers, n, runs):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--baseline",
-        type=Path,
-        help="trusted generated Rust drivers from an earlier revision",
-    )
+    parser.add_argument("--programs", type=Path, default=Path("target/scans"),
+                        help="output directory of the scan_programs example")
+    parser.add_argument("--baseline", type=Path, help="trusted programs of an earlier revision")
     parser.add_argument("--runs", type=int, default=11)
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
     with tempfile.TemporaryDirectory(dir="target") as tmp:
         for case in CASES:
-            binaries = compile_scans(Path(tmp), case, args.baseline)
+            binaries = compile_scans(Path(tmp), case, args.programs, args.baseline)
             for size in (8, 128):
                 print(json.dumps(compare(case, binaries, size, args.runs)), flush=True)

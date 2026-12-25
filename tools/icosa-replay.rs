@@ -3,14 +3,14 @@ use icosa::schedule::{CycleAnalysis, DependenceWitness, explain::Explanation};
 use icosa::{
     Case, Error, Goals, LimitReason, Name, Problem, Relation, Request, Schedule, Solver, Values,
 };
-use serde_json::Value;
 use std::io::Write;
 use std::{env, fs, io, process::ExitCode};
 
 const USAGE: &str = "usage: icosa-replay FILE|- [OPTIONS]";
 
 const HELP: &str = "
-Read a .poly problem or a saved JSON solve from FILE, or use - for stdin.
+Read a .poly problem, a saved JSON solve or a saved schedule from FILE, or use - for stdin.
+A schedule is checked again and accepts only --schedule-map and --bands.
 Ranking files return a JSON ranking including schedule maps and work counts.
 
   --diagnose      Seek a cycle at any matching parameter binding
@@ -24,12 +24,12 @@ Ranking files return a JSON ranking including schedule maps and work counts.
 
 Options for .poly inputs only
   --solver NAME   pluto (default), feautrier, auto or shared
+  --tie-break 'B A'  Prefer statement B over A at a tie
   --budget N      Set the search budget per solver
   --limit N       Limit total request work, including the requested map and bands
   --workspace-limit BYTES  Bound dense solver workspace
   --save FILE     Write the solve as a new JSON file before solving
 
-A .poly file can start with # tie_break = B A to prefer B over A at a tie.
 A saved solve keeps its solver, options and limits. A failed solve exits nonzero.
 
 Examples
@@ -45,10 +45,11 @@ enum Probe {
 #[derive(Default)]
 struct Options {
     solver: Option<Solver>,
+    tie_break: Vec<String>,
     budget: Option<usize>,
     limit: Option<usize>,
     workspace_limit: Option<usize>,
-    map_label: Option<&'static str>,
+    schedule_map: bool,
     explain: bool,
     probe: Option<Probe>,
     params: Values,
@@ -65,6 +66,11 @@ fn bind(params: &mut Values, binding: &str) -> Result<(), String> {
         return Err(format!("--param assigns {name:?} more than once"));
     }
     Ok(())
+}
+
+fn names(list: &str) -> Result<Vec<String>, String> {
+    let names: Vec<_> = list.split_whitespace().map(String::from).collect();
+    if names.is_empty() { Err("--tie-break expects statement names".into()) } else { Ok(names) }
 }
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -92,6 +98,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--solver" => {
                 opts.solver = Some(Solver::named(&value()?).map_err(|e| e.to_string())?);
             }
+            "--tie-break" => opts.tie_break = names(&value()?)?,
             "--budget" => opts.budget = Some(number()?),
             "--limit" => opts.limit = Some(number()?),
             "--workspace-limit" => opts.workspace_limit = Some(number()?),
@@ -101,13 +108,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--reduce" => reduce = Some(value()?),
             "--param" => bind(&mut opts.params, &value()?)?,
             "--explain" => opts.explain = true,
-            "--schedule-map" if opts.map_label.is_none() => opts.map_label = Some("schedule_map"),
-            "--timestamps" if opts.map_label.is_none() => opts.map_label = Some("timestamps"),
+            "--schedule-map" => opts.schedule_map = true,
             "--bands" => opts.bands = true,
             "--save" => opts.save = Some(value()?),
-            "--schedule-map" | "--timestamps" => {
-                return Err("choose either --schedule-map or --timestamps".into());
-            }
             _ => return Err(format!("unknown option {flag:?}")),
         }
     }
@@ -131,32 +134,64 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     Ok(opts)
 }
 
+impl Options {
+    /// Whether an option replaces something that a saved file fixes.
+    fn overrides(&self) -> bool {
+        self.solver.is_some()
+            || !self.tie_break.is_empty()
+            || self.budget.is_some()
+            || self.limit.is_some()
+            || self.workspace_limit.is_some()
+            || self.save.is_some()
+    }
+
+    /// Whether an option asks about the search or a cycle.
+    fn investigates(&self) -> bool {
+        self.explain || self.probe.is_some()
+    }
+}
+
 fn saved(text: &str, opts: &Options) -> icosa::Result<()> {
+    /// Fields that only a ranking and only a schedule have.
     #[derive(serde::Deserialize)]
-    struct Ranking {
-        #[serde(rename = "call")]
-        _call: serde::de::IgnoredAny,
+    struct Fields {
+        call: Option<serde::de::IgnoredAny>,
+        entries: Option<serde::de::IgnoredAny>,
     }
-    if opts.solver.is_some()
-        || opts.budget.is_some()
-        || opts.limit.is_some()
-        || opts.workspace_limit.is_some()
-        || opts.save.is_some()
-    {
-        return Err(Error::Invalid("cannot override a saved solve".into()));
+    if opts.overrides() {
+        return Err(Error::Invalid("cannot override a saved file".into()));
     }
-    if serde_json::from_str::<Ranking>(text).is_ok() {
-        if opts.explain || opts.bands || opts.probe.is_some() || !opts.params.is_empty() {
-            return Err(Error::Invalid("cannot override an objective comparison".into()));
-        }
-        println!("{}", icosa::schedule::objectives::rank_json(text)?);
-        return Ok(());
+    let fields: Fields = serde_json::from_str(text)
+        .map_err(|error| Error::Invalid(format!("invalid file: {error}")))?;
+    if fields.call.is_some() {
+        return rank(text, opts);
+    }
+    if fields.entries.is_some() {
+        return check(text, opts);
     }
     let case = Case::from_json(text)?;
     println!("captured = {}", case.icosa);
     println!("running = {}", env!("CARGO_PKG_VERSION"));
-    settings(&case, opts, false)?;
+    settings(&case, opts, false);
     report(&case, opts)
+}
+
+fn rank(text: &str, opts: &Options) -> icosa::Result<()> {
+    if opts.investigates() || opts.bands {
+        return Err(Error::Invalid("cannot override an objective comparison".into()));
+    }
+    let file = icosa::schedule::objectives::RankingFile::from_json(text)?;
+    println!("{}", file.request().run(|| file.run())?);
+    Ok(())
+}
+
+/// Check a saved schedule again, without a search.
+fn check(text: &str, opts: &Options) -> icosa::Result<()> {
+    if opts.investigates() {
+        return Err(Error::Invalid("a saved schedule has no search or cycle query".into()));
+    }
+    checked(&Answer::new(&Schedule::from_json(text)?, opts)?);
+    Ok(())
 }
 
 fn replay(text: &str, opts: &Options) -> icosa::Result<()> {
@@ -165,13 +200,13 @@ fn replay(text: &str, opts: &Options) -> icosa::Result<()> {
     }
     let problem: Problem = text.parse()?;
     let mut solver = opts.solver.clone().unwrap_or_default();
-    *solver.goals_mut() = Goals::new().tie_break(icosa::tie_break_line(text)?);
+    *solver.goals_mut() = Goals::new().tie_break(opts.tie_break.iter().map(String::as_str));
     if let Some(budget) = opts.budget {
         *solver.budget_mut() = budget;
     }
     let request = Request::new(opts.limit, None).with_workspace_limit(opts.workspace_limit);
     let case = Case::new(problem, solver, &request);
-    settings(&case, opts, true)?;
+    settings(&case, opts, true);
     if let Some(path) = &opts.save {
         save(path, &case.to_json()?)?;
     }
@@ -179,19 +214,15 @@ fn replay(text: &str, opts: &Options) -> icosa::Result<()> {
 }
 
 /// Print the solver, its tie order and the limits. For a `native` problem, mark the defaults.
-fn settings(case: &Case, opts: &Options, native: bool) -> icosa::Result<()> {
+fn settings(case: &Case, opts: &Options, native: bool) {
     let default = |given: bool| if native && !given { " (default)" } else { "" };
-    let goals =
-        serde_json::to_value(case.solver.goals()).map_err(|e| Error::Invalid(e.to_string()))?;
-    let ties = goals["ties"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    let ties: Vec<_> = ties.collect();
+    let ties: Vec<_> = case.solver.goals().ties().iter().map(ToString::to_string).collect();
     let order = if ties.is_empty() { "none".into() } else { ties.join(" ") };
     let limit = case.limit.map_or_else(|| "unlimited".into(), |n| n.to_string());
     println!("solver = {}{}", case.solver.name(), default(opts.solver.is_some()));
-    println!("tie_break = {order}{}", default(!ties.is_empty()));
-    println!("budget = {}{}", case.solver.clone().budget_mut(), default(opts.budget.is_some()));
+    println!("tie_break = {order}{}", default(!opts.tie_break.is_empty()));
+    println!("budget = {}{}", case.solver.budget(), default(opts.budget.is_some()));
     println!("limit = {limit}{}", default(opts.limit.is_some()));
-    Ok(())
 }
 
 fn save(path: &str, json: &str) -> icosa::Result<()> {
@@ -252,24 +283,41 @@ fn bands(schedule: &Schedule) -> icosa::Result<Bands> {
     Ok((starts, parallel.collect::<icosa::Result<_>>()?))
 }
 
-/// Solve, then answer the queries that the flags request.
-fn answer(case: &Case, opts: &Options) -> icosa::Result<(Option<Relation>, Option<Bands>)> {
-    let schedule = case.problem.solve(&case.solver)?;
-    let map = opts.map_label.map(|_| schedule.map()).transpose()?;
-    let bands = opts.bands.then(|| bands(&schedule)).transpose()?;
-    Ok((map, bands))
+/// The answers to the queries that the flags request.
+struct Answer {
+    map: Option<Relation>,
+    bands: Option<Bands>,
+}
+
+impl Answer {
+    fn new(schedule: &Schedule, opts: &Options) -> icosa::Result<Self> {
+        let map = opts.schedule_map.then(|| schedule.map()).transpose()?;
+        let bands = opts.bands.then(|| bands(schedule)).transpose()?;
+        Ok(Self { map, bands })
+    }
+}
+
+fn checked(answer: &Answer) {
+    println!("outcome = checked");
+    if let Some((starts, parallel)) = &answer.bands {
+        println!("bands = {starts:?}");
+        println!("parallel = {parallel:?}");
+    }
+    if let Some(map) = &answer.map {
+        println!("schedule_map = {map}");
+    }
 }
 
 fn report(case: &Case, opts: &Options) -> icosa::Result<()> {
     let (problem, request) = (&case.problem, case.request());
-    let solve = || request.run(|| answer(case, opts));
+    let solve = || Answer::new(&problem.solve(&case.solver)?, opts);
     let result = if opts.explain {
-        let (result, trace) = Explanation::run(solve);
+        let (result, trace) = Explanation::run(&request, solve);
         let json = serde_json::to_string(&trace).map_err(|e| Error::Invalid(e.to_string()))?;
         println!("explanation = {json}");
         result
     } else {
-        solve()
+        request.run(solve)
     };
     if let Some(bytes) = request.workspace_limit() {
         println!("workspace_limit = {bytes}");
@@ -297,15 +345,7 @@ fn report(case: &Case, opts: &Options) -> icosa::Result<()> {
         }
         None => (),
     }
-    let (map, bands) = result?;
-    println!("outcome = checked");
-    if let Some((starts, parallel)) = bands {
-        println!("bands = {starts:?}");
-        println!("parallel = {parallel:?}");
-    }
-    if let Some((label, map)) = opts.map_label.zip(map) {
-        println!("{label} = {map}");
-    }
+    checked(&result?);
     Ok(())
 }
 

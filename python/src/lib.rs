@@ -573,12 +573,12 @@ algebra!(
     fn power(&self, py: Python<'_>, steps: usize) -> PyResult<Self> {
         detached(py, || self.0.power(steps)).map(Self)
     },
-    #[pyo3(signature=(*,budget=64))]
+    #[pyo3(signature=(*,budget=4096))]
     fn closure(&self, py: Python<'_>, budget: usize) -> PyResult<Closure> {
         let paths = detached(py, || rs::Closure::compute(&self.0, budget))?;
         Closure::wrap(py, paths)
     },
-    #[pyo3(signature=(*,budget=64))]
+    #[pyo3(signature=(*,budget=4096))]
     fn powers(&self, py: Python<'_>, budget: usize) -> PyResult<Closure> {
         Closure::wrap(py, detached(py, || self.0.powers(budget))?)
     },
@@ -664,14 +664,12 @@ impl Request {
     fn run(&self, py: Python<'_>, operation: Py<PyAny>) -> PyResult<Option<Py<PyAny>>> {
         let mut returned = None;
         let mut enter = || {
-            let mut call = || {
-                self.inner.run(|| {
-                    returned = Some(Python::attach(|py| operation.call0(py)));
-                    Ok(())
-                })
+            let call = || {
+                returned = Some(Python::attach(|py| operation.call0(py)));
+                Ok(())
             };
-            let Some(slot) = &self.report else { return call() };
-            let (finished, mut report) = Explanation::run(call);
+            let Some(slot) = &self.report else { return self.inner.run(call) };
+            let (finished, mut report) = Explanation::run(&self.inner, call);
             // An exception passes through the engine as a value.
             if let Some(Err(exception)) = &returned
                 && let Some((name, detail)) = failure(exception)

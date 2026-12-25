@@ -2,7 +2,6 @@
 
 import io
 import json
-import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -10,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from invariance import CASES, main
 
 
-@unittest.skipUnless(sys.platform == "linux" and hasattr(os, "pidfd_open"), "Linux pidfds")
+@unittest.skipUnless(sys.platform == "linux", "needs Linux process limits")
 class Invariance(unittest.TestCase):
     def test_equivalent_inputs(self):
         output, ranking = io.StringIO(), io.StringIO()

@@ -12,7 +12,7 @@ class Ranking(unittest.TestCase):
         report = json.loads(icosa.rank(json.dumps(capture)))
         self.assertEqual(report["winner"], "overlap")
         self.assertEqual(report["candidates"][1]["scores"], ["10", "85", "0"])
-        capture["layout"]["pools"]["pools"][0]["capacity"] = "14"
+        capture["storage"]["pools"][0]["capacity"] = "14"
         self.assertEqual(json.loads(icosa.rank(json.dumps(capture)))["winner"], "baseline")
         capture["tiers"] = [{"worst": {"wait": "typo"}}]
         with self.assertRaisesRegex(ValueError, "typo"):

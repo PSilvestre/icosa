@@ -58,7 +58,7 @@ fn main() -> Result<()> {
     for n in [32, 1 << 10, 1 << 12, 1 << 14, 1 << 16, 1_000_000] {
         let expected = n.min(1024) * VALUE_BYTES;
         let retention = stream(n)?;
-        let (peak, work, events) = measure(|| retention.usage("hbm", 1)?.physical.maximum())?;
+        let (peak, work, events) = measure(|| retention.live(1)?.usage("hbm")?.physical.maximum())?;
         assert_eq!(events, 0, "a symbolic query replays no events");
         assert_eq!(peak, Int::from(expected), "symbolic peak at n = {n}");
         println!("{n}\t{peak}\t{work}\t{}", replay(&retention, n, expected)?);

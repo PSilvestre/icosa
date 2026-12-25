@@ -56,7 +56,7 @@ class CheckedRewrites(unittest.TestCase):
         facts = Accesses().analyze_order(domain, Relation("{ S[0] -> S[1] }"))
         initial = facts.problem().solve().bind_effects(facts)
         split = Edit.split([Set("{S[0]}"), Set("{S[1]}")], unordered=True)
-        tree = initial.rewrite([Rewrite.legacy(split)])
+        tree = initial.rewrite([Rewrite.group(split)])
         root, first, second = tree.groups()
         self.assertEqual((root.branch, first.path, second.path), ("set", (0,), (1,)))
         self.assertEqual(first.filter, Set("{S[0]}"))

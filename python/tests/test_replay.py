@@ -89,9 +89,9 @@ class Cases(unittest.TestCase):
         )
         affine = {"goals": goals, "budget": 12345, "fusion": "separate", "parametric": False}
         solvers = {
-            "pluto": Solver.pluto(**affine, max_norm=5),
-            "feautrier": Solver.feautrier(**affine, max_norm=5),
-            "auto": Solver.auto(**affine, max_norm=5),
+            "pluto": Solver.pluto(**affine, max_coefficient=5),
+            "feautrier": Solver.feautrier(**affine, max_coefficient=5),
+            "auto": Solver.auto(**affine, max_coefficient=5),
             "shared": Solver.shared(
                 goals=goals, budget=12345, coefficients=[[1], [2]], max_offset=2
             ),

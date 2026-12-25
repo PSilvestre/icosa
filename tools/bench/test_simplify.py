@@ -4,13 +4,8 @@ import json
 import unittest
 from copy import deepcopy
 
-try:
-    from icosa import Case, Goals, Problem, Relation, Set, Solver
-    from simplify import simplify
-except ModuleNotFoundError as error:
-    if error.name not in {"icosa", "islpy"}:
-        raise
-    raise unittest.SkipTest(f"requires {error.name}") from error
+from icosa import Case, Goals, Problem, Relation, Set, Solver
+from simplify import simplify
 
 
 class Simplify(unittest.TestCase):

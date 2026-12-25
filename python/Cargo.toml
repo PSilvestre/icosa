@@ -1,19 +1,23 @@
 [package]
 name = "icosa-python"
-version = "0.22.2"
-edition = "2024"
-rust-version = "1.100"
-license = "MIT OR Apache-2.0"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 
 [lib]
 name = "icosa"
 crate-type = ["cdylib"]
 
 [dependencies]
-engine = { package = "icosa", path = "..", version = "0.22" }
-icosa-plot = { path = "../plot", version = "0.22" }
-num-bigint = "0.4"
+engine = { package = "icosa", path = ".." }
+icosa-plot = { path = "../plot" }
+num-bigint.workspace = true
 pyo3 = { version = "0.30", features = ["num-bigint"] }
-serde_json = "1"
+serde_json.workspace = true
 self_cell = "1"
+
+# PyO3 expands to unsafe code, so the workspace lints do not apply here.
+[lints]

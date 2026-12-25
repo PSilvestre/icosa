@@ -15,7 +15,6 @@ from pathlib import Path
 
 DEFAULT_OPS = (
     "empty",
-    "infeasible",
     "sample",
     "lexmin",
     "lexbox",
@@ -27,26 +26,31 @@ DEFAULT_OPS = (
     "intersection",
     "difference",
     "project",
+    "pieces-intersection",
+    "pieces-difference",
+    "pieces-project",
     "offsets",
     "schedule",
     "stencil",
 )
 ENGINES = ("icosa", "pluto", "feautrier", "isl", "mlir")
-RUST_ONLY = ("prepare", "execute", "row", "affine", "construct", "verify", "lower", "dense")
-SCHEDULES = ("schedule", "stencil", "star", "fanout", "tiles", "cycle")
+RUST_ONLY = ("prepare", "row", "affine", "construct", "verify", "lower")
+SCHEDULES = ("schedule", "stencil", "star", "fanout", "tiles", "cycle", "grid")
 OPS = DEFAULT_OPS + RUST_ONLY + SCHEDULES[2:]
 RUST = ("icosa", "pluto", "feautrier")
 
 
 def chain(n, coefficient, shape, degree):
-    domain = "; ".join(f"S{i}[t] : 0<=t<T" for i in range(n))
+    axes = "t,x" if shape == "grid" else "t"
+    bounds = " and ".join(f"0<={x}<T" for x in axes.split(","))
+    domain = "; ".join(f"S{i}[{axes}] : {bounds}" for i in range(n))
     links = [(i, i + 1) for i in range(n - 1)]
     if shape == "star":
         links = [(0, i) for i in range(1, n)]
     elif shape == "fanout":
         links = [(i, j) for i in range(n) for j in range(i + 1, min(n, i + degree + 1))]
-    edges = "; ".join(f"S{i}[t] -> S{j}[t]" for i, j in links)
-    near = f"S0[t] -> S{n - 1}[t-{coefficient}]"
+    edges = "; ".join(f"S{i}[{axes}] -> S{j}[{axes}]" for i, j in links)
+    near = f"S0[{axes}] -> S{n - 1}[{axes.replace('t', f't-{coefficient}')}]"
     if shape == "cycle":
         edges += f"; S{n - 1}[t] -> S0[t+1]"
     if shape == "tiles":
@@ -75,11 +79,27 @@ def syntax(n, rows):
     return "{ [" + axes + "] : " + " and ".join(expressions) + " }"
 
 
+def pieces(op, n):
+    """Overlapping boxes of growing height, against the same boxes without their first row."""
+    a, b = (
+        "{ " + "; ".join(f"[x,y] : {2*i}<=x<={2*i+2} and {low}<=y<={i}" for i in range(1, n + 1)) + " }"
+        for low in (0, 1)
+    )
+    expected = {
+        "pieces-intersection": b,
+        "pieces-difference": f"{{ [x,0] : 2<=x<={2*n+2} }}",
+        "pieces-project": f"{{ [y] : 0<=y<={n} }}",
+    }
+    return "\n".join([a, b, expected[op]]) + "\n"
+
+
 def workload(op, n, coefficient, degree=2):
-    if op in ("prepare", "execute", "affine", "row", "dense"):
+    if op in ("prepare", "affine", "row"):
         return f"{n}\n"
     if op == "farkas":
         return f"{n}\n{coefficient}\n"
+    if op.startswith("pieces-"):
+        return pieces(op, n)
     if op in ("lexbox", "lexfrac", "lexdense"):
         if op == "lexbox":
             rows = [(">=", {i: sign}, 0 if sign == 1 else 20)
@@ -103,7 +123,7 @@ def workload(op, n, coefficient, degree=2):
             answer = [0] * (n - 1) + [1]
         text, packed = syntax(n, rows), matrix(n, rows)
         return "\n".join([text, text, " ".join(map(str, answer)), packed, packed]) + "\n"
-    if op in ("schedule", "construct", "verify", "lower", "star", "fanout", "tiles", "cycle"):
+    if op in ("schedule", "construct", "verify", "lower", "star", "fanout", "tiles", "cycle", "grid"):
         return chain(n, coefficient, op, degree)
     if op == "stencil":
         domain = f"{{ S[i,j] : 0 <= i < {n} and 0 <= j < {n} }}"
@@ -125,13 +145,9 @@ def workload(op, n, coefficient, degree=2):
     common = [*steps, (">=", {n - 1: -1}, width)]
     a = [(">=", {0: 1}, 0), *common]
     b = [(">=", {0: 1}, -1), *common]
-    if op == "infeasible":
-        # The last equality requires twice an integer to be odd.
-        a.append(("=", {0: 2, n - 1: -2}, 2 * (n - 1) * coefficient + 1))
     expected = {
         "empty": "false",
         "lexmin": " ".join(str(i * coefficient) for i in range(n)),
-        "infeasible": "true",
         "sample": "true",
         "equal": "false",
     }
@@ -152,9 +168,10 @@ def workload(op, n, coefficient, degree=2):
 
 def workers(instrumented=False):
     root = Path("target/instrumented" if instrumented else "target")
-    rust = Path(os.getenv("POLY_WORKER", root / "release/examples/measure"))
-    native = Path(os.getenv("NATIVE_WORKER", root / ("native" if instrumented else "bench/native")))
-    return {engine: rust if engine in RUST else native for engine in ENGINES}
+    native = root if instrumented else root / "bench"
+    paths = {"ICOSA": root / "release/examples/measure", "ISL": native / "isl", "MLIR": native / "mlir"}
+    paths = {name: Path(os.getenv(f"{name}_WORKER", path)) for name, path in paths.items()}
+    return {engine: paths["ICOSA" if engine in RUST else engine.upper()] for engine in ENGINES}
 
 
 def run(engine, op, data, args, batch, binaries=None):
@@ -164,13 +181,13 @@ def run(engine, op, data, args, batch, binaries=None):
         op = "lexmin"
     if op in SCHEDULES:
         op = engine if engine in ("pluto", "feautrier") else "schedule"
-    if engine == "mlir" and op in ("schedule", "project"):
+    if engine == "mlir" and (op in ("schedule", "project") or op.startswith("pieces-")):
         return {"status": "unsupported"}
+    op = op.removeprefix("pieces-")
     worker = (binaries or workers())[engine]
-    cmd = [worker] if engine in RUST else [worker, engine]
     try:
         proc = subprocess.run(
-            [*cmd, op, str(args.runs), str(batch)],
+            [worker, op, str(args.runs), str(batch)],
             input=data,
             capture_output=True,
             text=True,
@@ -221,7 +238,10 @@ def main():
     )
     parser.add_argument("--degree", type=int, default=2, help="forward neighbours in fanout graphs")
     parser.add_argument("--build", choices=["time", "allocations"])
+    parser.add_argument("--check", action="store_true", help="run every operation once at one small size")
     args = parser.parse_args()
+    if args.check:
+        args.ops, args.sizes, args.runs, args.batch, args.rounds = OPS, [4], 1, 1, 1
     if (
         (args.batch is not None and args.batch < 1)
         or args.runs < 1
@@ -236,9 +256,9 @@ def main():
         parser.error("select a scheduling workload")
     if "mlir" in args.engines and 2 * max(args.sizes or [256]) * args.coefficient + 8 >= 2**63:
         parser.error("generated constants must fit the MLIR signed 64-bit input format")
-    native = any(engine not in RUST for engine in args.engines)
+    native = [engine for engine in ("isl", "mlir") if engine in args.engines]
     if args.build:
-        subprocess.run(["bash", "tools/bench/build.sh", args.build, "all" if native else "rust"], check=True)
+        subprocess.run(["bash", "tools/bench/build.sh", args.build, *native], check=True)
     binaries = workers(args.build == "allocations")
     paths = {binaries[engine] for engine in args.engines}
     hashes = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
@@ -252,9 +272,11 @@ def main():
         "timeout_s": args.timeout,
     }
     if native:
-        meta.update(isl=version(binaries["isl"], "--version"),
-                    cpp=version(os.getenv("CXX", "clang++"), "--version").splitlines()[0],
-                    mlir=version("git", "-C", "references/fpl", "rev-parse", "HEAD"),
+        meta["cpp"] = version(os.getenv("CXX", "clang++"), "--version").splitlines()[0]
+    if "isl" in native:
+        meta["isl"] = version(binaries["isl"], "--version")
+    if "mlir" in native:
+        meta.update(mlir=version("git", "-C", "references/fpl", "rev-parse", "HEAD"),
                     llvm=version("llvm-config", "--version"))
     args.output.parent.mkdir(exist_ok=True, parents=True)
     failed = False
@@ -266,7 +288,7 @@ def main():
             order = rotation(engines, index)
             for n in args.sizes or ([4, 16, 64, 256] if op in SCHEDULES else [2, 4, 8]):
                 data = workload(op, n, args.coefficient, args.degree)
-                batch = args.batch or (1 if op in (*SCHEDULES, "lower", "construct", "verify", "dense", "execute", "prepare") else 32)
+                batch = args.batch or (1 if op in (*SCHEDULES, "lower", "construct", "verify", "prepare") else 32)
                 for position, engine in enumerate(order, 1):
                     result = run(engine, op, data, args, batch, binaries)
                     result["worker_sha256"] = hashes[binaries[engine]]

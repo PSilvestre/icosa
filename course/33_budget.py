@@ -73,7 +73,7 @@ def _(control, ic, mo, trace):
     {_msg}
 
     The model passes a serial machine, a slot budget and the context
-    `1 <= N <= 4` to `ic.rank` with the **best** operation.
+    `1 <= N <= 4` to `ic.rank` as a ranked family.
     The cap applies to reserved slots, including idle ones. All vectors
     at one binding have equal size, so here the best reservation matches
     the worst live peak. The time order is checked symbolically. The memory

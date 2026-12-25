@@ -157,7 +157,7 @@ impl Problem {
     /// Find a schedule and check it against every required rule.
     ///
     /// Pass "pluto", "feautrier", "auto" or "shared" for default options, or a `Solver`.
-    /// Raises Stalled, Exhausted, Cycle or BudgetExceeded without a schedule.
+    /// Raises Stalled, Exhausted or BudgetExceeded without a schedule.
     #[pyo3(signature=(solver=rs::Solver::default()))]
     fn solve(
         &self,
@@ -168,26 +168,21 @@ impl Problem {
     }
 
     /// Solve once and return the search evidence, also for stalls, conflicts and limits.
-    /// Other failures still raise. Use Request(explain=True) to keep the schedule too.
+    /// Other failures still raise. It starts its own request. Use Request(explain=True) to
+    /// set limits or to keep the schedule too.
     #[pyo3(signature=(solver=rs::Solver::default()))]
     fn explain<'py>(
         &self,
         py: Python<'py>,
         #[pyo3(from_py_with = solver::read)] solver: rs::Solver,
     ) -> PyResult<Bound<'py, PyAny>> {
-        // An allowance counts work also outside a request. The band flags record the pairs
-        // that each level carries.
+        // The band flags record the pairs that each level carries.
         let solve = || self.0.solve(&solver).and_then(|found| result::bands(&found));
-        let (solved, report) =
-            py.detach(|| Explanation::run(|| rs::runtime::with_budget(usize::MAX, solve)));
+        let (solved, report) = py.detach(|| Explanation::run(&rs::Request::default(), solve));
         match solved {
-            Ok(_)
-            | Err(
-                rs::Error::Stalled
-                | rs::Error::Exhausted
-                | rs::Error::Cycle(_)
-                | rs::Error::Limit(_),
-            ) => evidence(py, &report),
+            Ok(_) | Err(rs::Error::Stalled | rs::Error::Exhausted | rs::Error::Limit(_)) => {
+                evidence(py, &report)
+            }
             Err(failure) => Err(error(failure)),
         }
     }
@@ -247,7 +242,10 @@ impl Problem {
 /// Rank an objective JSON capture and return the JSON decision and evidence.
 #[pyfunction]
 pub(super) fn rank(py: Python<'_>, source: &str) -> PyResult<String> {
-    detached(py, || rs::schedule::objectives::rank_json(source))
+    detached(py, || {
+        let file = rs::schedule::objectives::RankingFile::from_json(source)?;
+        file.request().run(|| file.run())
+    })
 }
 
 #[pyclass(frozen, module = "icosa")]

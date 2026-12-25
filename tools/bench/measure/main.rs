@@ -1,7 +1,5 @@
 //! Time one operation. Check its result after the timed samples.
 mod allocations;
-mod ilp;
-mod relations;
 use icosa::{Int, Pluto, Polyhedron, Problem, Set, SharedOptions, Solver, Split, Values};
 use std::collections::BTreeSet;
 use std::hint::black_box;
@@ -34,11 +32,9 @@ fn main() -> Result<()> {
     let mut lines = input.lines();
     let mut line = || lines.next().ok_or("missing input");
     match op.as_str() {
-        "relations" => relations::run(&input, timing),
-        "execute" => execute(input.trim().parse()?, timing),
         "prepare" => prepare(input.trim().parse()?, timing),
         "affine" | "row" => affine(input.trim().parse()?, timing, op == "row"),
-        "knapsack" | "dense" | "farkas" => optimize(&op, line()?.parse()?, line().ok(), timing),
+        "farkas" => farkas(line()?.parse()?, &line()?.parse()?, timing),
         "schedule" | "pluto" | "feautrier" | "construct" | "verify" | "lower" => {
             scheduling(&op, [line()?, line()?, line()?], timing)
         }
@@ -61,7 +57,7 @@ fn sets(op: &str, [a, b, expected]: [&str; 3], timing: (usize, usize)) -> Result
             let points = measure(timing, || a.lex_min(&Values::new()))?;
             points.len() == 1 && points[0].coordinates == expected
         }
-        "empty" | "infeasible" => measure(timing, || a.is_empty())? == expected.parse::<bool>()?,
+        "empty" => measure(timing, || a.is_empty())? == expected.parse::<bool>()?,
         "equal" => measure(timing, || a.is_equal(&b))? == expected.parse::<bool>()?,
         "sample" | "offsets" => {
             measure(timing, || a.sample())?.is_some() == expected.parse::<bool>()?
@@ -123,30 +119,6 @@ fn scheduling(op: &str, input: [&str; 3], timing: (usize, usize)) -> Result<()> 
     Ok(())
 }
 
-fn execute(n: usize, timing: (usize, usize)) -> Result<()> {
-    use icosa::schedule::objectives::{Layout, Machine, Objectives};
-    let p: Problem = "domain=[N]->{Send[0]; Token[0,i]:0<=i<N; Wait[1]}
-        chain={Token[0,i]->Token[0,i+1]}
-        start={Send[0]->Token[0,0]}
-        order={Send[0]->Wait[1]}
-        near={Send[0]~Wait[1]}"
-        .parse()?;
-    let context = format!("[N]->{{[]:N={n}}}").parse()?;
-    let strategy =
-        SharedOptions { coefficients: vec![vec![1, 0]], max_offset: 0, ..Default::default() };
-    let model = Objectives {
-        machine: Machine::Serial,
-        layout: Layout::None,
-        context,
-        limit: n + 2,
-        costs: [("Token".into(), 3)].into(),
-        tiers: vec![],
-    };
-    let result = measure(timing, || model.best(&p, &strategy, None))?;
-    assert_eq!(result.summary.gaps[&icosa::Name::from("near")].cost, 3 * n as u128);
-    Ok(())
-}
-
 fn prepare(n: usize, timing: (usize, usize)) -> Result<()> {
     use icosa::{Fork, Name, OrderFailure, Relation, Times};
     let names: Vec<_> = (0..n).map(|i| Name::text(&format!("S{i}"))).collect();
@@ -205,26 +177,5 @@ fn farkas(n: usize, k: &Int, timing: (usize, usize)) -> Result<()> {
     let poly = Polyhedron::new(n, rows)?;
     let cone = measure(timing, || poly.farkas())?;
     assert_eq!(cone.rows().iter().cloned().collect::<BTreeSet<_>>(), expected);
-    Ok(())
-}
-
-fn optimize(op: &str, n: usize, input: Option<&str>, timing: (usize, usize)) -> Result<()> {
-    let value = || -> Result<Int> { Ok(input.ok_or("missing coefficient or optimum")?.parse()?) };
-    let ((lp, objective), expected) = match op {
-        "knapsack" => (ilp::knapsack(n)?, value()?),
-        "dense" => (ilp::dense(n)?, Int::from(n)),
-        _ => return farkas(n, &value()?, timing),
-    };
-    let result = measure(timing, || lp.clone().maximize_integer(&objective))?;
-    let icosa::Optimum::Finite { value, point } = result else {
-        return Err("expected a finite optimum".into());
-    };
-    assert_eq!(value, expected);
-    assert_eq!(point.len(), n);
-    if op == "knapsack" {
-        ilp::check_knapsack(&point, &expected);
-    } else {
-        assert_eq!(point, objective);
-    }
     Ok(())
 }

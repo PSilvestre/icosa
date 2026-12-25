@@ -19,22 +19,35 @@ def bounded(capacity):
     problem = _producer()
     case = json.loads(ic.Case(problem, "shared").json())
     return {
+        "format": 1,
         "icosa": case["icosa"],
         "problem": case["problem"],
         "context": "[N] -> { [] : 1<=N<=4 }",
-        "limit": 32,
-        "machine": "serial",
-        "layout": {
-            "slots": {
-                "budget": str(capacity),
-                "outputs": [["W", {"linear": ["0", [["N", "16"]]]}, ["flow"]]],
+        "machine": {
+            "serial": {
+                "limit": 32,
+                "costs": {},
+                "slots": {
+                    "budget": str(capacity),
+                    "outputs": [
+                        {
+                            "producer": "W",
+                            "bytes": {"linear": ["0", [["N", "16"]]]},
+                            "reads": ["flow"],
+                        }
+                    ],
+                },
             }
         },
-        "costs": {},
-        "tiers": [],
+        "storage": None,
+        "tiers": [{"worst": "slot_peak"}, {"worst": "slot_reserved"}],
         "request_limit": None,
         "workspace_limit": None,
-        "call": {"best": {"family": case["solver"]["shared"], "memory_time": None}},
+        "call": {
+            "rank": {
+                "candidates": [{"name": "all", "source": {"family": case["solver"]["shared"]}}]
+            }
+        },
     }
 
 
@@ -43,22 +56,19 @@ def fusion(attempts):
     values = "{ X[i] : 0<=i<8 }"
     case = json.loads(ic.Case(_producer(8), "shared").json())
     return {
+        "format": 1,
         "icosa": case["icosa"],
         "problem": case["problem"],
         "context": "{[]}",
-        "limit": 128,
         "machine": "symbolic",
-        "layout": {
-            "pools": {
-                "values": values,
-                "acquires": "{W[i]->X[i]:0<=i<8}",
-                "holds": "{R[i]->X[i]:0<=i<8}",
-                "backing": "{X[i]->X[i]:0<=i<8}",
-                "bytes": "{X[i]->[16]:0<=i<8}",
-                "pools": [{"name": "ram", "allocations": values, "capacity": "16"}],
-            }
+        "storage": {
+            "values": values,
+            "acquires": "{W[i]->X[i]:0<=i<8}",
+            "holds": "{R[i]->X[i]:0<=i<8}",
+            "backing": "{X[i]->X[i]:0<=i<8}",
+            "bytes": "{X[i]->[16]:0<=i<8}",
+            "pools": [{"name": "ram", "allocations": values, "capacity": "16"}],
         },
-        "costs": {},
         "tiers": [{"worst": {"peak": "ram"}}],
         "request_limit": None,
         "workspace_limit": None,
@@ -89,12 +99,11 @@ def replay(case):
 
 def fit(capacity):
     """Report the slot reservation or the smallest pool considered."""
-    source = bounded(capacity)
-    try:
-        result = json.loads(ic.rank(json.dumps(source)))
-    except ic.MemoryBudgetExceeded as failure:
-        return failure.reserved, None
-    problem = _producer()
-    clock = ic.Relation(result["schedule_map"])
-    problem.check(clock)
-    return int(result["summary"]["slots"]["reserved_bytes"]), clock
+    result = json.loads(ic.rank(json.dumps(bounded(capacity))))
+    best = min(result["candidates"], key=lambda c: (int(c["excess"]), *map(int, c["scores"])))
+    reserved = int(best["scores"][1])
+    if result["winner"] is None:
+        return reserved, None
+    clock = ic.Relation(best["schedule_map"])
+    _producer().check(clock)
+    return reserved, clock

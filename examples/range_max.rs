@@ -26,9 +26,11 @@ fn main() -> Result<()> {
 
 #[test]
 fn emitted_ranges() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    use std::{fs, path::Path, process::Command};
-    let path = Path::new("target/generated-range-max");
-    let source = path.with_extension("rs");
+    use std::{env, fs, process::Command};
+    let folder = env::temp_dir().join(format!("icosa-range-max-{}", std::process::id()));
+    fs::create_dir(&folder)?;
+    let source = folder.join("scan.rs");
+    let program = folder.join("scan");
     let check = r#"
 fn main() {
     let values = [3,1,8,2,5,7,9,4];
@@ -51,8 +53,9 @@ fn main() {
 "#;
     fs::write(&source, generate()? + check)?;
     let mut compiler = Command::new("rustc");
-    compiler.arg("--edition=2024").arg(&source).arg("-o").arg(path);
+    compiler.arg("--edition=2024").arg(&source).arg("-o").arg(&program);
     assert!(compiler.status()?.success());
-    assert!(Command::new(path).status()?.success());
+    assert!(Command::new(&program).status()?.success());
+    fs::remove_dir_all(folder)?;
     Ok(())
 }

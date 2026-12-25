@@ -3,64 +3,25 @@ resolver = "3"
 members = ["plot", "python", "backends/c", "backends/cuda", "adapters/isl-tree"]
 default-members = ["."]
 
-[package]
-name = "icosa"
-description = "Exact integer relations and polyhedral scheduling with weighted objectives, memory constraints and conflict diagnostics"
+[workspace.package]
 version = "0.22.2"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/PSilvestre/icosa"
 publish = false
 
-[[bin]]
-name = "icosa-replay"
-path = "tools/icosa-replay.rs"
-
-[[example]]
-name = "flow_scale"
-path = "examples/measure/flow_scale.rs"
-
-[[example]]
-name = "compare_queries"
-path = "examples/measure/compare_queries.rs"
-
-[[example]]
-name = "projection_trial"
-path = "tools/bench/projection_trial.rs"
-
-[dependencies]
+[workspace.dependencies]
 num-bigint = "0.4"
-num-integer = "0.1"
-num-rational = "0.4"
-num-traits = "0.2"
-rayon = { version = "1.12", optional = true }
-serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
-smallvec = { version = "1.15", features = ["const_generics", "union"] }
 thiserror = "2"
 
-[profile.dev]
-opt-level = 1
-debug = 1
-lto = "off"
-
-[profile.dev.package."*"]
-opt-level = 3
-
-[profile.test]
-debug = 0
-
-[profile.release]
-lto = "thin"
-codegen-units = 1
-strip = true
-
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 unreachable_pub = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(icosa_diagnostics)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(icosa_allocations, icosa_diagnostics)'] }
 
-[lints.clippy]
+[workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 cognitive_complexity = "warn"
 dbg_macro = "warn"
@@ -70,10 +31,79 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 too_many_lines = "allow"
 
+[package]
+name = "icosa"
+description = "Exact integer relations and polyhedral scheduling with weighted objectives, memory constraints and conflict diagnostics"
+keywords = ["polyhedral", "presburger", "scheduling", "integer", "compiler"]
+categories = ["mathematics", "compilers"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "icosa-replay"
+path = "tools/icosa-replay.rs"
+
+# Benchmark workers. Lessons live in examples/.
+[[example]]
+name = "measure"
+path = "tools/bench/measure/main.rs"
+
+[[example]]
+name = "compare_queries"
+path = "tools/bench/compare_queries.rs"
+
+[[example]]
+name = "flow_scale"
+path = "tools/bench/flow_scale.rs"
+
+[[example]]
+name = "footprint"
+path = "tools/bench/footprint.rs"
+
+[[example]]
+name = "parity"
+path = "tools/bench/parity.rs"
+
+[[example]]
+name = "scan_programs"
+path = "tools/bench/scan_programs.rs"
+
+[dependencies]
+num-bigint.workspace = true
+num-integer = "0.1"
+num-rational = "0.4"
+num-traits = "0.2"
+rayon = { version = "1.12", optional = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json.workspace = true
+smallvec = { version = "1.15", features = ["const_generics", "union"] }
+thiserror.workspace = true
+
+[profile.dev]
+opt-level = 1
+debug = 0
+lto = "off"
+
+# Keeps dependencies optimized under CARGO_PROFILE_DEV_OPT_LEVEL=0.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
 [dev-dependencies]
 stats_alloc = "0.1"
 
 [features]
 default = ["parallel"]
 parallel = ["dep:rayon"]
-allocation-metrics = []

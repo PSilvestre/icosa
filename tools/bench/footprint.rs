@@ -3,7 +3,7 @@ use icosa::{Affine, Int, Name, Relation, Space};
 use std::hint::black_box;
 use std::mem::{align_of, size_of};
 
-#[cfg(not(feature = "allocation-metrics"))]
+#[cfg(not(icosa_allocations))]
 fn measure<T: Clone>(case: &str, batch: usize, construct: impl Fn() -> T) {
     fn timed(op: impl FnOnce()) -> u128 {
         let start = std::time::Instant::now();
@@ -29,11 +29,11 @@ fn measure<T: Clone>(case: &str, batch: usize, construct: impl Fn() -> T) {
     }
 }
 
-#[cfg(feature = "allocation-metrics")]
+#[cfg(icosa_allocations)]
 #[global_allocator]
 static ALLOCATOR: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
 
-#[cfg(feature = "allocation-metrics")]
+#[cfg(icosa_allocations)]
 fn measure<T: Clone>(case: &str, _batch: usize, construct: impl Fn() -> T) {
     drop(black_box(construct()));
     let mut region = stats_alloc::Region::new(ALLOCATOR);
@@ -72,7 +72,7 @@ fn pieces() -> icosa::Result<Vec<Relation>> {
     (0..512).map(|i| format!("{{ A{i}[x] -> B[x+1] : 0 <= x < 8 }}").parse()).collect()
 }
 
-#[cfg(feature = "allocation-metrics")]
+#[cfg(icosa_allocations)]
 fn local_names() -> icosa::Result<()> {
     let inputs: Vec<_> = (0..4096).map(|i| format!("{{ A[local{i}+1] -> B[local{i}] }}")).collect();
     drop("{ A[i+1] -> B[i] }".parse::<Relation>()?);
@@ -90,9 +90,9 @@ fn local_names() -> icosa::Result<()> {
 }
 
 fn main() -> icosa::Result<()> {
-    #[cfg(feature = "allocation-metrics")]
+    #[cfg(icosa_allocations)]
     local_names()?;
-    if !cfg!(feature = "allocation-metrics") {
+    if !cfg!(icosa_allocations) {
         layout::<Int>("Int");
         layout::<Affine>("Affine");
         layout::<Space>("Space");

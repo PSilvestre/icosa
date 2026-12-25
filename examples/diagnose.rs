@@ -1,8 +1,8 @@
 //! Diagnose a cycle and compare two checked schedules under a buffer limit.
 use icosa::schedule::memory::Memory;
-use icosa::schedule::objectives::{Layout, Machine, Objectives};
+use icosa::schedule::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 use icosa::schedule::{CheckedPlan, ConflictKind, SharedCache, Step};
-use icosa::{Goals, Name, Problem, Result, SharedOptions, Values};
+use icosa::{Goals, Name, Problem, Result, Schedule, SharedOptions, Values};
 
 const MIB: u64 = 1 << 20;
 const PIPELINE: &str = "
@@ -55,17 +55,21 @@ fn main() -> Result<()> {
         report(label, &plan, &memory, peak)?;
     }
 
-    // Execution prioritizes live and reserved bytes before the preference tiers.
+    // Rank the same family by live and reserved bytes before the preference tiers.
+    let slots = memory.clone().with_budget(u128::from(128 * MIB));
+    let bytes = [Metric::SlotPeak, Metric::SlotReserved];
+    let mut tiers: Vec<_> = bytes.map(|metric| Tier::Worst(Cost::Metric(metric))).into();
+    tiers.extend(Tier::goals(&problem, &late, Metric::Work)?);
     let bounded = Objectives {
-        machine: Machine::Serial,
-        layout: Layout::Slots(memory.clone().with_budget(u128::from(128 * MIB))),
         context: "{[]}".parse()?,
-        limit: 16,
-        costs: [].into(),
-        tiers: vec![],
+        machine: Machine::Serial { limit: 16, costs: [].into(), slots: Some(slots) },
+        storage: None,
+        tiers,
     };
-    let answer = bounded.best(&problem, &late, None)?;
-    let plan = answer.schedule.instantiate(&values, 16)?;
+    let family = Candidate { name: "late".into(), source: Source::Family(late) };
+    let ranking = bounded.rank(&problem, &[family])?;
+    let best = ranking.best().filter(|best| best.violations.is_empty()).expect("128 MiB suffice");
+    let plan = Schedule::from_map(problem, &best.schedule_map)?.instantiate(&values, 16)?;
     report("bounded", &plan, &memory, 128)
 }
 

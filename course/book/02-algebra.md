@@ -103,7 +103,7 @@ A[1] can reach B[1], B[2] and B[3]. Fixing a coordinate preserves it. Projecting
 
 ## 64 · Trade certainty for a smaller search
 
-Ask for all path lengths with a zero frontier budget. Compare its four-step slice with the direct computation. Then try the default budget of 64.
+Ask for all path lengths with a zero budget. Compare its four-step slice with the direct computation. Then try the default budget of 4096.
 
 ```python
 r = ic.Relation("{A[]->B[]; B[]->A[]}")

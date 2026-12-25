@@ -130,7 +130,7 @@ class Api(unittest.TestCase):
         for i, edge in enumerate(edges):
             self.assertEqual(edge.before, edges[i - 1].after)
             self.assertEqual(edge.parameters, {"N": 1})
-            self.assertIsNone(edge.clock)
+        self.assertEqual(cycle.clocks, [])
         with self.assertRaises(Cycle) as failure:
             p.linearize({"N": 1})
         self.assertEqual(failure.exception.edges, [(e.before, e.rule, e.after) for e in edges])
@@ -151,8 +151,7 @@ class Api(unittest.TestCase):
         edge, = conflict.witnesses
         self.assertEqual(edge.rule, "prev")
         self.assertEqual(edge.before[1][0], edge.after[1][0] + 1)
-        assert edge.clock is not None
-        coefficients, offsets = edge.clock
+        (coefficients, offsets), = conflict.clocks
         self.assertEqual(coefficients, [1])
         self.assertEqual([name for name, _ in offsets], ["A"])
         self.assertIsNone(p.diagnose_family(Solver.shared(coefficients=[[-1]])))
@@ -575,8 +574,8 @@ class Api(unittest.TestCase):
         self.assertIsNone(p.solve("shared").bands)
         fused = p.solve(Solver.pluto(goals=goals))
         self.assertEqual(fused.bands, ([0], [True]))
-        split = Solver.pluto(goals=goals, fusion="separate", maximize_band_depth=True)
-        self.assertEqual(p.solve(split).bands, ([0], [False, True]))
+        split = Solver.pluto(goals=goals, fusion="separate")
+        self.assertEqual(p.solve(split).bands, ([0, 1], [False, True]))
         lifetime = p.solve(Solver.pluto(goals=Goals().lifetime({"data": 1})))
         self.assertEqual(fused.schedule_map, lifetime.schedule_map)
         with self.assertRaises(ValueError):

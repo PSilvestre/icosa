@@ -25,7 +25,7 @@ Icosa needs no external solver.
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo.png">
     <img src="docs/demo.webp" width="800" alt="Each dot is one loop iteration. Mapping (i, j) to step j minus i groups 36 iterations into eight waves.">
   </picture></a><br>
-  <sub><a href="docs/demo.mp4">Watch (7:01)</a> · <a href="docs/slides.pdf">Slides</a> · <a href="docs/demo.index.txt">Transcript</a> · <a href="docs/demo.srt">Captions</a> · <a href="examples/wavefront.poly">Input</a> · <a href="examples/wavefront.rs">Rust example</a></sub>
+  <sub><a href="docs/demo.mp4">Watch (7:01)</a> · <a href="docs/slides.pdf">Slides</a> · <a href="docs/demo.index.txt">Transcript</a> · <a href="docs/demo.srt">Captions</a> · <a href="examples/wavefront.poly">Input</a> · <a href="examples/wavefront.rs">Rust example</a><br>The timings in the video are from Icosa v0.8.</sub>
 </p>
 
 **Which iterations can run together?** Each dot represents one loop iteration.
@@ -42,6 +42,8 @@ just demo 1000000   # Count 500,000,500,000 intervals without listing them
 just demo --rust    # Print the generated loop nest
 ```
 
+Without just, run `cargo run --locked --example wavefront -- 8`.
+
 You can also [derive the arrows from reads and writes](docs/accesses.md).
 
 ## Quick start
@@ -57,13 +59,15 @@ release, open the repository at its tag.
 icosa = { git = "https://github.com/PSilvestre/icosa", tag = "v0.22.2" }
 ```
 
-Choose an example below. Save it as `src/main.rs` and run `cargo run` with
-the [pinned Rust toolchain](rust-toolchain.toml).
+Icosa needs Rust 1.100 or later. Choose an example below, save it as
+`src/main.rs` and run `cargo run`. For the API reference, run
+`cargo doc --open -p icosa` in your project.
 
 ### Find the inputs a computation reads
 
 Eight iterations read from a three-element buffer. Which elements do the
-first two iterations need?
+first two iterations need? Here each arrow points from an iteration to the
+element it reads.
 
 ```rust
 use icosa::{Relation, Set, Values};
@@ -83,8 +87,8 @@ from all eight iterations. Each distinct target counts once.
 
 ### Find a parallel execution order
 
-In the interval example, arrows point from earlier to later. The last
-rule asks Icosa to align intervals of equal length.
+Dependencies point the other way, from earlier to later. The last rule of
+the interval example asks Icosa to align intervals of equal length.
 
 ```rust
 use icosa::{Problem, Solver};
@@ -105,8 +109,9 @@ fn main() -> icosa::Result<()> {
 ```
 
 Icosa finds `t = j − i` and checks the dependencies for every `N`.
-The generated loops visit waves in order. The parallelism check tells
-you which inner iterations a backend can distribute.
+The generated loops visit waves in order. Levels count from the outermost
+loop, so `is_parallel(0)` asks about the waves and `is_parallel(1)` about the
+iterations inside one wave. A backend can distribute the latter.
 
 ## Guides
 
@@ -120,11 +125,10 @@ you which inner iterations a backend can distribute.
 | Restrict execution to the required points | [Demand and safe domains](docs/algebra.md#required-points-and-safe-domains) · [Runtime bounds](docs/dynamic-execution.md) |
 | Optimize schedules or plan storage | [Objectives](docs/objectives.md) · [Memory](docs/memory.md) · [Fixed layouts](docs/retention.md) |
 | Verify a layout or buffer donation | [Cell reuse](docs/storage-proofs.md#reuse-under-an-accepted-order) · [Donation](docs/storage-proofs.md#prepared-donations) |
-| Evaluate Icosa | [Design](docs/design.md) · [Benchmarks](docs/benchmarks.md) · [ISL comparison](docs/parity.md) · [Changelog](CHANGELOG.md) |
+| Evaluate Icosa | [Design](docs/design.md) · [Benchmarks](docs/benchmarks.md) · [ISL and Pluto comparison](docs/parity.md) · [Changelog](CHANGELOG.md) |
 
 From the repository root, run `just verify` for the Rust checks and
-`just python-test` to build and test a wheel. `just adapter-test` checks the
-ISL adapter and needs the ISL headers.
+`just python-test` to build and test a wheel. Run `just` to list all recipes.
 
 ## License
 

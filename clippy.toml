@@ -1,4 +1,1 @@
 cognitive-complexity-threshold = 10
-# Only the borrowed map view is lazy. Row equality and ordering use the
-# immutable sorted coefficients, independently of this cache.
-ignore-interior-mutability = ["icosa::solver::affine::CoefficientCache"]

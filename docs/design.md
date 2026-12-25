@@ -1,8 +1,9 @@
 # Design
 
 One crate keeps exact integer algebra separate from schedule policy. The
-algebra has no concept of a schedule. The scheduler has no concept of a
-device, a tensor or a program. Callers own that policy.
+algebra has no concept of a schedule. Callers name the statements, tensors,
+machines, links and memory pools. The scheduler only sees rules, durations,
+capacities and bytes.
 
 ## From rules to a checked schedule
 
@@ -34,15 +35,9 @@ Alignment and proximity are independent. If you want both, state both.
 `Goals` adds or reprices preferences for one solve and leaves the problem
 unchanged. A preference never overrides a required order.
 
-These outcomes stay distinct in every interface.
-
-| Outcome | What it tells you |
-|---|---|
-| `Violation` | This candidate reverses a named pair, or leaves it in either order if `unordered` is set. Another candidate may be legal. |
-| `Cycle` | The required pairs contradict each other at one binding. No schedule exists. |
-| `Exhausted` | No clock in the searched family is legal. |
-| `Stalled` | The heuristic search stopped. Nothing is proved. |
-| `Limit`, `Deadline`, `Cancelled` | The question is undecided. |
+A rejected candidate, a proved cycle, an exhausted clock family, a stalled
+search and an undecided question stay distinct in every interface. See the
+[error names](configuration.md#error-names).
 
 ## What owns each decision
 
@@ -53,21 +48,30 @@ Algebra and solving
 | `lib.rs` | Public types and errors |
 | `int.rs`, `name.rs`, `runtime.rs` | Exact integers, names, worker pools, request work and solver workspace |
 | `matrix.rs` | Contiguous integer matrices, lattice operations and basis reduction |
+| `projection_reference.rs` | A forced route and counters for the bounded projection, in builds with `--cfg icosa_diagnostics` |
 | `linear/mod.rs`, `linear/branch.rs` | Exact simplex and cuts. Branch and bound under a pivot allowance. |
 | `linear/integer.rs` | Complete integer feasibility and minima: a short branch and bound, then basis reduction |
 | `linear/lex.rs`, `linear/lex/` | Ordered simplex for a tuple minimum, also with symbolic inputs |
 | `polyhedron/` | Rational polyhedra, duality, hulls, signed cones and the [bounded reference algorithm](proofs/finite-projection.md) |
 | `solver.rs`, `solver/affine.rs` | Formulas, affine forms and projection |
-| `solver/definitions.rs` | Hidden variables as floors, and executable pieces |
+| `solver/linear.rs`, `solver/hull.rs` | Congruences as integral quotients, and the way from a formula to the linear layer |
+| `solver/difference.rs`, `solver/components.rs` | Difference constraints as a graph, and strongly connected components |
+| `solver/definitions.rs` | Hidden variables as floors |
+| `solver/piece.rs` | Conditions, floors and values that a caller can run |
+| `solver/envelope.rs` | Bounds of one loop from the constraints of the inner ones |
 | `solver/endpoints.rs` | The optimum of a union as a function of its inputs |
 | `solver/coverage.rs` | Subtraction, inclusion and restriction to a scope |
 | `solver/reduce.rs` | Merging of conjunctions and removal of implied tests |
 | `solver/count.rs`, `solver/count/` | [Counts, sums and maxima](counting.md) |
-| `parser.rs`, `parser/` | ISL integer syntax and native named rules with shared expression parsing |
-| `algebra.rs`, `algebra/space/` | `Union`, `Set` and `Relation` with their operations |
+| `parser.rs`, `parser/` | ISL integer syntax and printing |
+| `algebra.rs`, `algebra/space/union.rs` | `Union`, `Set` and `Relation` with their set operations |
+| `algebra/space/coordinates.rs`, `algebra/space/endpoints.rs` | Selection and comparison of coordinates. Products, restriction, projection and composition of tuple spaces. |
+| `algebra/space/functions.rs`, `algebra/space/points.rs` | Partial functions, extrema and axis bounds. Samples and enumeration. |
+| `algebra/space/view.rs` | Borrowed access to stored pieces inside the crate |
+| `algebra/image.rs` | Substitution of affine outputs in compositions and image tests |
 | `algebra/{shape,builder,interchange}.rs` | Tuple spaces, typed construction, import and export of constraints |
-| `algebra/piece.rs` | Conditions, floors and values that a caller can run |
-| `algebra/cardinality/`, `algebra/extrema/` | Guarded counts, moments and quasipolynomials. Vertices, affine hulls and strides. |
+| `algebra/piece.rs` | The conjunctions of a set or relation in executable form |
+| `algebra/cardinality.rs`, `algebra/quasipolynomial.rs`, `algebra/extrema/` | Guarded counts, moments and quasipolynomials. Vertices, affine hulls and strides. |
 | `algebra/comparison.rs` | Optional per-space ranges for repeated equality and subset tests. Callers own indexing and lookup order. |
 | `algebra/closure.rs`, `algebra/closure/` | Paths, symbolic lengths and exactness, prepared scopes, demand and its boxes |
 | `algebra/flow.rs`, `algebra/flow/` | Conflict order, reaching definitions and next mutations |
@@ -76,26 +80,31 @@ Scheduling
 
 | File in `src/schedule/` | Responsibility |
 |---|---|
-| `../schedule.rs` | `Rule` and `Problem`, the scope of rules and the reuse of an earlier shared clock |
+| `../schedule.rs` | The public names of the scheduler |
+| `problem.rs`, `problem/text.rs` | `Rule` and `Problem`, the scope of rules and the reader of named rules |
+| `text.rs` | Algebra, names and exact integers as text in files |
 | `goals.rs` | Tiers, weights, temporary preferences and tie order, resolved against the rules |
 | `solve/mod.rs` | `Solver`: its names, defaults and the retry of `Auto` |
 | `solve/file.rs` | Files of solves and schedules |
-| `search/` | Shared clocks: offset bounds, candidate search and preference costs |
-| `pluto.rs`, `pluto/` | Affine rows: search routes, component order, coefficient constraints and bands |
+| `search/` | Shared clocks: offset bounds, candidate search, preference costs and the reuse of an earlier clock |
+| `pluto.rs`, `pluto/` | Affine rows: component order, coefficient constraints and bands |
+| `pluto/route.rs` | Which model to try, in which order and with which allowance |
+| `pluto/links.rs` | The pairs that rows must order, with the proofs that equal links share |
 | `pluto/rows.rs` | Affine rows as the levels of a schedule, and back |
 | `loops/mod.rs` | `Level`, `Entry` and `Times`, including fork insertion and entry validation |
+| `loops/clock.rs` | One linear time formula with an offset per statement |
 | `loops/order.rs` | The one comparison of two entries, with every query and check that uses it |
 | `loops/partial.rs` | `Schedule` and `Notes`: the check, one serial execution, bands and plans |
 | `loops/partial/{band,edit,transform}.rs` | Levels from maps, edits, pullbacks and changes of the instance set |
 | `loops/partial/variants.rs` | The moves of a guided search |
-| `loops/program.rs`, `loops/program/` | Levels to loops: bounds, cuts of a scan and tests that enclosing loops prove |
-| `loops/emit.rs`, `loops/emit/width.rs` | Rust source and the choice of `i64` or `i128` |
+| `loops/program.rs`, `loops/program/` | Levels to loops: bounds, cuts of a scan, tests that enclosing loops prove, the overflow proof and pseudocode |
+| `loops/emit.rs` | Rust source |
 | `prepared/` | Clocks from outside, storage reuse, last readers and donation |
 | `dependence/` | Access phases, frozen effects, conditional validity and reductions |
 | `diagnostics/`, `explain.rs` | Conflict and cycle proofs, and the record of a search |
 | `trace.rs`, `memory.rs` | Checked finite plans, and buffers for them |
 | `retention.rs`, `retention/` | Physical and logical usage for a supplied layout, capacity checks and symbolic peaks |
-| `execution/` | Serial work, slot planning and pool measurements over finite bindings |
+| `execution/` | Serial work, timed machines and pool measurements over finite bindings |
 | `execution/objectives.rs`, `execution/objectives/` | Ranking, shared clock search, frontier repricing, guided improvement and file replay |
 
 Outside the crate
@@ -147,7 +156,7 @@ lose a statement. A budget failure is an error and never an approximate set.
 for one offset per statement. Offsets satisfy difference constraints, which
 a graph search solves. Branch and bound ranks the named preferences. The
 family is small, so an exhausted search proves that no clock in it works.
-`Execution` uses it to rank clocks by intervening work or live bytes over a
+`Objectives::rank` uses it to rank clocks by intervening work or live bytes over a
 bounded range of parameters.
 
 ### Pluto-style bands
@@ -158,7 +167,7 @@ bounded range of parameters.
 
 1. Require a nonnegative distance on every pair still tied. The affine Farkas
    lemma turns this into linear constraints on the coefficients. Fractional
-   vertices are checked against the [integer pairs](parity.md#integer-schedule-certificates).
+   vertices are checked against the integer pairs, as described below.
 2. Require a new independent direction for each statement that still needs one.
 3. Align what can be aligned, then minimize the growth and size of the worst
    proximity distance, then the coefficients.
@@ -170,173 +179,34 @@ minimizes the weight of proximity rules without a bound, then their growth,
 then their constant distance plus the penalties for missed alignments. The
 search is greedy across rows. It gives no optimum for the whole schedule.
 
-Large problems do not fit one dense model. Above a size threshold, or when
-the [workspace](configuration.md#solver-workspace) runs out, the solver splits
-the dependence graph into components, tries shared loop axes and fits offsets
-on the graph. `Fusion` selects between joint, automatic and separate search.
+**Search routes.** `pluto/route.rs` tries these searches in order:
+
+1. The unit row, if every statement has one loop and every preference has distance zero.
+2. One dense model, if loops + statements + distinct links are at most 48.
+3. Components: shared loops, scalar cuts and offsets on the dependence graph, first with one inner order for all outer steps, then without.
+4. If there are preferences, the same list for the required orders alone. The offsets are then fitted to the preferences.
+
+A search gives way when it stalls, reaches the pivot or branch cap, or does not fit the [workspace](configuration.md#solver-workspace). A dense model that another attempt follows gets 8,192 work units. Each unit of `budget` pays for at most 1,024 units of a dense model. Request work, cancellation and a spent `budget` end the solve. If every search fails, the first limit is reported, otherwise a stall.
+
+`Fusion::Joint` uses only 1 and 2. `Separate` starts at 3 with a scalar cut, and so does `Auto` when every producer must finish before any consumer. Fusion joins at most 64 statements, a weighted scalar row keeps at most 4 together, and components nest at most 64 deep. Rows from components are not Pluto's: they can cut a tileable band that the dense model keeps.
+
+**Integer certificates.** A rational vertex proves an integer statement when all
+its lifted coordinates are integral, including quotient variables. Every
+integral recession direction can be taken arbitrarily often from an integer
+base point. The solver keeps those generators and skips integer-empty pieces.
+When fractional vertices remain, it checks the candidate row on the original
+integer pairs. Each violating pair adds a necessary inequality and takes
+another attempt from the same budget. The
+[tests](../tests/linear/integer_hull.rs) cover validity, alignment, proximity
+and Feautrier rows.
 
 `Solver::Feautrier` maximizes the number of whole dependences each row
 carries. It often needs fewer rows and may lose parallelism.
 
-### Search diagnostics
-
-```rust
-use icosa::schedule::explain::Explanation;
-use icosa::{Problem, Request, Solver};
-
-let p: Problem = "domain={S[i]:0<=i<=5}\nprev={S[i]->S[i-1]}".parse()?;
-let request = Request::default();
-let (result, report) = Explanation::run(|| request.run(|| {
-    let schedule = p.solve(&Solver::default())?;
-    schedule.is_parallel(0)?;
-    Ok(schedule)
-}));
-let schedule = result?;
-assert_eq!(report.carried[0].witness.rule, "prev".into());
-# Ok::<(), icosa::Error>(())
-```
-
-Wrap one solve inside the worker context. The report's `solver`
-names the requested policy. Each attempt's `solver` names the concrete
-algorithm. With `Solver::Auto`, a Pluto stall ends the current phase
-and starts Feautrier from the original scoped rules. The report observes
-the actual search, including retries. An attempt can produce a candidate
-before the original rules have been checked. The outer result includes
-the check and any later query. `carried` holds one required pair for each
-level that `is_parallel` found serial inside the call.
-
-Work is the change during each phase, including preliminary heuristics and
-visits to sibling components. Peak bytes are the request high-water mark at
-that point. With no active request both counters are zero. The strategy names
-the main route through a phase.
-
-| Strategy | Route |
-|---|---|
-| `directions` | Try fixed slopes |
-| `model` | Search the coefficients |
-| `scalar` | Order statements before their loops |
-
-A stalled component lists strict links still under consideration, with
-original statement names. Its row count is local to that component.
-These links can include unrelated or infeasible edges. To check for an instance cycle
-at one binding, call `problem.diagnose_cycle(&params, limit)`
-separately. A missing cycle leaves affine feasibility open.
-
-### Symbolic cycle analysis
-
-```rust
-use icosa::schedule::CycleAnalysis;
-use icosa::{Case, Problem, Request, Solver, Values};
-
-let p: Problem = "domain=[N]->{A[]}\nback=[N]->{A[]->A[]:N=1}".parse()?;
-let result = p.analyze_cycle(&Values::new(), CycleAnalysis::DEFAULT_BUDGET)?;
-let CycleAnalysis::Cycle(proof) = result else { panic!("missing self edge") };
-assert_eq!(proof.witnesses()[0].parameters[&"N".into()], 1.into());
-let case = Case::new(proof.problem()?, Solver::default(), &Request::default());
-let json = case.to_json()?;
-# Ok::<(), icosa::Error>(())
-```
-
-`Problem::analyze_cycle` fixes any supplied parameters. It ignores
-preferences and searches the scoped strict rules for either proof.
-
-| Result | Meaning |
-|---|---|
-| `Cycle` | One binding and a checked closed walk disprove feasibility. |
-| `Acyclic` | No matching binding has a strict cycle. An affine schedule need not exist. |
-| `Inconclusive` | Neither proof was recovered. |
-
-Only edges inside a strongly connected component can lie on a cycle.
-Icosa drops pieces covered by another piece of the same edge within a
-comparison budget. It tests all returns at each depth before extending
-the paths. Each step has fresh local variables. All steps share one
-parameter binding. Icosa checks each witness against the original named rules.
-
-If needed, the affine scheduler looks for a ranking without locality,
-alignment or tie preferences. A strict increase on every required pair
-rules out a cycle. Icosa checks the ranking against all scoped orders,
-including edges between components. If synthesis stalls, longer walks
-and symbolic reachability can still resolve the remaining components.
-
-Replay without `--param` reuses a checked schedule as proof of acyclicity.
-Otherwise `--diagnostic-budget` (default 65,536) limits total diagnostic
-work and bounds expansion. The original solve retains its own budget.
-In Rust and Python an enclosing `Request` also charges the analysis.
-Its limit takes precedence on ties. Exhausting a smaller local allowance
-returns `Inconclusive` and leaves the request usable. A fixed solver cap, such
-as simplex pivots or the solver workspace, returns `Error::Limit`.
-
-`CycleProof::problem` keeps exactly the named point pairs on the cycle.
-Removing any one of them breaks that reduced cycle. The original problem
-may have others. The reduced problem has no parameters and reproduces the
-contradiction. Keep the original [saved solve](replay.md) to reproduce search
-decisions, tie order and limits. For finite inputs, `diagnose_cycle` can instead
-minimize by whole rule name at a complete binding.
-
-### Files
-
-A [`Case`](replay.md#the-files) stores one solve and `Schedule::to_json` stores one
-checked schedule. Both write algebra, names and exact integers as text.
-
-- The writer reads its own text back and returns an error if a set or a relation
-  would change its meaning. Temporary preferences keep their original pairs,
-  so replay scopes them inside the request.
-- The reader builds every value with its own constructor. A schedule passes the
-  same check as a new one, and claimed band flags are never stored.
-- Deadlines, cancellation and worker pools belong to the process that runs the
-  solve.
-
-### Finite memory plans
-
-`Memory` models one output per instance of a declared statement.
-`buffer` takes a constant size. `buffer_expr` evaluates an integer expression
-once per producer for each parameter assignment. Arithmetic is exact, with
-floor division and Euclidean remainder. The result must be in `1..=u64::MAX`.
-All instances of that producer have the same size in the resulting plan.
-The caller names required rules that use it. Multiple reads by one consumer
-count once. Additional ordering edges do not extend the lifetime. Supply a
-final read or release event for storage retained through the end of a plan.
-Unmodeled outputs contribute zero. This is one storage pool without
-alignment, aliasing, in-place donation or allocator overhead.
-
-`CheckedPlan` retains the parameter assignment and the verified pairs
-of each required rule, grouped by source statement. Each pair takes two
-event indices. Empty groups preserve valid declarations on empty inputs.
-Indices identify events in plan traversal order. Events in an unordered
-step remain incomparable. Clones share the immutable plan.
-
-`Memory::measure` uses these pairs directly. `Memory::analyze` first
-checks a supplied plan against the domain and scoped rules. Both count
-each output from allocation through its last reader, inclusive. A producer with no readers uses scratch space during its own
-execution. Sequence points run one by one. An unordered step allocates
-every output before freeing anything, allowing all siblings to overlap.
-The peak is exact under those assumptions. For each output choose the
-smallest adequate free slot. If none fits, grow the largest free slot in
-the plan or create a slot when all are occupied. Allocate those final
-capacities before execution. The pool can exceed peak live bytes.
-
-`Memory::schedule` starts with the ordinary finite linearization. It tries
-building a topological order forward and backward. Each search minimizes
-the immediate change in retained bytes among ready events. Forward, the
-last reader releases its input. Backward, the first reader encountered
-adds that input to the set needed by the suffix. Break ties by smaller
-allocation, then baseline order. Recheck each new order against the
-original problem.
-
-`with_budget` limits total reserved bytes for every entry point. A candidate
-within budget always wins over one outside it. Among fitting plans prefer
-lower peak, then lower reserved bytes, keeping the baseline on equal cost.
-If none fits, `Error::MemoryBudget` reports the cap and the smallest pool
-tried. A lower peak can require a larger pool. Stop early when reserved bytes
-reach the largest sum of input and output bytes required by any one event.
-Both ordering and slot selection are heuristics. The scheduler does not
-optimize soft goals or prove that a memory cap is infeasible.
-
-The enumeration limit applies independently to domain size and total rule
-pairs. A request charges one `Work::MemoryEvent` per greedy selection and
-per event in each allocation pass. Building the allocation graph charges
-traversal work for nodes and selected read pairs. A new measurement of a
-checked plan skips enumeration and validation.
+To inspect a search, see [search diagnostics](scheduling.md#search-diagnostics),
+[symbolic cycle analysis](scheduling.md#symbolic-cycle-analysis) and
+[saved solves](replay.md). Buffers for a finite plan have a
+[model of their own](memory.md#finite-memory-plans).
 
 ## Levels and loops
 
@@ -373,11 +243,11 @@ Limits of this form
 
 ### Scan arithmetic
 
-The emitter bounds every intermediate value before the first callback. If all
-parameters fit in 32 bits and the bound proves that nothing can overflow, the
-scan uses `i64`. Otherwise it uses `i128` with a check on every operation. The
-choice never changes in the middle of a scan, since a retry could repeat
-side effects. The scan reads every parameter it uses before the first callback.
+`LoopNode::parameter_limit` proves a range of parameters in which no
+intermediate value overflows `i64`. There the scan uses plain `i64`
+arithmetic. Outside it every operation is checked, in `i128` for Rust and
+`int64_t` for C, and the scan first runs without callbacks. So an overflow is
+an error before the first callback. The scan reads every parameter before that.
 
 ## Parallel work and reproducibility
 
@@ -390,8 +260,9 @@ parallel.
 
 ## Contributing
 
-`just verify` includes the C and CUDA backends.
-`just adapter-test` checks the ISL adapter and needs the ISL headers.
+`just verify` runs the checks to pass before every commit. CI runs
+`just ci`, `just ci-native`, `just ci-python` and `just ci-web`. The comment
+above each recipe names the tools that it needs.
 Test behaviour through the public API in `tests/`.
 `deslop-please` reviews module boundaries, with
 [scoped exceptions](../.config/deslop.allow).

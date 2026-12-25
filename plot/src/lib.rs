@@ -18,6 +18,10 @@
 //! # Ok::<(), icosa_plot::Error>(())
 //! ```
 
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/plotting.md")]
+mod guide {}
+
 mod algebra;
 mod charts;
 mod draw;

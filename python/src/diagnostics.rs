@@ -72,6 +72,7 @@ pub(super) fn error(e: rs::Error) -> PyErr {
                 err.setattr("unordered", unordered)
             })
         }
+        _ => PyRuntimeError::new_err(reason),
     }
 }
 
@@ -138,6 +139,17 @@ impl Conflict {
     #[getter]
     fn witnesses(&self) -> Vec<DependenceWitness> {
         witnesses(self.0.witnesses())
+    }
+
+    /// The clock that each witness rejects, as coefficients and ordered statement offsets.
+    /// Empty for a cycle.
+    #[getter]
+    fn clocks(&self) -> Vec<Clock> {
+        let clocks = self.0.clocks().iter().map(|clock| {
+            let offsets = clock.order.iter().map(|(name, x)| (name.to_string(), *x)).collect();
+            (clock.coefficients.clone(), offsets)
+        });
+        clocks.collect()
     }
 }
 
@@ -239,12 +251,5 @@ impl DependenceWitness {
     #[getter]
     fn parameters(&self) -> Values {
         parameters(&self.0.parameters)
-    }
-    /// Coefficients and ordered statement offsets of a rejected clock, or None for a cycle.
-    #[getter]
-    fn clock(&self) -> Option<Clock> {
-        self.0.clock.as_ref().map(|c| {
-            (c.coefficients.clone(), c.order.iter().map(|(n, v)| (n.to_string(), *v)).collect())
-        })
     }
 }

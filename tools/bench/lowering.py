@@ -1,64 +1,53 @@
-"""Count visits in emitted Rust and optionally compare saved test drivers."""
+"""Count visits in emitted Rust. Optionally compare them with the programs of an earlier revision."""
 
 import argparse
 import json
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-# Saved drivers with another name than the current driver of the same policy.
-RENAMED = {
-    "generated-bounds-true.rs": "generated-ordered.rs",
-    "generated-merged-false.rs": "generated-whole.rs",
-}
+
+COUNTERS = "static COUNTS:[std::sync::atomic::AtomicU64;3]=[const{std::sync::atomic::AtomicU64::new(0)};3];\n"
+REPORT = 'for c in &COUNTS { eprint!("{} ",c.load(std::sync::atomic::Ordering::Relaxed)); }\n'
 
 
-def is_test(line):
-    # Neither the choice of an integer type nor a helper function is part of a scan.
-    return (
-        line.startswith("if ")
-        and not line.startswith("if true ")
-        and (line.endswith("{") or "{ emit(" in line)
-    )
+def count(index):
+    return f"COUNTS[{index}].fetch_add(1,std::sync::atomic::Ordering::Relaxed);"
 
 
 def instrument(source):
+    """Count levels, coordinates and tests. A test of the parameters is no part of a scan."""
     lines = []
     for line in source.splitlines():
-        if is_test(line):
-            lines.append("checks+=1;")
-        if line == "Ok(())":
-            lines.append('eprintln!("{times} {coords} {checks}");')
+        text = line.strip()
+        if text.startswith("if ") and not text.startswith("if ["):
+            lines.append(count(2))
         lines.append(line)
-        if line.strip() == "let _=&mut emit;":
-            lines.append("let (mut times,mut coords,mut checks)=(0,0,0);")
-        axis = re.match(r"(?:for |\{ let |while let Some\()([tx])\d+\b", line)
-        if axis:
-            lines.append("times+=1;" if axis[1] == "t" else "coords+=1;")
+        if axis := re.match(r"for ([tx])\d+ in ", text):
+            lines.append(count("tx".index(axis[1])))
     return "\n".join(lines)
 
 
 def measure(source, directory, params):
     code, driver = source.read_text().split("\nfn main", 1)
+    end = driver.rindex("}")
     path = directory / "scan.rs"
-    path.write_text(instrument(code) + "\nfn main" + driver)
+    path.write_text(COUNTERS + instrument(code) + "\nfn main" + driver[:end] + REPORT + "}\n")
     binary = directory / "scan"
     subprocess.run(["rustc", "--edition=2024", "-Awarnings", path, "-o", binary], check=True)
     runs = []
     for n in params:
         run = subprocess.run([binary, str(n)], capture_output=True, text=True, check=True)
-        times, coords, checks = map(int, run.stderr.split())
-        runs.append((run.stdout, (times, coords, checks)))
+        runs.append((run.stdout, tuple(map(int, run.stderr.split()))))
     return len(code.encode()), runs
 
 
-def compare(directory):
+def compare(programs, directory):
     trace = None
     for mode in ("whole", "ordered"):
         size, [(output, (times, coords, checks))] = measure(
-            Path(f"target/generated-{mode}.rs"), directory, [8])
+            programs / f"{mode}.rs", directory, [8])
         if trace is not None and trace != output:
             raise ValueError(f"trace mismatch for {mode}")
         trace = output
@@ -66,32 +55,28 @@ def compare(directory):
                               coordinate_visits=coords, checks=checks, events=len(trace.splitlines()))))
 
 
-def regression(baseline, directory):
+def regression(baseline, programs, directory):
     params = [-4, 0, 1, 5, 8]
-    sources = sorted(baseline.glob("generated-*.rs"))
-    if not sources or baseline.resolve() == Path("target").resolve():
-        raise ValueError("supply a separate directory of saved generated-*.rs drivers")
+    sources = sorted(baseline.glob("*.rs"))
+    if not sources or baseline.resolve() == programs.resolve():
+        raise ValueError("supply a separate directory of saved programs")
     for path in sources:
         before, old = measure(path, directory, params)
-        after, new = measure(
-            Path("target") / RENAMED.get(path.name, path.name), directory, params
-        )
+        after, new = measure(programs / path.name, directory, params)
         for n, (expected, counts), (trace, current) in zip(params, old, new, strict=True):
             if expected != trace or any(x > y for x, y in zip(current, counts)):
                 raise ValueError(f"{path.name} N={n}: trace or scan regression {counts} -> {current}")
-        print(json.dumps(dict(driver=path.name, before=before, after=after, inputs=len(params))))
+        print(json.dumps(dict(program=path.stem, before=before, after=after, inputs=len(params))))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, help="directory of trusted generated-*.rs drivers")
+    parser.add_argument("--programs", type=Path, default=Path("target/scans"),
+                        help="output directory of the scan_programs example")
+    parser.add_argument("--baseline", type=Path, help="trusted programs of an earlier revision")
     args = parser.parse_args()
-    tests = ["cargo", "test", "--locked", "--test", "loops"]
-    if not args.baseline:
-        tests.append("both_splits_preserve_guarded_traces")
-    subprocess.run(tests, check=True, stdout=sys.stderr)
     with tempfile.TemporaryDirectory(dir="target") as tmp:
         if args.baseline:
-            regression(args.baseline, Path(tmp))
+            regression(args.baseline, args.programs, Path(tmp))
         else:
-            compare(Path(tmp))
+            compare(args.programs, Path(tmp))

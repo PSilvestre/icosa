@@ -376,15 +376,16 @@ conflict = reverse.diagnose_family()
 assert conflict is not None
 assert conflict.kind == "exhausted" and conflict.rules == ["prev"]
 witness = conflict.witnesses[0]
-assert witness.rule == "prev" and witness.clock is not None
+assert witness.rule == "prev" and len(conflict.clocks) == 1
 assert reverse.diagnose_family(Solver.shared(coefficients=[[-1]])) is None
 ```
 
 `diagnose_cycle(params)` checks one finite input. A cycle lists the
 required edges in traversal order. `diagnose_family(solver)` checks the
 slopes and offsets of a shared solver across all parameter values. Each
-witness gives a required pair, its parameter values and a rejected clock
-as `(coefficients, ordered_offsets)`. Cycle witnesses have no clock.
+witness gives a required pair and its parameter values. `conflict.clocks`
+holds the clock that each witness rejects as `(coefficients, ordered_offsets)`.
+It is empty for a cycle.
 Both queries return an inclusion-minimal set of conflicting rules or
 `None`. A limit raises `BudgetExceeded` with the exhausted `resource`.
 A stalled affine solve alone proves neither conflict.
@@ -763,7 +764,7 @@ from icosa import Goals, Problem, Solver
 
 problem = Problem.parse("domain={A[i]:0<=i<4;C[i]:0<=i<4}\ndata={A[i]->C[i]}")
 goals = Goals().parallel({"data": 1}).tie_break(["A", "C"])
-result = problem.solve(Solver.pluto(goals=goals, fusion="auto", maximize_band_depth=True))
+result = problem.solve(Solver.pluto(goals=goals, fusion="auto"))
 starts, parallel = result.bands
 ```
 
@@ -832,7 +833,7 @@ Both search and measurement enforce `budget_bytes` on the sum of slot capacities
 `MemoryBudgetExceeded` reports the smallest `reserved` size tried and the
 requested `budget` in bytes. The search
 is heuristic. `BudgetExceeded` still signals a work or enumeration limit.
-See the [model assumptions](../docs/design.md#finite-memory-plans).
+See the [model assumptions](../docs/memory.md#finite-memory-plans).
 
 ## Lowering
 

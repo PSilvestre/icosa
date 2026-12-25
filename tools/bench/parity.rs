@@ -24,7 +24,6 @@ fn evaluate(request: &str) -> Result<String> {
     let map: Relation = text.parse()?;
     Ok(match op {
         "map" => map.to_string(),
-        "typed" => Relation::from_basic_spaces(map.parameters(), map.basic_spaces())?.to_string(),
         "closure" => Closure::try_exact(&map, 4096)?
             .ok_or(Error::Limit(LimitReason::ReachabilityFrontier))?
             .to_string(),

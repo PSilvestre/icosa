@@ -1,5 +1,5 @@
 //! Symbolic windows, parameter regions and peak minimization using one validated layout.
-use icosa::schedule::objectives::{Layout as Placement, Machine, Objectives};
+use icosa::schedule::objectives::Frontier;
 use icosa::schedule::retention::{Pool, PreparedStorage, Storage};
 use icosa::{Int, Name, Problem, Request, Result, Set, SharedOptions, Work};
 
@@ -43,17 +43,7 @@ fn main() -> Result<()> {
         })?;
         assert!(more.is_equal(&"[N]->{[]:1<=N<=768}".parse()?)?);
         let search = Request::new(Some(250_000), None);
-        let choices = search.run(|| {
-            Objectives {
-                machine: Machine::Symbolic,
-                layout: Placement::Pools(layout.clone()),
-                context: context.clone(),
-                limit: 0,
-                costs: [].into(),
-                tiers: vec![],
-            }
-            .frontier(&problem, &strategy)
-        })?;
+        let choices = search.run(|| Frontier::new(&problem, &layout, &strategy, &context))?;
         let (best, excess) = choices.best(&[])?;
         assert_eq!(excess, Int::ZERO);
         assert_eq!(best.peaks[&Name::text("ram")], Int::from(8 * MIB));

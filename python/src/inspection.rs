@@ -70,7 +70,12 @@ pub(crate) fn predicate(test: &rs::Test) -> (&'static str, Option<Int>) {
 
 pub(crate) fn pieces<K: Snapshot>(py: Python<'_>, domain: &rs::Union<K>) -> PyResult<Tuple> {
     let params = PyTuple::new(py, domain.parameters().iter().map(ToString::to_string))?;
-    let snapshot = detached(py, || domain.basic_snapshot())?;
+    let snapshot = detached(py, || {
+        let views = domain.basic_views();
+        Ok(views
+            .map(|(key, views)| (key, views.map(rs::BasicView::into_piece).collect::<Vec<_>>()))
+            .collect::<Vec<_>>())
+    })?;
     tuple(
         py,
         snapshot.into_iter().map(|(key, rows)| {

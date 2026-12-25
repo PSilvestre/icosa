@@ -136,7 +136,7 @@ A connecting line is a visual guide. Only samples represent observations.
 Add `icosa` and `icosa-plot` as path dependencies on the repository root
 and its `plot/` directory, respectively. The core has no renderer dependency.
 
-```rust
+```rust,no_run
 use icosa::{Set, Relation, Values};
 use icosa_plot::{Figure, domain, relation};
 

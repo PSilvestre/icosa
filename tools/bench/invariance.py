@@ -9,7 +9,7 @@ from time import perf_counter_ns
 
 import icosa as ic
 
-from count_scale import isolated
+from isolate import isolated
 from ordering import chain
 
 
@@ -183,8 +183,8 @@ def main(argv=None):
         return 0
     if min(args.sizes) < 2 or min(args.runs, args.timeout_ms, args.memory_mib) < 1:
         parser.error("sizes must be at least two and limits must be positive")
-    if sys.platform != "linux" or not hasattr(os, "pidfd_open"):
-        parser.error("isolated trials require Linux with pidfd support")
+    if sys.platform != "linux":
+        parser.error("isolated trials require Linux")
     ranking = []
     failed = False
     for case in args.cases:

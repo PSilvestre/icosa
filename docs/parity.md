@@ -1,4 +1,4 @@
-# ISL comparison and behavior checks
+# Comparison with ISL and Pluto
 
 ## Compare with ISL
 
@@ -6,6 +6,7 @@
 library or application code. The comparison covers the Rust API and the
 [ISL 0.28 C API](https://libisl.sourceforge.io/user.html). Supported inputs,
 budgets and failure modes [can differ](#behavior-checks).
+Icosa is narrower in function arithmetic, hulls and loop generation options.
 
 | Integer sets and relations | Icosa | ISL |
 |:---|:---:|:---:|
@@ -15,10 +16,17 @@ budgets and failure modes [can differ](#behavior-checks).
 | Represent all positive powers of a relation with a symbolic exponent | ✓ | ✓ |
 | Count points for fixed parameter values | ✓ | ✓ |
 | Return a [symbolic count](../tests/relations/counts.rs) as a function of the parameters | ✓ | ✗ |
+| Add, scale and combine piecewise affine functions | ✗ | ✓ |
+| Compute convex, affine and simple hulls | Affine, integer and box hulls | ✓ |
+| Reorder nested tuples with curry, uncurry and zip | ✗ | ✓ |
+| Attach names and user data to tuple dimensions | ✗ | ✓ |
+| Enumerate parametric vertices with their chambers | Vertices only | ✓ |
+| Call the library from C | ✗ | ✓ |
 
 For a fixed positive exponent, Icosa has [`Relation::power(k)`](../src/algebra/closure.rs).
 Icosa's [`powers`](algebra.md#reachability) and ISL's `isl_union_map_power` keep the exponent symbolic and can return an overapproximation. [Barvinok](https://barvinok.sourceforge.io/barvinok.pdf#page=5)
-adds symbolic counting to ISL through `isl_set_card`.
+adds symbolic counting to ISL through `isl_set_card`. It can also sum any
+polynomial over a set. Icosa sums [moments and weights](algebra.md#symbolic-counts).
 
 | Scheduling and code generation | Icosa | ISL |
 |:---|:---:|:---:|
@@ -30,18 +38,44 @@ adds symbolic counting to ISL through `isl_set_card`.
 | [Weight named proximity rules and rank them by priority](scheduling.md#rank-competing-schedules) | ✓ | ✗ |
 | [Explain a conflict](scheduling.md#explain-an-order-or-change-a-placement) with named rules and witnesses | ✓ | ✗ |
 | [Enforce a live-byte budget](memory.md#optimize-intervening-work-and-live-bytes) over a bounded parameter context | ✓ | ✗ |
-| Emit C loop source | [Optional, checked 64-bit](../backends/c) | ✓ |
+| Emit C loop source | [Optional, 64-bit](../backends/c) | ✓ |
+| Mark parallel loops in the generated loop tree | ✓ | ✓ |
+| Choose separation, unrolling or atomic loops for each band | ✗ | ✓ |
+| Run callbacks and build typed expressions during loop generation | ✗ | ✓ |
 | Emit Rust loop source | ✓ | ✗ |
 
 Both libraries can exchange schedules as [maps](scheduling.md#generate-rust-loops).
 A map gives each instance a time. To preserve unordered groups in Icosa,
 keep the [`Schedule`](scheduling.md#edit-a-schedule) and take its map last.
 
+## Compare with Pluto
+
+[Pluto](https://github.com/bondhugula/pluto) is a source-to-source compiler for C loop nests. Icosa is a library, so
+callers supply the dependences and the statement bodies.
+
+| Transformation and output | Icosa | Pluto |
+|:---|:---:|:---:|
+| Find affine rows that bound the dependence distance | ✓ | ✓ |
+| Choose between joint, automatic and separate fusion | ✓ | ✓ |
+| Tile a permutable band | ✓ | ✓ |
+| Prove which levels are parallel | ✓ | ✓ |
+| Read C loop nests | ✗ | ✓ |
+| Emit OpenMP loops | [Optional](../backends/c) | ✓ |
+| Diamond tiling | ✗ | ✓ |
+| Split index sets automatically | ✗ | ✓ |
+| Unroll and jam, vectorization hints | ✗ | ✓ |
+| [Weight named rules](scheduling.md#rank-competing-schedules) and rank them by priority | ✓ | ✗ |
+| [Explain a conflict](scheduling.md#explain-an-order-or-change-a-placement) with witnesses | ✓ | ✗ |
+
 ## Behavior checks
 
-On the ISL 0.28 test corpus, all 1,033 input literals parsed to the same set.
-All 240 generated extrema matched too. `just parity` repeats the literal
-comparison.
+`just parity` fetches the test corpus of ISL and compares every set and
+relation that it contains. `just parity --extrema 120` compares generated
+extrema in both directions.
+
+Icosa compares fractions exactly over the rationals: `{ [i,j] : i/2 < j }`
+contains `[-5,-2]`, which ISL (islpy 2026.2.2) leaves out. Write `i < 2*j` to
+get the same set from both.
 
 These fixtures track individual semantics. They do not imply API or performance parity. The ISL observations below used system ISL 0.28 GMP. A fiber is the set of outputs for fixed parameters, input point and target tuple space.
 
@@ -58,12 +92,6 @@ These fixtures track individual semantics. They do not imply API or performance 
 | Last writer when W[3] may replace W[2] on cell 0 | Enumerate both choices, keeping other cells unchanged | [Must and may match](../tests/relations/main.rs). For a transitive partial order, use [partial flow](../tests/schedule/api/partial.rs). |
 | Transitive closure of A[i] → A[i+1] | `isl_map_transitive_closure` gives j > i and marks it exact | [Exact translation](../tests/relations/reachability.rs). Each intermediate edge must exist. |
 | Support in direction (1,1) on x,y ≥ 0, 2x + y ≤ 2, x + 2y ≤ 2 | Enumeration gives 1. ISL's convex hull retains the fractional apex. | [Integer optimization gives 1](../tests/linear/integer_hull.rs). Rational support remains 4/3. The explicit integer hull cuts off the apex. |
-| Sparse parametric loops and partial skewed tiles | Ordered trace from a checked finite plan | [Compiled Rust traces](../tests/loops.rs) match on the tested fibers. Emission selects checked i64 or i128 operations. |
-
-## Integer schedule certificates
-
-A rational vertex is useful for an integer proof when all its lifted coordinates are integral, including quotient variables. Every integral recession direction can be taken arbitrarily often from an integer base point. The coefficient solver keeps those generators and skips integer-empty pieces. When fractional vertices remain, it checks the candidate row on the original integer pairs. Each violating pair adds a necessary inequality and consumes another search attempt from the same budget.
-
-The [regressions](../tests/linear/integer_hull.rs) cover validity, alignment, proximity and Feautrier carry. In the two-pair case, one witness allows slopes (1,1) and a shift of two. The second witness forces slopes (2,1) at minimum norm. The tests use exact integer feasibility over unbounded parameters and independent checks of the resulting schedules.
+| Sparse parametric loops and partial skewed tiles | Ordered trace from a checked finite plan | [Compiled Rust traces](../tests/loops.rs) match on the tested fibers. Emission uses plain i64 where a proof allows it and checked i128 elsewhere. |
 
 Run `just test` for the Rust fixtures and `just differential --seed 4321 --cases 512` for the seeded bounded integer comparison. The symbolic ISL examples above are direct library observations outside that seeded suite.

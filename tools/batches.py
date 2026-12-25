@@ -11,7 +11,7 @@ LABELS = {"baseline": "A first", "overlap": "B first"}
 
 def compare(cap):
     source = json.loads(PIPELINE.read_text())
-    source["storage"]["pools"][0]["capacity"] = cap
+    source["storage"]["pools"][0]["capacity"] = str(cap)
     result = subprocess.run(
         ["cargo", "run", "--quiet", "--locked", "--bin", "icosa-replay", "--", "-"],
         input=json.dumps(source),

@@ -1,8 +1,7 @@
-"""Run from each checkout with the same examples/footprint.rs and this script.
+"""Measure construction, retained heap and native code size. Run in each checkout to compare.
 
-    cargo test --locked --test loops
-    python3 tools/bench/footprint.py > target/footprint.jsonl
-    python3 tools/bench/footprint.py --allocations > target/retained.jsonl
+    just footprint > target/footprint.jsonl
+    just footprint --allocations > target/retained.jsonl
 
 Requires Python 3.11 and GNU binutils. Times are totals for each batch.
 Retained bytes exclude prepared inputs, including rows shared with union pieces.
@@ -35,8 +34,10 @@ def report(**fields):
 
 def lifetimes(allocations):
     target = OUT / "instrumented" if allocations else OUT
-    features = ["--features", "allocation-metrics"] if allocations else []
-    subprocess.run([*CARGO, target, "--example", "footprint", *features], check=True)
+    env = dict(os.environ)
+    if allocations:
+        env["RUSTFLAGS"] = env.get("RUSTFLAGS", "") + " --cfg icosa_allocations"
+    subprocess.run([*CARGO, target, "--example", "footprint"], check=True, env=env)
     output = subprocess.check_output([target / "release/examples/footprint"], text=True)
     for line in output.splitlines():
         row = json.loads(line)
@@ -89,7 +90,7 @@ def sizes(drivers):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allocations", action="store_true", help="only measure retained heap bytes")
-    parser.add_argument("drivers", nargs="*", type=Path, help="generated scan drivers from tests/loops.rs")
+    parser.add_argument("drivers", nargs="*", type=Path, help="programs of the scan_programs example")
     args = parser.parse_args()
     profile = tomllib.loads(Path("Cargo.toml").read_text())["profile"]["release"]
     overrides = {k: v for k, v in os.environ.items()
@@ -99,4 +100,4 @@ if __name__ == "__main__":
     lifetimes(args.allocations)
     if not args.allocations:
         cases = ("sparse", "fused", "tiles")
-        sizes(args.drivers or [Path(f"target/generated-{case}.rs") for case in cases])
+        sizes(args.drivers or [Path(f"target/scans/{case}.rs") for case in cases])

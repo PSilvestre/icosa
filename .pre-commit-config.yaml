@@ -24,7 +24,7 @@ repos:
         pass_filenames: false
       - id: clippy
         name: cargo clippy
-        entry: cargo clippy --all-targets --locked -- -D warnings
+        entry: just lint
         language: system
         files: (\.rs|Cargo\.(toml|lock)|clippy\.toml)$
         pass_filenames: false
