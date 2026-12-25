@@ -1,10 +1,9 @@
 use super::{form, names, plain, points, stops};
 use icosa::Dim::{Input, Local, Output, Param};
 use icosa::{
-    BasicPiece, ConstraintMatrices, Error, Int, Key, LimitReason, MatrixLimits, Name, Relation,
-    Request, Result, Set, Space, Test, Union, Work,
+    BasicPiece, Error, Int, Key, LimitReason, MatrixLimits, Name, Relation, Request, Result, Set,
+    Space, SparseConstraintMatrices, Test, Union, Work,
 };
-use std::fmt::Debug;
 
 const LIMITS: MatrixLimits = MatrixLimits { max_pieces: 64, max_cells: 4096 };
 
@@ -12,30 +11,34 @@ fn tuple(name: &str, arity: usize) -> Space {
     Space::tuple(name, arity).unwrap()
 }
 
-/// Export dense matrices, and check that the sparse export holds the same rows.
-fn export<K: Key + Debug>(
-    union: &Union<K>,
-    limits: MatrixLimits,
-) -> Result<Vec<(&K, Vec<ConstraintMatrices>)>> {
-    let dense = union.constraint_matrices(limits)?;
-    let sparse = union.sparse_constraint_matrices(limits)?;
-    assert_eq!(dense.len(), sparse.len());
-    for ((key, pieces), (other, compact)) in dense.iter().zip(&sparse) {
-        assert_eq!(key, other);
-        assert_eq!(pieces.len(), compact.len());
-        for (d, s) in pieces.iter().zip(compact) {
-            assert_eq!(
-                (d.width, d.equations.len(), d.inequalities.len()),
-                (s.width, s.equations().len(), s.inequalities().len())
-            );
-            let rows = d.equations.iter().chain(&d.inequalities);
-            for (row, entries) in rows.zip(s.equations().chain(s.inequalities())) {
-                let expected = row.iter().enumerate().filter(|(_, k)| **k != Int::ZERO);
-                assert!(expected.eq(entries.iter().map(|(i, k)| (*i, k))));
-            }
+/// One exported conjunction with its zeros written out.
+#[derive(Debug, PartialEq)]
+struct Matrices {
+    width: usize,
+    equations: Vec<Vec<Int>>,
+    inequalities: Vec<Vec<Int>>,
+}
+
+fn dense(piece: &SparseConstraintMatrices) -> Matrices {
+    let row = |entries: &[(usize, Int)]| {
+        assert!(entries.is_sorted_by(|a, b| a.0 < b.0), "increasing columns");
+        assert!(entries.iter().all(|(_, k)| *k != Int::ZERO), "omitted zeros");
+        let mut row = vec![Int::ZERO; piece.width];
+        for (column, k) in entries {
+            row[*column] = k.clone();
         }
+        row
+    };
+    Matrices {
+        width: piece.width,
+        equations: piece.equations().map(row).collect(),
+        inequalities: piece.inequalities().map(row).collect(),
     }
-    Ok(dense)
+}
+
+fn export<K: Key>(union: &Union<K>, limits: MatrixLimits) -> Result<Vec<(&K, Vec<Matrices>)>> {
+    let groups = union.sparse_constraint_matrices(limits)?;
+    Ok(groups.into_iter().map(|(key, pieces)| (key, pieces.iter().map(dense).collect())).collect())
 }
 
 #[test]
@@ -46,7 +49,6 @@ fn sparse_rows_omit_constants_that_vanish_during_splitting() -> Result<()> {
     ]);
     let key = (tuple("A", 1), tuple("B", 1));
     let map = Relation::from_basic_spaces(&[], [(&key, [piece])])?;
-    export(&map, LIMITS)?;
     let sparse = map.sparse_constraint_matrices(LIMITS)?;
     let pieces = &sparse[0].1;
     assert_eq!(pieces.len(), 2);
@@ -65,7 +67,7 @@ fn sparse_rows_omit_constants_that_vanish_during_splitting() -> Result<()> {
 fn zero_rows_and_zero_pieces_are_distinct() -> Result<()> {
     let set: Set = "[P,Q]->{ A[i,j]; B[k]: false }".parse()?;
     let spaces = export(&set, MatrixLimits { max_pieces: 1, max_cells: 0 })?;
-    let free = ConstraintMatrices { width: 5, equations: vec![], inequalities: vec![] };
+    let free = Matrices { width: 5, equations: vec![], inequalities: vec![] };
     assert_eq!(spaces, [(&tuple("A", 2), vec![free]), (&tuple("B", 1), vec![])]);
     let map: Relation = "{ A[x]->[B[i]->C[j]]; D[]->E[]: false }".parse()?;
     let spaces = export(&map, LIMITS)?;
@@ -159,7 +161,7 @@ fn floor_bounds_are_emitted_once_and_keep_stricter_guards() -> Result<()> {
     Ok(())
 }
 
-fn holds(m: &ConstraintMatrices, x: i32, a: i32, b: i32) -> bool {
+fn holds(m: &Matrices, x: i32, a: i32, b: i32) -> bool {
     let value = |row: &[Int]| row.iter().zip([1, x, a, b]).map(|(k, v)| k * v).sum::<Int>();
     m.equations.iter().all(|r| value(r) == Int::ZERO)
         && m.inequalities.iter().all(|r| value(r) >= Int::ZERO)
@@ -197,7 +199,6 @@ fn disequalities_split_disjointly_and_limits_span_all_spaces() -> Result<()> {
     for small in
         [MatrixLimits { max_pieces: 4, ..limits }, MatrixLimits { max_cells: 25, ..limits }]
     {
-        assert!(matches!(set.constraint_matrices(small), Err(Error::Limit(_))));
         assert!(matches!(set.sparse_constraint_matrices(small), Err(Error::Limit(_))));
     }
     Ok(())
@@ -211,29 +212,24 @@ fn export_rejects_width_and_split_overflow_before_allocating_rows() -> Result<()
     assert!(matches!(Error::from(error), Error::Invalid(_)));
     let constraints = (0..128).map(|i| (form(i, &[(Input(0), 1)]), Test::Unequal)).collect();
     let set = points(1, [plain(constraints)])?;
-    assert!(matches!(set.constraint_matrices(huge), Err(Error::Limit(_))));
     assert!(matches!(set.sparse_constraint_matrices(huge), Err(Error::Limit(_))));
     Ok(())
 }
 
 #[test]
-fn matrix_requests_cover_splits_and_dense_width_even_for_sparse_output() -> Result<()> {
+fn matrix_requests_cover_splits_and_the_full_width_of_sparse_output() -> Result<()> {
     let parameters = (0..256).map(|i| format!("p{i}")).collect::<Vec<_>>().join(",");
     let set: Set = format!("[{parameters}] -> {{ X[i] : i != 1; Y[] : false }}").parse()?;
     let full = Request::default();
-    let dense = full.run(|| set.constraint_matrices(LIMITS))?;
-    assert_eq!(full.count(Work::MatrixExport), 4);
-    let short = stops(3, || set.sparse_constraint_matrices(LIMITS));
-    assert_eq!(short.count(Work::MatrixExport), 3);
-    let exact = Request::new(Some(4), None);
-    assert_eq!(
-        exact.run(|| set.sparse_constraint_matrices(LIMITS))?,
-        set.sparse_constraint_matrices(LIMITS)?
-    );
-    assert_eq!(export(&set, LIMITS)?, dense);
+    let matrices = full.run(|| set.sparse_constraint_matrices(LIMITS))?;
+    let work = full.count(Work::MatrixExport);
+    assert!(work > 1, "a wide conjunction charges its width");
+    stops(work - 1, || set.sparse_constraint_matrices(LIMITS));
+    let exact = Request::new(Some(work), None);
+    assert_eq!(exact.run(|| set.sparse_constraint_matrices(LIMITS))?, matrices);
     let cells = MatrixLimits { max_cells: 0, ..LIMITS };
     let none = Request::new(Some(0), None);
-    let refused = none.run(|| set.constraint_matrices(cells));
+    let refused = none.run(|| set.sparse_constraint_matrices(cells));
     assert_eq!(refused, Err(Error::Limit(LimitReason::MatrixCells)));
     Ok(())
 }

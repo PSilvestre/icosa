@@ -1,5 +1,7 @@
 use super::{form, plain, same};
-use icosa::{AxisBounds, Dim, Error, Int, Name, Relation, Result, Set, Space, Test, Values};
+use icosa::{
+    AxisBounds, Dim, Error, Int, LimitReason, Name, Relation, Result, Set, Space, Test, Values,
+};
 use std::cmp::Ordering;
 
 #[test]
@@ -48,6 +50,38 @@ fn a_relation_depends_only_on_the_axes_that_change_its_outputs() -> Result<()> {
     assert!(!read.same_coordinates()?);
     assert!("{ A[i] -> B[i] : i >= 0 }".parse::<Relation>()?.same_coordinates()?);
     assert!(!"{ A[i] -> B[i + 1] }".parse::<Relation>()?.same_coordinates()?);
+    assert!(!"{ A[i] -> B[i, 0] }".parse::<Relation>()?.same_coordinates()?);
+    Ok(())
+}
+
+#[test]
+fn spaces_without_points_do_not_change_a_property_of_every_pair() -> Result<()> {
+    for text in ["{ A[i] -> B[i,j] : false }", "{ A[i] -> B[i]; C[i] -> D[] : i < 0 and i > 0 }"] {
+        assert!(text.parse::<Relation>()?.same_coordinates()?, "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn unions_list_their_declared_keys_in_order() -> Result<()> {
+    let map: Relation = "{ B[i] -> C[i]; A[i] -> C[i] : false; A[i] -> B[i] }".parse()?;
+    let at = |name: &str| Space::tuple(name, 1);
+    let expected = [(at("A")?, at("B")?), (at("A")?, at("C")?), (at("B")?, at("C")?)];
+    assert!(map.keys().eq(&expected));
+    let points = map.domain()?;
+    assert!(points.keys().eq(points.spaces()));
+    Ok(())
+}
+
+#[test]
+fn pairs_and_points_share_one_scan_limit_across_spaces() -> Result<()> {
+    let rows = ["A", "B"].map(|s| format!("{s}[0] -> C[0]; {s}[1] -> C[0]; {s}[650] -> C[0]"));
+    let map: Relation = format!("{{ {} }}", rows.join("; ")).parse()?;
+    let values = Values::new();
+    assert_eq!(map.pairs(&values, 64)?.len(), 6);
+    let limit = Some(Error::Limit(LimitReason::ScanRange));
+    assert_eq!(map.wrap()?.points(&values, 6).err(), limit);
+    assert_eq!(map.pairs(&values, 6).err(), limit);
     Ok(())
 }
 

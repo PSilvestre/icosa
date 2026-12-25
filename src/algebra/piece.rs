@@ -9,7 +9,7 @@ impl<K: Key> Union<K> {
     /// relation also gives its output coordinates. Pieces can overlap where a set does or where
     /// their outputs agree. A declared space without pieces has an empty list.
     ///
-    /// [`Error::Unsupported`] if the constraints of a conjunction do not write each output as an
+    /// [`Error::Unsupported`](crate::Error::Unsupported) if the constraints of a conjunction do not write each output as an
     /// affine form of the inputs, the parameters and floors of them. Take
     /// [`Relation::lex_min`](crate::Relation::lex_min) first to select one of several outputs.
     ///
@@ -29,11 +29,7 @@ impl<K: Key> Union<K> {
         runtime::map(self.0.iter(), |(key, f)| {
             let (inputs, outputs) = key.arities();
             let axes: Vec<_> = Side::Output.vars(outputs).collect();
-            let mut pieces = f.pieces(&axes)?;
-            for piece in &mut pieces {
-                piece.input_arity = inputs;
-            }
-            Ok((key, pieces))
+            Ok((key, f.explicit_pieces(&axes, inputs)?))
         })
     }
 }

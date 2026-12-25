@@ -1,6 +1,6 @@
 //! Prepare guards once for both ends of a collection of relations.
 use crate::algebra::{COALESCE_PAIRS, Pieces, Relation, Set, Side, Space, rename};
-use crate::runtime::Traversal;
+use crate::runtime::{self, Traversal};
 use crate::solver::Formula;
 use crate::{Result, invalid};
 use std::borrow::Cow;
@@ -31,7 +31,7 @@ impl Scope {
             *points = branches.ordered();
             outputs.insert(space.clone(), rename(points, Side::Input, Side::Output));
         }
-        visits.add(COALESCE_PAIRS - comparisons)?;
+        runtime::check()?;
         Ok(Self { domains: Arc::new(domains), outputs: Arc::new(outputs) })
     }
 

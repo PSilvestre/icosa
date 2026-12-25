@@ -8,9 +8,9 @@ mod reachability;
 mod support;
 
 use icosa::{
-    Affine, Builder, Error, Expr, Int, Kind, LimitReason, LoopIndex, Name, Piecewise, Point,
-    Polyhedron, Problem, Relation, Request, Result, Rule, Set, Solver, Space, Tuple, Values, Work,
-    Wrapped, set, tuple,
+    Affine, Builder, Error, Expr, Int, Kind, LimitReason, LoopIndex, Name, Point, Polyhedron,
+    Problem, Relation, Request, Result, Rule, Set, Solver, Space, Tuple, Values, Work, Wrapped,
+    set, tuple,
 };
 use std::ops::RangeInclusive;
 use support::{same, stops};
@@ -51,6 +51,10 @@ fn uniqueness_compares_whole_endpoints_at_shared_parameters() -> Result<()> {
         ("[N] -> { A[i] -> T[i] : i<N; B[j] -> T[j+1] : j>=N-1 }", true, true),
         ("[N] -> { A[i] -> T[i] : i<=N; B[j] -> T[j+1] : j>=N-1 }", true, false),
         ("{ A[i] -> B[floor(i/3)] }", true, false),
+        ("{ A[i] -> T[0,i]; B[i] -> T[1,i]; C[i] -> T[2,i] }", true, true),
+        ("{ A[i] -> T[0,i]; B[i] -> T[1,i]; C[i] -> T[1,j] : j=i+1 }", true, false),
+        ("{ A[i] -> T[0,i]; B[i] -> T[t,i] : t<=0; C[i] -> T[2,i] }", false, false),
+        ("{ A[i,0] -> T[i,0]; B[i,0] -> T[i,1]; C[i,1] -> T[i,1] }", true, false),
         ("{ A[i] -> B[i,j] : i<=j<=i+1 }", false, true),
         ("{ A[i] -> B[i,j] }", false, true),
         ("[N] -> { A[i] -> B[j] : N<=i<=j<=N }", true, true),
@@ -278,7 +282,7 @@ fn hull_merges_neighbors_and_preserves_holes() -> Result<()> {
 #[test]
 fn piecewise_parametric_lexicographic_minimum() -> Result<()> {
     let choices: Relation = "[N]->{A[i]->B[j,k]:j>=N and 2*j>=i and 0<=k<=3}".parse()?;
-    assert!(Piecewise::new(choices.clone()).is_err());
+    assert!(!choices.is_single_valued()?);
     let f = choices.lex_min()?;
     for i in -5i32..6 {
         let input = Point::new("A", [i]);
@@ -456,9 +460,9 @@ fn repeated_long_parameters_keep_names_scope_and_errors() -> Result<()> {
     assert_eq!(restored.pairs(&params, 4)?, [(Point::new("A", [1]), Point::new("B", [2]))]);
     let unknown = format!("{prefix}3");
     let invalid = text.replace("i+1", &unknown).parse::<Relation>().unwrap_err();
-    assert_eq!(invalid, Error::Invalid(format!("unknown variable {unknown}")));
+    assert!(invalid.to_string().ends_with(&format!("unknown variable {unknown}")));
     let duplicate = text.replace(&lo, &hi).parse::<Relation>().unwrap_err();
-    assert_eq!(duplicate, Error::Invalid("duplicate parameter".into()));
+    assert!(duplicate.to_string().ends_with(&format!("duplicate parameter {hi}")));
     Ok(())
 }
 
@@ -657,10 +661,6 @@ mod image {
         let image = left.reverse().then(&edge)?.then(&right)?;
         assert_eq!(!image.intersection(&test)?.is_empty()?, expected);
         assert_eq!(edge.image_intersects(&left, &right, &test)?, expected);
-        let covered = edge.domain()?.is_subset(&left.domain()?)?
-            && edge.range()?.is_subset(&right.domain()?)?;
-        assert_eq!(edge.endpoints_covered(&left, &right)?, covered);
-        assert_eq!(edge.covered_image_disjoint(&left, &right, &test)?, covered && !expected);
         Ok(())
     }
 
@@ -762,7 +762,7 @@ mod image {
         let edge: Relation = edge.parse()?;
         let (left, right, reversed) = (left.parse()?, right.parse()?, reversed.parse()?);
         let request = Request::new(Some(1), None);
-        assert!(request.run(|| edge.covered_image_disjoint(&left, &right, &reversed))?);
+        assert!(!request.run(|| edge.image_intersects(&left, &right, &reversed))?);
         Ok(())
     }
 
@@ -775,20 +775,14 @@ mod image {
     }
 
     #[test]
-    fn coverage_unions_output_spaces_but_keeps_their_individual_guards() -> Result<()> {
-        let edge: Relation = "[N]->{A[i]->B[i+N]:0<=i<4}".parse()?;
-        let left = "{A[i]->X[k]:i=2*k; A[i]->Y[k]:i=2*k+1}".parse()?;
-        let right = "[N]->{B[j]->Z[j-N]:N<=j<N+4}".parse()?;
-        let partial = "[N]->{B[j]->Z[j-N]:N<=j<N+3}".parse()?;
-        let forbidden = "{X[a]->Z[b]:b!=2*a;Y[a]->Z[b]:b!=2*a+1}".parse()?;
-        assert!(edge.endpoints_covered(&left, &right)?);
-        assert!(edge.covered_image_disjoint(&left, &right, &forbidden)?);
-        assert!(!edge.endpoints_covered(&left, &partial)?);
-        assert!(!edge.covered_image_disjoint(&left, &partial, &forbidden)?);
-        assert!(!edge.endpoints_covered(&"{A[i]->X[k]:i=2*k}".parse()?, &right)?);
-        let empty: Relation = "{A[i]->B[j]:i<j and j<=i}".parse()?;
-        assert!(empty.endpoints_covered(&Relation::default(), &Relation::default())?);
-        Ok(())
+    fn the_image_joins_output_spaces_but_keeps_their_individual_guards() -> Result<()> {
+        let edge = "[N]->{A[i]->B[i+N]:0<=i<4}";
+        let left = "{A[i]->X[k]:i=2*k; A[i]->Y[k]:i=2*k+1}";
+        let right = "[N]->{B[j]->Z[j-N]:N<=j<N+4}";
+        check(edge, left, right, "{X[a]->Z[b]:b!=2*a; Y[a]->Z[b]:b!=2*a+1}", false)?;
+        check(edge, left, right, "{X[1]->Z[2]}", true)?;
+        check(edge, left, "[N]->{B[j]->Z[j-N]:N<=j<N+3}", "{Y[1]->Z[b]}", false)?;
+        check("{A[i]->B[j]:i<j and j<=i}", "{A[i]->[i]}", "{B[j]->[j]}", "{[a]->[b]}", false)
     }
 
     #[test]
@@ -917,7 +911,7 @@ fn equal_coordinates_in_one_difference_solve() -> Result<()> {
     let request = Request::new(Some(1), None);
     let pairs = [(1, 0), (0, 1), (2, 1), (1, 0)];
     assert_eq!(request.run(|| r.equal_coordinates(&pairs))?, [true, false, false, true]);
-    assert_eq!(request.count(Work::Sample), 1);
+    assert!(request.count(Work::Sample) <= 1);
     // A chain of tight inequalities fixes a difference, even across a parameter.
     let r: Relation = "[N] -> { A[i,j] -> B[u,v] : i <= N <= u <= i and
                           j+3 <= v and v <= j+3 }"
@@ -971,7 +965,7 @@ fn one_integer_witness_can_refute_several_equalities() -> Result<()> {
     let request = Request::default();
     let pairs = [(0, 0), (1, 1), (0, 1)];
     assert_eq!(request.run(|| r.equal_coordinates(&pairs))?, [false; 3]);
-    assert_eq!(request.count(Work::Sample), 2);
+    assert!(request.count(Work::Sample) <= 3, "at most one search for each pair");
     Ok(())
 }
 

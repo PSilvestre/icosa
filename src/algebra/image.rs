@@ -35,7 +35,7 @@ impl EndpointPair {
             projected = Some(if let Some(domain) = Endpoint::piecewise_domain(map, arity)? {
                 domain
             } else if super::space::unique_in_space(map, Side::Output, arity)? {
-                left.domain()?
+                unresolved(left.guard.clone())?
             } else {
                 return Ok(None);
             });
@@ -121,12 +121,6 @@ impl Endpoint {
             endpoint.guard.append(branch.guard);
         }
         Some(endpoint)
-    }
-
-    // Defining equalities were substituted during preparation. Only the
-    // remaining output coordinates still need existential elimination.
-    fn domain(&self) -> Result<Formula> {
-        unresolved(self.guard.clone())
     }
 
     // A defining equality can be dropped only when its output is
@@ -222,18 +216,6 @@ impl<'a> Images<'a> {
         Self(self.0.iter().map(|(&b, endpoint)| (b, endpoint.at_target())).collect())
     }
 
-    // One guard can contain the whole edge. Otherwise several cover it jointly.
-    fn cover(&self, edge: &Formula) -> Result<bool> {
-        let mut domain = Formula::default();
-        for endpoint in self.0.values() {
-            if edge.implies_guard(&endpoint.guard) {
-                return Ok(true);
-            }
-            domain.append(endpoint.domain()?);
-        }
-        edge.is_subset(&domain)
-    }
-
     fn intersects(&self, edge: &Formula, right: &Self, test: &Pieces<Pair>) -> Result<bool> {
         for ((u, v), condition) in test {
             let Some(left) = self.0.get(u) else { continue };
@@ -255,8 +237,8 @@ impl<'a> Images<'a> {
     }
 }
 
-// Each endpoint names its unresolved outputs apart. Quantify them only
-// where present, so a fully resolved formula keeps its clauses.
+// Preparation substituted the defining equalities. Quantify the remaining
+// outputs only where present, so a fully resolved formula keeps its clauses.
 fn unresolved(f: Formula) -> Result<Formula> {
     if !f.variables().any(is_temporary) {
         return Ok(f);
@@ -292,41 +274,5 @@ impl Relation {
             }
         }
         Ok(false)
-    }
-
-    /// Are both endpoints of every pair in the respective map domains?
-    /// Empty edges are covered. Different output spaces may jointly cover an input.
-    pub fn endpoints_covered(&self, source: &Self, target: &Self) -> Result<bool> {
-        self.covered(source, target, None)
-    }
-
-    /// Check endpoint coverage and absence of a mapped pair in `test` together.
-    /// Equivalent to `endpoints_covered` and the negation of `image_intersects`.
-    pub fn covered_image_disjoint(
-        &self,
-        source: &Self,
-        target: &Self,
-        test: &Self,
-    ) -> Result<bool> {
-        self.covered(source, target, Some(test))
-    }
-
-    fn covered(&self, source: &Self, target: &Self, test: Option<&Self>) -> Result<bool> {
-        for ((a, b), edge) in &self.0 {
-            let left = Images::new(&source.0, a);
-            if !left.cover(edge)? {
-                return Ok(false);
-            }
-            let right = Images::new(&target.0, b).at_target();
-            if !right.cover(edge)? {
-                return Ok(false);
-            }
-            if let Some(test) = test
-                && left.intersects(edge, &right, &test.0)?
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 }

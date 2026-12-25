@@ -1,10 +1,12 @@
-//! Exact paths for convex translations and monotone unit moves.
+//! Exact paths for convex translations, their unions and monotone unit moves.
 use super::{Relation, distance};
-use crate::algebra::{Pieces, Side, rename};
+use crate::algebra::{Pieces, Side, Space, rename};
+use crate::matrix::dot;
 use crate::name::Var;
-use crate::solver::{Atom, Clause, Formula, Test};
-use crate::{Affine, Int};
+use crate::solver::{Atom, Clause, Formula, Test, reduce};
+use crate::{Affine, Int, Polyhedron, Result};
 use num_traits::{One, Signed, Zero};
+use std::collections::BTreeMap;
 
 fn displacement(row: &Clause, arity: usize) -> Option<Vec<Int>> {
     let mut shift = vec![None; arity];
@@ -135,6 +137,66 @@ fn paths(rows: &[Clause], arity: usize) -> Option<Formula> {
     }
     path.push(Atom::ge(count));
     Some(Formula::all(path))
+}
+
+/// `row` read at the end of a step that is not `from`.
+fn endpoint(row: &Clause, from: Side, delta: &[Int], sign: i32) -> Formula {
+    let atoms = row.iter().map(|Atom(f, test)| Atom(across(f, from, delta, sign), test.clone()));
+    Formula::all(atoms)
+}
+
+/// The paths of branches that are uniform translations, as the pairs of a start and an end of
+/// an edge whose difference is in the cone of the displacements. `None` without a proof that
+/// each such pair is a path. One unit for each comparison of the proof.
+///
+/// Every path is such a pair. Conversely, some form grows along every displacement, so a pair
+/// can take finitely many steps. It is a path if it is an edge, or if some edge leads from its
+/// start to a pair with the same end.
+pub(super) fn cone(edges: &Formula, space: &Space, units: &mut usize) -> Result<Option<Formula>> {
+    let arity = space.arity();
+    let mut moves = BTreeMap::<Vec<Int>, Formula>::new();
+    let (mut starts, mut ends) = (Formula::default(), Formula::default());
+    for row in edges.clauses() {
+        let Some(delta) = displacement(row, arity) else { return Ok(None) };
+        let start = endpoint(row, Side::Output, &delta, 1);
+        starts.union(&start);
+        ends.append(endpoint(row, Side::Input, &delta, -1));
+        moves.entry(delta).or_default().append(start);
+    }
+    if moves.len() < 2 {
+        return Ok(None);
+    }
+    let rows = moves.keys().map(|delta| [delta.as_slice(), &[Int::ZERO]].concat()).collect();
+    let dual = Polyhedron::new(arity, rows)?.generators()?;
+    let growth: Vec<Int> =
+        (0..arity).map(|i| dual.rays.iter().map(|normal| normal[i].clone()).sum()).collect();
+    if moves.keys().any(|delta| !dot(&growth, delta).is_positive()) {
+        return Ok(None);
+    }
+    let along = |form: &[Int]| {
+        let terms = form.iter().enumerate().map(|(i, k)| distance(i) * k.clone());
+        terms.fold(Affine::constant(0), |sum, term| sum + term)
+    };
+    let facets = dual.rays.iter().map(|normal| Atom::ge(along(normal)));
+    let span = dual.lines.iter().map(|normal| Atom::eq(along(normal)));
+    let apart = Atom::ge(along(&growth) - Affine::constant(1));
+    let everywhere = Formula::all([]);
+    let paths = reduce(&starts, &everywhere)?
+        .and(&Formula::all(facets.chain(span).chain([apart])))?
+        .and(&reduce(&ends, &everywhere)?)?;
+    // The displacements on most facets are extreme and cover most pairs, so they go first.
+    let mut steps: Vec<_> = moves.iter().collect();
+    steps.sort_by_key(|(delta, _)| {
+        dual.rays.iter().filter(|normal| !dot(normal, delta).is_zero()).count()
+    });
+    let mut proved = Formula::default();
+    for (delta, start) in steps {
+        let onward = paths.translate(|x| Side::Input.index(x).map(|i| &delta[i]));
+        proved.append(start.and(&onward)?);
+    }
+    proved.union(edges);
+    let Some(unproved) = paths.without_bounded(&proved, units)? else { return Ok(None) };
+    Ok((!unproved.feasible()?).then_some(paths))
 }
 
 pub(super) fn grid(edges: &Relation) -> Option<Relation> {

@@ -39,9 +39,9 @@ fn reversal_keeps_wrapped_axes_in_lexical_key_order() -> Result<()> {
         .parse()?;
     let ((left, right), _) = map.basic_views().next().unwrap();
     let reversed = map.reverse();
-    let (key, mut pieces) = reversed.basic_spaces().next().unwrap();
+    let (key, mut pieces) = reversed.basic_views().next().unwrap();
     assert_eq!(key, &(right.clone(), left.clone()));
-    let piece = pieces.next().unwrap();
+    let piece = pieces.next().unwrap().into_piece();
     let mut terms = piece.constraints[0].0.terms.clone();
     terms.sort();
     let expected: Vec<(_, Int)> = vec![

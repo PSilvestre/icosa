@@ -30,7 +30,7 @@ fn named_spaces_union_by_key_and_preserve_empty_declarations() -> Result<()> {
     let copy = rebuild(&set)?;
     assert_eq!(copy.parameters(), names(["M", "N"]));
     assert_eq!(
-        copy.basic_spaces().map(|(s, p)| (s, p.len())).collect::<Vec<_>>(),
+        copy.basic_views().map(|(s, p)| (s, p.len())).collect::<Vec<_>>(),
         [(&Space::PARAMETERS, 0), (&scalar, 1), (&a, 2), (&b, 0)]
     );
     same(&copy, "{ A[4]; A[-7]; [] }")
@@ -53,10 +53,10 @@ fn floor_definitions_are_ordered_and_use_mathematical_floor() -> Result<()> {
     let bz = (Space::tuple("B", 1)?, Space::tuple("Z", 0)?);
     let rel =
         Relation::from_basic_spaces(&names(["unused", "N"]), [(&ab, vec![piece]), (&bz, vec![])])?;
-    let mut spaces = rel.basic_spaces();
+    let mut spaces = rel.basic_views();
     let (key, mut pieces) = spaces.next().unwrap();
     assert_eq!(key, &ab);
-    let piece = pieces.next().unwrap();
+    let piece = pieces.next().unwrap().into_piece();
     assert_eq!(piece.locals.len(), 2);
     assert!(piece.locals.iter().all(Option::is_some));
     assert_eq!(spaces.next().unwrap().1.len(), 0);
@@ -90,9 +90,9 @@ fn local_definitions_keep_residual_tests_and_existential_witnesses() -> Result<(
         ],
     };
     let set = points(1, [piece])?;
-    let row = set.basic_spaces().next().unwrap().1.next().unwrap();
-    assert!(row.locals.iter().any(Option::is_none));
-    assert!(row.locals.iter().any(Option::is_some));
+    let row = set.basic_views().next().unwrap().1.next().unwrap();
+    assert!(row.locals().iter().any(Option::is_none));
+    assert!(row.locals().iter().any(Option::is_some));
     let copy = rebuild(&set)?;
     for i in -20i32..=20 {
         let included = i % 2 == 0 && i % 3 != 0 && (i / 2).rem_euclid(8) <= 5;
@@ -194,15 +194,16 @@ fn wide_parameter_lookups_follow_name_order() -> Result<()> {
         let mut sorted: Vec<Name> = names.iter().map(|n| n.as_str().into()).collect();
         sorted.sort();
         assert_eq!(map.parameters(), sorted);
-        let mut spaces = map.basic_spaces();
-        let piece = spaces.next().unwrap().1.next().unwrap();
+        let mut spaces = map.basic_views();
+        let piece = spaces.next().unwrap().1.next().unwrap().into_piece();
         let terms = &piece.constraints[0].0.terms;
         assert_eq!(terms[0], (Output(0), 1.into()));
         assert!(terms[1..].iter().map(|(d, _)| *d).eq((0..n).map(Param)));
         assert_eq!(spaces.next().unwrap().1.len(), 0);
         let parsed: Relation = map.to_string().parse()?;
         assert_eq!(parsed.parameters(), sorted);
-        assert_eq!(parsed.basic_spaces().next().unwrap().1.next().unwrap(), piece);
+        let copy = parsed.basic_views().next().unwrap().1.next().unwrap().into_piece();
+        assert_eq!(copy, piece);
     }
     Ok(())
 }
@@ -216,7 +217,7 @@ fn wide_parameter_lookups_keep_diagnostics() {
             (format!("[{params},{}] -> {{ }}", names[0]), "duplicate parameter"),
             (format!("[{params}] -> {{ [] : missing > 0 }}"), "unknown variable missing"),
         ] {
-            assert!(matches!(text.parse::<Set>(), Err(Error::Invalid(s)) if s == message));
+            assert!(matches!(text.parse::<Set>(), Err(Error::Invalid(s)) if s.contains(message)));
         }
     }
 }
@@ -238,10 +239,12 @@ fn wide_local_columns_distinguish_witness_and_matrix_order() -> Result<()> {
     let (_, _, row) = view.constraints().find(|(t, _, _)| **t == Test::Nonnegative).unwrap();
     assert!(row.map(|(d, _)| d).eq((1..=32).map(Local)));
 
-    let matrices = set.constraint_matrices(MatrixLimits { max_pieces: 1, max_cells: 70 })?;
+    let limits = MatrixLimits { max_pieces: 1, max_cells: 70 };
+    let matrices = set.sparse_constraint_matrices(limits)?;
     let matrix = &matrices[0].1[0];
-    assert_eq!(matrix.equations[0][34], Int::from(-2));
-    assert!(matrix.inequalities[0][2..34].iter().all(|k| *k == Int::from(1)));
+    assert!(matrix.equations().next().unwrap().contains(&(34, (-2).into())));
+    let ones: Vec<_> = (2..34).map(|column| (column, Int::from(1))).collect();
+    assert_eq!(matrix.inequalities().next().unwrap(), ones);
     Ok(())
 }
 

@@ -1,9 +1,9 @@
 //! Cycle existence only needs one return path, not all reachable pairs.
-use super::{Closure, Relation, eliminate, exact::Until};
+use super::{Closure, Relation, Side, eliminate, exact::Until};
 use crate::Result;
-use crate::algebra::swap;
+use crate::algebra::{lex_less, swap};
 use crate::runtime::Traversal;
-use crate::solver::{Atom, Test};
+use crate::solver::{Atom, Test, optional_proof};
 use num_traits::{Signed, Zero};
 use std::collections::BTreeSet;
 
@@ -44,12 +44,25 @@ pub(super) fn strictly_ordered(edges: &Relation, visits: &mut Traversal) -> Resu
     Ok(true)
 }
 
+/// The lexicographic order of each space if every edge increases in it. Every path then
+/// increases too.
+pub(super) fn increasing(edges: &Relation) -> Result<Option<Relation>> {
+    if edges.0.keys().any(|(a, b)| a != b) {
+        return Ok(None);
+    }
+    let later = |n| lex_less(Side::Input, Side::Output, n);
+    let orders = edges.0.keys().map(|pair| (pair.clone(), later(pair.0.arity())));
+    let order = edges.with_pieces(orders.collect());
+    Ok(edges.is_subset(&order)?.then_some(order))
+}
+
 impl Closure {
     /// Is there a positive-length path back to the same instance under
     /// one parameter valuation? Returns `None` on search budget exhaustion.
     /// The budget counts input pieces, distinct compositions through
     /// eliminated spaces, copied output pieces and the remaining closure
-    /// search. Solver errors and request limits propagate independently.
+    /// search. Edges that all increase lexicographically need no search.
+    /// Solver errors and request limits propagate independently.
     pub fn try_has_cycle(input: &Relation, budget: usize) -> Result<Option<bool>> {
         let Some(mut left) = Self::allowance(input, budget)? else { return Ok(None) };
         let mut visits = Traversal::default();
@@ -77,7 +90,7 @@ impl Closure {
             }
             eliminate::join(&mut edges, paths);
         }
-        if strictly_ordered(&edges, &mut visits)? {
+        if strictly_ordered(&edges, &mut visits)? || optional_proof(increasing(&edges))?.is_some() {
             return Ok(Some(false));
         }
         let paths = Self::search(&edges, &mut left, Until::Cycle)?;

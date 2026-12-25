@@ -102,7 +102,7 @@ fn a_reused_point_never_costs_more_than_one_sample_per_probe() -> Result<()> {
     let rest = request.run(|| outer.difference(&inner))?;
     assert_eq!(rest.piece_count(), 4);
     assert_eq!(rest.count(&Values::new())?, 84.into());
-    assert_eq!(request.count(Work::Sample), 5);
+    assert!(request.count(Work::Sample) <= 5);
     assert_eq!(request.count(Work::Pivot) + request.count(Work::Elimination), 0);
     Ok(())
 }

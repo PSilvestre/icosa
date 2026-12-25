@@ -238,9 +238,12 @@ fn a_request_follows_library_workers_but_no_thread_the_caller_starts() -> Result
 fn the_workspace_limit_does_not_count_algebra_or_plain_simplex_tables() -> Result<()> {
     let floors: Set = "{ A[i,j] : 0<=i<=40 and 3*floor(i/3)<=j<=i }".parse()?;
     let band: Set = "{ A[i,j] : 0<=i<=40 and i-2<=j<=i }".parse()?;
+    let halves: Relation = "{ [i] -> [floor(i/2)] : i >= 0 }".parse()?;
     let request = Request::default().with_workspace_limit(0);
     request.run(|| {
         assert!(floors.is_subset(&band)?);
+        let (_, pieces) = halves.explicit_pieces()?.remove(0);
+        assert_eq!(pieces[0].evaluate(&[7.into()], &Values::new())?, Some(vec![3.into()]));
         let mut lp = Polyhedron::new(1, vec![vec![(-1).into(), 5.into()]])?.simplex();
         let Optimum::Finite { value, .. } = lp.maximize(&[1.into()])? else {
             panic!("a bounded interval has a maximum");
@@ -251,6 +254,15 @@ fn the_workspace_limit_does_not_count_algebra_or_plain_simplex_tables() -> Resul
     assert!(request.count(Work::Pivot) > 0);
     assert_eq!(request.peak_workspace_bytes(), 0);
     Ok(())
+}
+
+#[test]
+fn clones_of_a_request_share_its_workspace_limit() {
+    let handle = Request::default();
+    let request = handle.clone().with_workspace_limit(1 << 20);
+    assert_eq!(handle.workspace_limit(), Some(1 << 20));
+    let reset = request.with_workspace_limit(None);
+    assert_eq!((reset.workspace_limit(), handle.workspace_limit()), (None, None));
 }
 
 #[test]

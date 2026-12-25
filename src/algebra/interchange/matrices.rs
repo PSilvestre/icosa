@@ -13,21 +13,11 @@ pub struct MatrixLimits {
     pub max_cells: usize,
 }
 
-/// One conjunction over integers. Each equation is zero and each inequality
-/// is nonnegative. Both matrices have `width` columns even with zero rows.
+/// One conjunction over integers. Each equation is zero and each inequality is nonnegative.
 ///
-/// Columns are constant, parameters in name order, input coordinates
-/// (set coordinates for a set), output coordinates, then existential integers.
-/// Local indices are private to each piece, including extra modular quotients.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ConstraintMatrices {
-    pub width: usize,
-    pub equations: Vec<Vec<Int>>,
-    pub inequalities: Vec<Vec<Int>>,
-}
-
-/// Sparse counterpart of [`ConstraintMatrices`]. Column numbers are zero-based
-/// and follow the same order, including the constant at column zero.
+/// Column zero is the constant. Parameters in name order, input coordinates (set coordinates
+/// for a set), output coordinates and existential integers follow. Local indices are private to
+/// each piece, including extra modular quotients.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SparseConstraintMatrices {
     /// Number of columns, including zero columns and pieces with no rows.
@@ -55,21 +45,6 @@ impl SparseConstraintMatrices {
         rows.iter().map(|r| &self.entries[r.clone()])
     }
 
-    fn dense(&self) -> ConstraintMatrices {
-        let expand = |entries: &[(usize, Int)]| {
-            let mut row = vec![Int::ZERO; self.width];
-            for (i, x) in entries {
-                row[*i] = x.clone();
-            }
-            row
-        };
-        ConstraintMatrices {
-            width: self.width,
-            equations: self.equations().map(expand).collect(),
-            inequalities: self.inequalities().map(expand).collect(),
-        }
-    }
-
     /// Append one row. Each column occurs at most once in `terms`.
     fn push(&mut self, equation: bool, constant: Int, terms: impl Iterator<Item = (usize, Int)>) {
         let start = self.entries.len();
@@ -83,7 +58,7 @@ impl SparseConstraintMatrices {
     }
 }
 
-/// The columns of one clause, in the order of [`ConstraintMatrices`]. The quotients that
+/// The columns of one clause, in the order of [`SparseConstraintMatrices`]. The quotients that
 /// residue tests add follow the locals.
 struct Columns<'a> {
     params: &'a [Name],
@@ -212,22 +187,10 @@ fn fill(
 }
 
 impl<K: Key> Union<K> {
-    /// Export each declared space, or pair of spaces, as a union of [`ConstraintMatrices`].
-    /// Empty spaces have zero pieces. Each `f != 0` splits its piece into
-    /// `f >= 1` and `-f >= 1`. Exceeding either limit returns [`Error::Limit`].
-    pub fn constraint_matrices(
-        &self,
-        limits: MatrixLimits,
-    ) -> Result<Vec<(&K, Vec<ConstraintMatrices>)>> {
-        let mut out = Vec::with_capacity(self.0.len());
-        for (key, pieces) in self.sparse_constraint_matrices(limits)? {
-            out.push((key, pieces.iter().map(SparseConstraintMatrices::dense).collect()));
-        }
-        Ok(out)
-    }
-
-    /// Like [`Self::constraint_matrices`], omitting zero entries. The cell
-    /// limit still counts the full rectangular matrices across all groups.
+    /// Export each declared space, or pair of spaces, as a union of [`SparseConstraintMatrices`].
+    /// Empty spaces have zero pieces. Each `f != 0` splits its piece into `f >= 1` and
+    /// `-f >= 1`. Exceeding either limit returns [`Error::Limit`]. The cell limit counts the full
+    /// rectangular matrices, including the zeros that the result omits.
     pub fn sparse_constraint_matrices(
         &self,
         mut limits: MatrixLimits,

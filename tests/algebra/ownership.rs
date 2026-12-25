@@ -10,10 +10,6 @@ fn check_split<K: Key>(whole: &Union<K>, part: &Union<K>) -> Result<()> {
     let fresh = grown.try_extend(whole, 1_000)?.expect("a sufficient budget");
     assert!(fresh.is_equal(&rest)?);
     assert!(grown.is_equal(whole)?);
-    let defined = whole.define_locals()?;
-    assert!(defined.is_equal(whole)?);
-    assert_eq!(defined.parameters(), whole.parameters());
-    assert!(defined.basic_views().map(|(key, _)| key).eq(whole.basic_views().map(|(key, _)| key)));
     let copy = rebuild(whole)?;
     assert_eq!(copy.parameters(), whole.parameters());
     let (copy, whole) = (copy.prepare_comparison(100)?, whole.clone().prepare_comparison(100)?);

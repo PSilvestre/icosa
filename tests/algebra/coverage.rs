@@ -72,6 +72,53 @@ fn adjacent_floor_offsets_leave_one_residue_without_period_expansion() -> Result
     Ok(())
 }
 
+/// `n` boxes in a row along `i`, all with `j` from `start`.
+fn boxes(n: usize, start: usize) -> Result<Set> {
+    let one = |k| format!("A[i,j]: {}<=i<={} and {start}<=j<={}", 5 * k, 5 * k + 2, start + 2);
+    format!("{{ {} }}", (0..n).map(one).collect::<Vec<_>>().join("; ")).parse()
+}
+
+#[test]
+fn subtraction_of_many_disjoint_pieces_is_limited_only_by_the_request() -> Result<()> {
+    let row = |n: i32, shift: i32| -> Result<Set> {
+        let points = (0..n).map(|k| format!("A[{},{shift}]", 3 * k + shift));
+        format!("{{ {} }}", points.collect::<Vec<_>>().join("; ")).parse()
+    };
+    let (points, others) = (row(257, 0)?, row(256, 1)?);
+    assert_eq!(points.difference(&others)?, points);
+    assert!(!points.is_subset(&others)?);
+    assert!(points.is_subset(&others.union(&points))?);
+    stops(100, || points.difference(&others));
+
+    let (wide, others) = (boxes(512, 0)?, boxes(256, 9)?);
+    assert_eq!(wide.difference(&others)?, wide);
+    assert!(!wide.is_subset(&others)?);
+    stops(100, || wide.difference(&others));
+    Ok(())
+}
+
+#[test]
+fn separate_pieces_stay_apart_and_neighbours_merge() -> Result<()> {
+    let gaps: Set =
+        "[N] -> { A[i,j] : 0<=i<=N and 0<=j<=2; A[i,j] : 0<=i<=N and 4<=j<=6 }".parse()?;
+    assert_eq!(gaps.simplify()?.piece_count(), 2);
+    let filled = gaps.union(&"[N] -> { A[i,3] : 0<=i<=N }".parse()?).simplify()?;
+    assert_eq!(filled.piece_count(), 1);
+    same(&filled, "[N] -> { A[i,j] : 0<=i<=N and 0<=j<=6 }")?;
+    // Two multiples of three leave no integer between the bounds of the coupled form.
+    let coupled: Set = "{ A[i,j] : i=3j and 0<=i<=3; A[i,j] : i=3j and 6<=i<=9 }".parse()?;
+    assert_eq!(coupled.simplify()?.piece_count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_request_limits_the_comparisons_of_coalesce() -> Result<()> {
+    let wide = boxes(512, 0)?;
+    stops(100, || Ok(wide.coalesce()));
+    assert_eq!(wide.coalesce().piece_count(), 512);
+    Ok(())
+}
+
 #[test]
 fn nested_floors_have_clause_local_offsets_and_residue_guards() -> Result<()> {
     // A tighter upper bound on the remainder rules out x = 2 mod 3.

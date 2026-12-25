@@ -1,5 +1,5 @@
 //! Label paths with their length by adding a counter to each node.
-use super::{Closure, Relation, Side, Space, Until};
+use super::{Closure, Relation, Side, Space};
 use crate::name::Var;
 use crate::solver::{Atom, Formula};
 use crate::{Affine, Name, Result, Set, runtime};
@@ -8,28 +8,21 @@ impl Relation {
     /// Positive powers as `[k] -> [source -> target]`. When exact, the image of
     /// `{ [k] }` unwrapped is [`Self::power`] at that length.
     ///
-    /// The budget limits frontier passes. On exhaustion, including at zero,
-    /// return an inexact cover by possible endpoints at every positive length.
-    /// Use a [`crate::Request`] to limit the work within a pass.
+    /// The budget is that of [`Closure::try_exact`]. On exhaustion return an inexact cover:
+    /// every pair of a start and an end of an edge, at every positive length.
     pub fn powers(&self, budget: usize) -> Result<Closure> {
         runtime::region()?;
         let length = Space::tuple(Name::ANONYMOUS, 1)?;
-        if budget > 0 {
-            let lift = |s: &Space| Space::pair(Name::ANONYMOUS, s.clone(), length.clone());
-            let edges = self.map_pieces(|(a, b), f| {
-                let pair = (lift(a)?, lift(b)?);
-                let start = Affine::variable(Side::Input.var(a.arity()));
-                let end = Affine::variable(Side::Output.var(b.arity()));
-                let tick = Formula::all([Atom::eq(end - start - Affine::constant(1))]);
-                Ok((pair, f.and(&tick)?))
-            })?;
-            // Unlike an endpoint-only frontier, two paths of different lengths
-            // can never subsume each other here. Bound passes, not pair comparisons.
-            let mut comparisons = usize::MAX;
-            if let Some(paths) = Closure::saturate(&edges, &mut comparisons, Until::Passes(budget))?
-            {
-                return Ok(Closure { relation: decode(&paths, &length)?, exact: true });
-            }
+        let lift = |s: &Space| Space::pair(Name::ANONYMOUS, s.clone(), length.clone());
+        let edges = self.map_pieces(|(a, b), f| {
+            let pair = (lift(a)?, lift(b)?);
+            let start = Affine::variable(Side::Input.var(a.arity()));
+            let end = Affine::variable(Side::Output.var(b.arity()));
+            let tick = Formula::all([Atom::eq(end - start - Affine::constant(1))]);
+            Ok((pair, f.and(&tick)?))
+        })?;
+        if let Some(paths) = Closure::try_exact(&edges, budget)? {
+            return Ok(Closure { relation: decode(&paths, &length)?, exact: true });
         }
         let guard = Formula::all([Atom::ge(Affine::variable(Var::Input(0)) - Affine::constant(1))]);
         let positive = Set::derived([(length, guard)].into(), self.parameters());

@@ -11,11 +11,10 @@ mod powers;
 mod scope;
 pub use scope::Scope;
 mod walk;
-use super::{COALESCE_PAIRS, Relation, Side, Space, aligned, lex_less, witness};
+use super::{Relation, Side, Space, witness};
 use crate::name::Var;
 use crate::solver::{Atom, Formula, optional_proof};
-use crate::{Affine, Error, LimitReason, Result, invalid};
-use exact::Until;
+use crate::{Affine, Int, Result, invalid};
 pub(crate) use walk::{Walk, WalkSearch};
 
 /// The distance that an edge covers on one axis.
@@ -23,9 +22,9 @@ fn distance(axis: usize) -> Affine {
     Affine::variable(Side::Output.var(axis)) - Affine::variable(Side::Input.var(axis))
 }
 
-// A single displacement is enough even with a nonconvex guard. For y=x+k*d
-// exclude every k for which some edge numbered 0 <= j < k is missing.
-fn translation(edges: &Formula, space: &Space) -> Result<Option<Formula>> {
+// A single displacement is enough even with a nonconvex guard.
+// One unit for each comparison. Too few leave the question undecided.
+fn translation(edges: &Formula, space: &Space, units: &mut usize) -> Result<Option<Formula>> {
     if let [row] = edges.clauses()
         && let Some(paths) = convex::straight(row, space.arity())
     {
@@ -35,11 +34,9 @@ fn translation(edges: &Formula, space: &Space) -> Result<Option<Formula>> {
     let (source, target, _) = witness(space, space, &values);
     let delta: Vec<_> =
         target.coordinates.iter().zip(&source.coordinates).map(|(b, a)| b - a).collect();
-    let shift = |k: Affine| {
-        let steps = delta.iter().enumerate();
-        Formula::all(steps.map(|(i, d)| Atom::eq(distance(i) - k.clone() * d.clone())))
-    };
-    if edges.minus(&shift(Affine::constant(1)))?.sample()?.is_some() {
+    let once = shift(&delta, &Affine::constant(1));
+    let Some(others) = edges.without_bounded(&once, units)? else { return Ok(None) };
+    if others.feasible()? {
         return Ok(None);
     }
     // A guarded jump that cannot follow itself already contains all its
@@ -54,6 +51,17 @@ fn translation(edges: &Formula, space: &Space) -> Result<Option<Formula>> {
     if edges.and(&next)?.sample()?.is_none() {
         return Ok(Some(edges.clone()));
     }
+    repeated(edges, &delta, units)
+}
+
+/// The pairs `k` displacements apart.
+fn shift(delta: &[Int], k: &Affine) -> Formula {
+    let steps = delta.iter().enumerate();
+    Formula::all(steps.map(|(i, d)| Atom::eq(distance(i) - k.clone() * d.clone())))
+}
+
+// For y=x+k*d exclude every k for which some edge numbered 0 <= j < k is missing.
+fn repeated(edges: &Formula, delta: &[Int], units: &mut usize) -> Result<Option<Formula>> {
     let (count, step) = (Var::Temporary(0), Var::Temporary(1));
     let k = Affine::variable(count);
     let j = Affine::variable(step);
@@ -65,12 +73,12 @@ fn translation(edges: &Formula, space: &Space) -> Result<Option<Formula>> {
         };
         Affine::variable(Var::Input(axis)) + n * delta[usize::from(axis)].clone()
     });
-    let missing =
-        Formula::all([Atom::ge(j.clone()), Atom::ge(k.clone() - j - Affine::constant(1))])
-            .minus(&edge)?
-            .project([step])?;
-    let paths = shift(k.clone()).and(&Formula::all([Atom::ge(k - Affine::constant(1))]))?;
-    Ok(Some(paths.minus(&missing)?.project([count])?))
+    let steps = Formula::all([Atom::ge(j.clone()), Atom::ge(k.clone() - j - Affine::constant(1))]);
+    let Some(missing) = steps.without_bounded(&edge, units)? else { return Ok(None) };
+    let missing = missing.project([step])?;
+    let paths = shift(delta, &k).and(&Formula::all([Atom::ge(k - Affine::constant(1))]))?;
+    let Some(paths) = paths.without_bounded(&missing, units)? else { return Ok(None) };
+    paths.project([count]).map(Some)
 }
 
 /// A proved upper bound. Membership establishes a path only when exact.
@@ -109,34 +117,20 @@ impl Relation {
 }
 
 impl Closure {
-    /// Check the induction base and step of a user-supplied reachability bound.
-    pub fn bound(edges: &Relation, mut upper: Relation) -> Result<Self> {
-        if !edges.is_subset(&upper)? || !upper.then(edges)?.is_subset(&upper)? {
-            return Err(invalid("reachability bound does not contain every path"));
-        }
-        upper.1 = aligned(&edges.1, &upper.1);
-        Ok(Self { exact: upper.is_subset(edges)?, relation: upper })
-    }
-
-    /// Compute positive-length paths within a frontier expansion budget.
-    /// After exhaustion a strict lexicographic bound may prove acyclicity.
-    /// An inconclusive search returns a limit error.
+    /// Positive-length paths, exact when [`Self::try_exact`] completes within `budget`.
+    /// Otherwise a cover: every pair of a start and an end of an edge. If each edge increases
+    /// lexicographically, the cover holds only increasing pairs and proves that no path returns.
     pub fn compute(edges: &Relation, budget: usize) -> Result<Self> {
-        if budget > 0 {
-            let mut comparisons = COALESCE_PAIRS;
-            if let Some(paths) = Self::saturate(edges, &mut comparisons, Until::Passes(budget))? {
-                let simple = optional_proof(paths.simplify().map(Some))?;
-                return Ok(Self { relation: simple.unwrap_or(paths), exact: true });
-            }
-            if edges.0.keys().all(|(a, b)| a == b) {
-                let later = |n| lex_less(Side::Input, Side::Output, n);
-                let bounds = edges.0.keys().map(|pair| (pair.clone(), later(pair.0.arity())));
-                let upper = edges.with_pieces(bounds.collect());
-                if edges.is_subset(&upper)? {
-                    return Self::bound(edges, upper);
-                }
-            }
+        if let Some(paths) = Self::try_exact(edges, budget)? {
+            let simple = optional_proof(paths.simplify().map(Some))?;
+            return Ok(Self { relation: simple.unwrap_or(paths), exact: true });
         }
-        Err(Error::Limit(LimitReason::ReachabilityFrontier))
+        let (starts, ends) = (edges.domain()?, edges.range()?);
+        let relation = match optional_proof(cycle::increasing(edges))? {
+            Some(order) => order.restrict(&starts, &ends)?,
+            None => starts.product(&ends)?,
+        };
+        let exact = optional_proof(relation.is_subset(edges).map(Some))? == Some(true);
+        Ok(Self { relation, exact })
     }
 }

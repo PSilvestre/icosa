@@ -46,18 +46,13 @@ fn execute(piece: &Piece, input: &[Int], params: &Values) -> Result<Option<Vec<I
     Ok(result)
 }
 
-/// Check which `A[i]` belong to a set, to its defined form and to its pieces.
+/// Check which `A[i]` belong to a set, and to its pieces.
 fn check_members(set: &Set, member: impl Fn(i32) -> bool) -> Result<()> {
     let window = "{ A[i] : -40 <= i <= 40 }".parse()?;
     let expected: Vec<_> =
         (-40..=40).filter(|&i| member(i)).map(|i| Point::new("A", [i])).collect();
-    let defined = set.define_locals()?;
-    let mut rows = defined.basic_spaces().flat_map(|(_, rows)| rows);
-    assert!(rows.all(|row| row.locals.iter().all(Option::is_some)), "{defined}");
-    for form in [set, &defined] {
-        let found = form.intersection(&window)?.points(&Values::new(), 81)?;
-        assert_eq!(found, expected, "{form}");
-    }
+    let found = set.intersection(&window)?.points(&Values::new(), 81)?;
+    assert_eq!(found, expected, "{set}");
     let groups = set.explicit_pieces()?;
     let [(_, pieces)] = groups.as_slice() else { panic!("one tuple space") };
     for i in -40..=40 {
@@ -83,7 +78,6 @@ fn a_local_without_an_integer_value_leaves_no_member() -> Result<()> {
         "{ A[i] : exists (x, y : 6*x + 10*y = 2*i + 1) }".parse()?,
     ] {
         assert!(set.is_empty()?, "{set}");
-        assert!(set.define_locals()?.is_empty()?, "{set}");
         for (space, pieces) in set.explicit_pieces()? {
             for piece in pieces {
                 let input = vec![Int::from(3); space.arity()];
@@ -92,7 +86,7 @@ fn a_local_without_an_integer_value_leaves_no_member() -> Result<()> {
         }
     }
     let empty: Relation = "{ A[] -> B[] : exists (x : 2*x = 1) }".parse()?;
-    assert!(empty.is_empty()? && empty.define_locals()?.is_empty()?);
+    assert!(empty.is_empty()?);
     Ok(())
 }
 
@@ -137,14 +131,12 @@ fn bounded_locals_leave_exactly_the_occupied_fibers() -> Result<()> {
 #[test]
 fn defining_locals_reports_an_exhausted_request() -> Result<()> {
     let set: Set = "{ A[i] : exists (x, y : x >= 0 and y >= 0 and i = 3*x + 5*y) }".parse()?;
-    let define = || set.define_locals();
+    let define = || set.explicit_pieces();
     let full = Request::default();
     let defined = full.run(define)?;
-    assert!(defined.is_equal(&set)?);
     assert!(full.total() > 0);
     for units in [0, full.total() - 1] {
         stops(units, define);
-        stops(units, || set.explicit_pieces());
     }
     assert_eq!(Request::new(Some(full.total()), None).run(define)?, defined);
     Ok(())

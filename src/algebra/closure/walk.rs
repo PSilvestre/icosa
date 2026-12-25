@@ -2,7 +2,7 @@
 use super::{Closure, Relation, Side, Space, cycle::strictly_ordered};
 use crate::algebra::{Pieces, parameter_values};
 use crate::name::Var;
-use crate::runtime::Traversal;
+use crate::runtime::{self, Traversal};
 use crate::solver::{Atom, Clause, Formula};
 use crate::{Point, Result, Values, invalid};
 use std::collections::BTreeMap;
@@ -180,9 +180,8 @@ impl Closure {
             let id = component[ids[&a]];
             if id == component[ids[&b]] {
                 // Contained pieces multiply the number of paths at every step.
-                let before = comparisons;
                 pairs.absorb_within(&mut comparisons);
-                visits.add(before - comparisons)?;
+                runtime::check()?;
                 groups.entry(id).or_default().insert((a, b), pairs);
             }
         }

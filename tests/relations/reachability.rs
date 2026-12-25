@@ -1,13 +1,49 @@
 use super::{grid, same, stops};
-use icosa::{Closure, Error, Name, Point, Relation, Result, Set, Space, Values};
+use icosa::{Closure, Name, Point, Relation, Result, Set, Space, Values};
 use std::collections::BTreeSet;
 
 fn named(space: &Space, names: &[&str]) -> bool {
     names.iter().any(|&n| space.name() == Name::from(n))
 }
 
+/// The least budget that answers `query`, at most `ceiling`, and the answer.
+fn smallest<T>(ceiling: usize, query: impl Fn(usize) -> Result<Option<T>>) -> Result<(usize, T)> {
+    for budget in 0..=ceiling {
+        if let Some(answer) = query(budget)? {
+            return Ok((budget, answer));
+        }
+    }
+    panic!("no answer within {ceiling}")
+}
+
+/// Every pair that a path of the finite relation joins, found edge by edge.
+fn walked(edges: &Relation, values: &Values) -> Result<BTreeSet<(Point, Point)>> {
+    let edges = edges.pairs(values, 4096)?;
+    let mut reached: BTreeSet<_> = edges.iter().cloned().collect();
+    let mut frontier = edges.clone();
+    while !frontier.is_empty() {
+        let mut fresh = Vec::new();
+        for (start, middle) in &frontier {
+            for (_, end) in edges.iter().filter(|(from, _)| from == middle) {
+                let pair = (start.clone(), end.clone());
+                if reached.insert(pair.clone()) {
+                    fresh.push(pair);
+                }
+            }
+        }
+        frontier = fresh;
+    }
+    Ok(reached)
+}
+
+fn matches_walks(paths: &Relation, edges: &Relation, values: &Values) -> Result<()> {
+    let found: BTreeSet<_> = paths.pairs(values, 4096)?.into_iter().collect();
+    assert!(found == walked(edges, values)?, "{edges} at {values:?}");
+    Ok(())
+}
+
 fn exact(edges: &str, expected: &str) -> Result<()> {
-    let closure = Closure::compute(&edges.parse()?, 12)?;
+    let closure = Closure::compute(&edges.parse()?, 4096)?;
     assert!(closure.is_exact(), "{edges}");
     same(closure.relation(), expected)
 }
@@ -33,15 +69,85 @@ fn alternating_spaces_and_branching_paths() -> Result<()> {
 }
 
 #[test]
-fn postfixed_bounds_do_not_certify_membership() -> Result<()> {
+fn uniform_steps_reach_every_point_of_their_cone() -> Result<()> {
+    let steps = |shifts: &[String], guard: &str| -> Result<Relation> {
+        let step = |shift: &String| format!("S[t,x]->S[t+1,{shift}]: 0<=t<N and 0<=x<N{guard}");
+        let steps: Vec<_> = shifts.iter().map(step).collect();
+        format!("[N]->{{ {} }}", steps.join("; ")).parse()
+    };
+    for k in 2..=8 {
+        let shifts: Vec<_> = (0..k).map(|i| format!("x+{i}")).collect();
+        for edges in [
+            steps(&shifts, "")?,
+            steps(&shifts, "")?.restrict_range(&"[N]->{S[t,x]:0<=t<N and 0<=x<N}".parse()?)?,
+        ] {
+            let paths = Closure::try_exact(&edges, 4096)?.expect("a closed form");
+            for n in 1..=4 {
+                matches_walks(&paths, &edges, &Values::from([("N".into(), n.into())]))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stencil_reaches_a_growing_diamond_inside_its_grid() -> Result<()> {
+    let ends = ["x,y", "x-1,y", "x+1,y", "x,y-1", "x,y+1"];
+    let steps = ends.map(|end| format!("S[t,x,y]->S[t+1,{end}]"));
+    let edges: Relation = format!("{{ {} }}", steps.join("; ")).parse()?;
+    let grid = "[N]->{ S[t,x,y] : 0<=t<N and 0<=x<N and 0<=y<N }".parse()?;
+    let edges = edges.restrict(&grid, &grid)?;
+    let paths = Closure::try_exact(&edges, 4096)?.expect("a closed form");
+    for n in 1..=3 {
+        matches_walks(&paths, &edges, &Values::from([("N".into(), n.into())]))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn steps_that_miss_points_of_their_cone_keep_the_gaps() -> Result<()> {
+    for text in [
+        // The second step starts in one part of the domain only.
+        "{ S[t,x]->S[t+1,x]: 0<=t<8 and 0<=x<10; S[t,x]->S[t+1,x+1]: 0<=t<8 and 5<=x<10 }",
+        // A hole in the domain.
+        "{ S[t,x]->S[t+1,x]: 0<=t<8 and 0<=x<10 and x!=4;
+           S[t,x]->S[t+1,x+1]: 0<=t<8 and 0<=x<10 and x!=4 }",
+        // Every step keeps the parity of x + t.
+        "{ S[t,x]->S[t+1,x-1]: 0<=t<8 and 0<=x<10; S[t,x]->S[t+1,x+1]: 0<=t<8 and 0<=x<10 }",
+    ] {
+        let edges: Relation = text.parse()?;
+        let paths = Closure::try_exact(&edges, 1 << 20)?.expect("a finite search");
+        matches_walks(&paths, &edges, &Values::new())?;
+    }
+    // No path moves by one, although the cone of 2 and 3 holds it.
+    let edges: Relation = "[N]->{ A[i]->A[i+2]: 0<=i<N; A[i]->A[i+3]: 1<=i<N }".parse()?;
+    if let Some(paths) = Closure::try_exact(&edges, 256)? {
+        for n in 1..=8 {
+            matches_walks(&paths, &edges, &Values::from([("N".into(), n.into())]))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_exhausted_search_gives_a_cover_of_every_path() -> Result<()> {
     let edges: Relation = "{[i]->[2*i]:i>0}".parse()?;
-    assert!(matches!(Closure::compute(&edges, 0), Err(Error::Limit(_))));
-    let bound = Closure::compute(&edges, 2)?;
-    assert!(!bound.is_exact());
-    assert!("{[1]->[6]}".parse::<Relation>()?.is_subset(bound.relation())?);
-    assert!(bound.relation().intersection(&"{[i]->[i]}".parse()?)?.is_empty()?);
-    assert!(Closure::bound(&edges, edges.clone()).is_err());
-    assert!(Closure::bound(&edges, Relation::default()).is_err());
+    for budget in [0, 2] {
+        let cover = Closure::compute(&edges, budget)?;
+        assert!(!cover.is_exact());
+        for k in 1..=4 {
+            assert!(edges.power(k)?.is_subset(cover.relation())?);
+        }
+        assert!("{[1]->[6]}".parse::<Relation>()?.is_subset(cover.relation())?);
+        assert!(!cover.relation().has_fixed_point()?, "every edge increases");
+    }
+    let turning: Relation = "{[i]->[-2*i]:i!=0}".parse()?;
+    let cover = Closure::compute(&turning, 16)?;
+    assert!(!cover.is_exact());
+    for k in 1..=4 {
+        assert!(turning.power(k)?.is_subset(cover.relation())?);
+    }
+    stops(0, || Closure::compute(&turning, 16));
     Ok(())
 }
 
@@ -78,11 +184,11 @@ fn symbolic_powers_preserve_lengths_and_endpoint_spaces() -> Result<()> {
         "{[A[i]->C[]]->B[i,0]; B[i,0]->D[i]; [A[i]->C[]]->D[i]}",
     ] {
         let edges: Relation = text.parse()?;
-        let result = edges.powers(12)?;
+        let result = edges.powers(4096)?;
         assert!(result.is_exact(), "{text}");
         let labelled = result.relation();
         assert_eq!(labelled.parameters(), edges.parameters());
-        let reach = Closure::compute(&edges, 12)?;
+        let reach = Closure::compute(&edges, 4096)?;
         assert!(reach.is_exact());
         assert!(labelled.range()?.unwrap()?.is_equal(reach.relation())?);
         for k in 1..=6 {
@@ -109,7 +215,8 @@ fn symbolic_power_covers_keep_positive_lengths_and_propagate_limits() -> Result<
             assert!(edges.power(k)?.is_subset(&possible)?);
         }
     }
-    assert!(!Relation::default().powers(0)?.is_exact());
+    let empty = Relation::default().powers(0)?;
+    assert!(empty.is_exact() && empty.relation().is_empty()?);
     stops(0, || edges.powers(1));
     Ok(())
 }
@@ -147,7 +254,7 @@ fn all_three_node_graphs_match_positive_paths() -> Result<()> {
             reached.extend(next.iter().cloned());
             paths = next;
         }
-        let result = Closure::compute(&graph, 4)?;
+        let result = Closure::compute(&graph, 36)?;
         assert!(result.is_exact());
         assert_eq!(pairs(result.relation())?, reached);
         let bounded = checked_closure(&graph, 36, &reached)?;
@@ -220,17 +327,20 @@ fn cycle_witnesses_keep_tuple_identity_and_one_parameter_valuation() -> Result<(
 fn bounded_cycles_distinguish_a_witness_absence_unknown_and_errors() -> Result<()> {
     assert_eq!(Closure::try_has_cycle(&Relation::default(), 0)?, Some(false));
     let ring: Relation = "{A[i]->B[i]; B[i]->C[i]; C[i]->A[i]}".parse()?;
-    assert!(Closure::try_exact(&ring, 5)?.is_none());
-    assert_eq!(Closure::try_has_cycle(&ring, 5)?, Some(true));
-    assert_eq!(Closure::try_has_cycle(&ring, 4)?, None);
-    let graph: Relation = "{A[i]->A[2*i]:i>0}".parse()?;
-    assert_eq!(Closure::try_has_cycle(&graph, 16)?, None);
-    let both = graph.union(&"{Z[]->Z[]}".parse()?);
-    assert_eq!(Closure::try_has_cycle(&both, 2)?, Some(true));
-    let delayed = graph.union(&"{Z[i]->Z[j]:i+j=1}".parse()?);
-    assert!(Closure::try_exact(&delayed, 4)?.is_none());
-    assert_eq!(Closure::try_has_cycle(&delayed, 4)?, Some(true));
-    stops(0, || Closure::try_has_cycle(&ring, 5));
+    let (budget, cyclic) = smallest(16, |budget| Closure::try_has_cycle(&ring, budget))?;
+    assert!(cyclic);
+    stops(0, || Closure::try_has_cycle(&ring, budget));
+    // Every edge increases, so the search needs no fixed point.
+    let growing: Relation = "{A[i]->A[2*i]:i>0}".parse()?;
+    assert!(Closure::try_exact(&growing, 16)?.is_none());
+    assert_eq!(Closure::try_has_cycle(&growing, 16)?, Some(false));
+    let turning: Relation = "{A[i]->A[-2*i]:i!=0}".parse()?;
+    assert_eq!(Closure::try_has_cycle(&turning, 16)?, None);
+    let both = turning.union(&"{Z[]->Z[]}".parse()?);
+    assert_eq!(Closure::try_has_cycle(&both, 16)?, Some(true));
+    let delayed = turning.union(&"{Z[i]->Z[j]:i+j=1}".parse()?);
+    assert!(Closure::try_exact(&delayed, 16)?.is_none());
+    assert_eq!(Closure::try_has_cycle(&delayed, 16)?, Some(true));
     Ok(())
 }
 
@@ -306,9 +416,8 @@ fn between_shares_equal_compositions_and_budgets_the_named_results() -> Result<(
     .parse()?;
     let graph = incoming.union(&outgoing);
     let keep = |s: &Space| !named(s, &["X"]);
-    // Eight inputs, four combinations and three copies of three distinct pieces.
-    assert!(Closure::try_between(&graph, keep, 20)?.is_none());
-    let paths = Closure::try_between(&graph, keep, 21)?.unwrap();
+    let (budget, paths) = smallest(64, |budget| Closure::try_between(&graph, keep, budget))?;
+    assert!(budget < 8 + 4 * 4, "equal sources and targets share their products");
     assert_eq!(paths.parameters(), ["P"].map(Name::from));
     assert_eq!(paths.basic_views().len(), 4);
     assert!(paths.is_equal(&incoming.then(&outgoing)?)?);
@@ -354,8 +463,7 @@ fn path_compaction_preserves_integer_holes_and_parameter_guards() -> Result<()> 
 fn between_never_returns_a_partial_summary() -> Result<()> {
     let keep = |s: &Space| named(s, &["A"]);
     let graph: Relation = "{A[i]->X[i]; X[i]->A[i]; A[i]->Y[i]; Y[i]->A[i+1]}".parse()?;
-    assert!(Closure::try_between(&graph, keep, 5)?.is_none());
-    let paths = Closure::try_between(&graph, keep, 6)?.unwrap();
+    let (_, paths) = smallest(16, |budget| Closure::try_between(&graph, keep, budget))?;
     same(&paths, "{A[i]->A[i]; A[i]->A[i+1]}")?;
     let hard: Relation = "{A[i]->X[i]; X[i]->X[2*i]:i>0; X[i]->A[i]}".parse()?;
     assert!(Closure::try_between(&hard, keep, 16)?.is_none());
@@ -413,29 +521,31 @@ fn guarded_loops_match_enumeration_including_cycles_and_holes() -> Result<()> {
 }
 
 #[test]
-fn unit_branches_fill_a_monotone_region_at_the_input_budget() -> Result<()> {
+fn unit_branches_fill_a_monotone_region() -> Result<()> {
     bounded(
         "[N]->{A[i,j,k]->A[i+1,j,k]: i-j<N; A[i,j,k]->A[i,j-1,k]: i-j<N}",
         "[N]->{A[i,j,k]->A[x,y,k]: x>=i and y<=j and i-j<x-y<=N}",
-        2,
+        64,
     )?;
     bounded(
         "[N]->{A[i,j,k]->A[i+1,j,k]:0<=i<N and 0<=j<=N and 0<=k<=N;
                A[i,j,k]->A[i,j+1,k]:0<=i<=N and 0<=j<N and 0<=k<=N;
                A[i,j,k]->A[i,j,k+1]:0<=i<=N and 0<=j<=N and 0<=k<N}",
         "[N]->{A[i,j,k]->A[x,y,z]:0<=i<=x<=N and 0<=j<=y<=N and 0<=k<=z<=N and i+j+k<x+y+z}",
-        3,
+        64,
     )
 }
 
 #[test]
 fn different_or_nonmonotone_guards_do_not_authorize_crossings() -> Result<()> {
-    for input in [
-        "{A[i,j]->A[i+1,j]: i+j<5; A[i,j]->A[i,j+1]: i+j<4}",
-        "{A[i,j]->A[i+1,j]: j-i>=1; A[i,j]->A[i,j+1]: j-i>=0}",
-        "{A[i,j]->A[i+1,j]: i%2=0; A[i,j]->A[i,j+1]}",
+    for (input, absent) in [
+        ("{A[i,j]->A[i+1,j]: i+j<5; A[i,j]->A[i,j+1]: i+j<4}", "{A[0,3]->A[0,5]}"),
+        ("{A[i,j]->A[i+1,j]: j-i>=1; A[i,j]->A[i,j+1]: j-i>=0}", "{A[0,0]->A[1,0]}"),
+        ("{A[i,j]->A[i+1,j]: i%2=0; A[i,j]->A[i,j+1]}", "{A[1,0]->A[2,0]}"),
     ] {
-        assert!(Closure::try_exact(&input.parse()?, 2)?.is_none());
+        if let Some(paths) = Closure::try_exact(&input.parse()?, 256)? {
+            assert!(paths.intersection(&absent.parse()?)?.is_empty()?, "{input}");
+        }
     }
     Ok(())
 }

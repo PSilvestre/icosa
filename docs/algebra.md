@@ -58,6 +58,8 @@ denote the same name. Numeric names sort by number before text names.
 Text names sort by spelling. Icosa keeps each distinct spelling for the
 life of the process. Use `Name::number(id)` for generated identifiers in
 long-lived compilers. Coordinate aliases and existential variables stay local.
+A name that is not an identifier is written as a JSON string, such as
+`"my node"[i]`. ISL does not read quoted names.
 
 Collect owned unions with `maps.into_iter().collect::<Relation>()` or
 `sets.into_iter().collect::<Set>()`. Use `union_all` for borrowed inputs.
@@ -67,8 +69,8 @@ Collect owned unions with `maps.into_iter().collect::<Relation>()` or
 | Representation | Read or inspect | Write or rebuild |
 |---|---|---|
 | ISL integer text | `text.parse::<Set>()?` or `text.parse::<Relation>()?` | `to_string()` |
-| [Basic pieces](../tests/algebra/interchange.rs) | `basic_views()` borrows coefficients. `basic_spaces()` yields owned pieces. | `Relation::from_basic_spaces(map.parameters(), map.basic_spaces())?` or the equivalent `Set` call |
-| [Constraint matrices](../tests/algebra/matrices.rs) | `constraint_matrices(limits)?` or `sparse_constraint_matrices(limits)?` | Export only |
+| [Basic pieces](../tests/algebra/interchange.rs) | `basic_views()` borrows coefficients. `BasicView::into_piece()` gives an owned piece. | `Relation::from_basic_spaces(&params, spaces)?` or the equivalent `Set` call |
+| [Constraint matrices](../tests/algebra/matrices.rs) | `sparse_constraint_matrices(limits)?` | Export only |
 
 Use `Space::parts()` to inspect wrapped tuples. Use `set.rebind(shape, &params)?`
 or `map.rebind((source, target), &params)?` to restore labels on a single
@@ -81,8 +83,8 @@ Matrix columns run from the constant through parameters, inputs, outputs
 and existential locals. Read `parameters()` for the parameter order.
 Each row is an equality to zero or an inequality requiring a nonnegative
 value. A space without pieces is empty. A piece without rows covers its
-whole space and retains its width. Sparse rows yield nonzero `(usize, Int)`
-pairs in column order. Both exports charge `MatrixLimits { max_pieces, max_cells }`
+whole space and retains its width. Rows yield nonzero `(usize, Int)` pairs
+in column order. The export charges `MatrixLimits { max_pieces, max_cells }`
 for the full shape, including zero cells.
 
 ### Executable pieces
@@ -109,8 +111,6 @@ fn main() -> icosa::Result<()> {
 floors and parameters. Pieces can overlap where a set does or where their
 outputs agree. If a piece allows several outputs for one input, the call
 returns `Error::Unsupported`. Take `lex_min` first to select one.
-`define_locals` keeps the same members and makes every existential
-variable a floor.
 
 ## Queries on sets and relations
 
@@ -149,13 +149,15 @@ empty fiber has no value. A nonempty fiber without an extremum yields
 `Error::Unbounded`. `first` and `last` leave such a fiber out. A piece without
 an extremum matters only where no other piece has a better output.
 `Set::lex_min`, `count` and `sum` take fixed parameter values.
+`map.hull()?` returns the `AxisBounds` of each output axis and whether the box
+that they span is the relation itself.
 
 | Question | Query |
 |---|---|
 | Can an instance map to itself? | `map.has_fixed_point()?` respects tuple names, arities and wrapping. |
 | Which axes always agree? | `map.equal_coordinates(&[(1, 0), (0, 1)])?` tests each index pair across all pieces and parameter values. |
 | Do mapped endpoints satisfy a test anywhere? | `edge.image_intersects(&source, &target, &test)?` avoids materializing the image. |
-| Are both endpoints mapped for every edge? | `edge.endpoints_covered(&source, &target)?` checks coverage. `covered_image_disjoint` also excludes every match of a test relation. |
+| Are both endpoints mapped for every edge? | `edge.domain()?.is_subset(&source.domain()?)?`, and the same for `edge.range()?` and `target`. |
 | Which writes can reach a read? | `Flow::compute` finds possible and definite last writers under a strict total order. `Flow::partial` handles unordered events and kills. |
 
 ### Repeated comparisons
@@ -387,17 +389,22 @@ Paths have positive length and share one parameter binding across all edges.
 
 These queries return `None` when their search budget runs out. An empty
 relation or `Some(false)` is conclusive. Solver errors and
-[request limits](scheduling.md#limit-one-request) propagate.
+[request limits](scheduling.md#limit-one-request) propagate. The budget counts
+pieces, compositions and comparisons, in the same unit for every query here.
+Steps that move by constant offsets, such as a stencil, have a closed form.
+Icosa uses it after a proof that it holds every path and nothing else.
 
 `Closure::compute(&edges, budget)?.into_parts()` returns a relation and an
-exactness flag. If inexact, the relation is an upper bound. Absence rules
-out a path, while membership may be a false positive.
+exactness flag. If the budget runs out, the relation is a cover: it contains
+every path. Absence rules out a path, while membership may be a false
+positive. If each edge increases lexicographically, so does each pair of the
+cover, which proves that there is no cycle.
 
 `edges.powers(budget)?` keeps the path length in a relation of the form
 `[k] -> [source -> target]`. Lengths are positive. When the result is exact,
 take the image of a singleton length and unwrap it to obtain the same pairs
-as `edges.power(k)?`. With an exhausted frontier, including a zero budget,
-the result may include spurious pairs. Check `is_exact()` before using it
+as `edges.power(k)?`. If the budget runs out, the result is a cover too and
+may include spurious pairs. Check `is_exact()` before using it
 as evidence of a path.
 
 ## Exact linear optimization
@@ -407,12 +414,9 @@ as evidence of a path.
 - `RationalSet` reads closed ISL `rat:` tuples. For example, `{ rat: [i] : 2i = 1 }`
   contains ½. Use `pieces()` to inspect polyhedra or `integer_points()` to
   restrict them to the lattice.
-- `Polyhedron` supports affine images, projection, redundancy removal,
-  generator conversion, closed convex hulls and Farkas cones. Use
-  `is_bounded()?`, `lattice_count()?` or `integer_hull()?`
-  to query the region.
-- `Simplex` supports incremental constraints, rational and integer maximization
-  and integer lexicographic minimization. A row `[a, b, c]` means
-  `a*x + b*y + c >= 0`. An objective omits the constant. Start with
-  `model.simplex().into_workspace()` to keep independent queries from
-  changing the rational relaxation.
+- `Polyhedron` supports affine images, redundancy removal, generators and
+  Farkas cones. Use `is_bounded()?`, `lattice_count()?` or `integer_hull()?`
+  to query the region, and `minimize_integer(&objective)?` for the least value
+  of a linear form over its integer points.
+- `Simplex` supports incremental constraints and rational maximization. A row
+  `[a, b, c]` means `a*x + b*y + c >= 0`. An objective omits the constant.

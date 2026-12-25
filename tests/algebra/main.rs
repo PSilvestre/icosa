@@ -13,10 +13,11 @@ mod resources;
 mod scope;
 #[path = "../support/mod.rs"]
 mod support;
+mod text;
 
 use icosa::{
-    BasicPiece, Dim, Error, Int, Key, LinearForm, Name, Point, Relation, Request, Result, Set,
-    Space, Test, Union, Values, Work,
+    BasicPiece, BasicView, Dim, Error, Int, Key, LinearForm, Name, Point, Relation, Request,
+    Result, Set, Space, Test, Union, Values, Work,
 };
 use support::{same, stops};
 
@@ -39,7 +40,8 @@ fn points(arity: usize, pieces: impl IntoIterator<Item = BasicPiece>) -> Result<
 
 /// Export every basic piece and import it again.
 fn rebuild<K: Key>(union: &Union<K>) -> Result<Union<K>> {
-    Union::from_basic_spaces(union.parameters(), union.basic_spaces())
+    let spaces = union.basic_views().map(|(k, v)| (k, v.map(BasicView::into_piece)));
+    Union::from_basic_spaces(union.parameters(), spaces)
 }
 
 fn names<const N: usize>(names: [&str; N]) -> [Name; N] {
@@ -106,7 +108,7 @@ fn disjuncts_share_floor_and_remainder_only_where_used() -> Result<()> {
         .map(|(i, j)| Point::new("A", [i, j]))
         .collect();
     assert_eq!(set.points(&Values::new(), 200)?, expected);
-    assert!(set.basic_spaces().flat_map(|(_, pieces)| pieces).all(|p| p.locals.len() <= 1));
+    assert!(set.basic_views().flat_map(|(_, pieces)| pieces).all(|p| p.locals().len() <= 1));
     Ok(())
 }
 
@@ -291,18 +293,20 @@ fn weak_list_order_charges_the_equal_prefix() {
 #[test]
 fn a_hull_bounds_each_output_axis_and_knows_when_it_is_exact() -> Result<()> {
     let window: Relation = "{ A[i] -> B[j] : 0 <= i < 4 and i <= j <= i + 2 }".parse()?;
-    let hull = window.hull()?;
-    assert!(hull.exact());
+    let (axes, exact) = window.hull()?;
+    assert!(exact);
     let at = |f: &icosa::Piecewise, i: i64| -> Result<Option<Point>> {
         f.evaluate(&Point::new("A", vec![Int::from(i)]), &Values::new())
     };
-    assert_eq!(at(&hull.lower()[0], 3)?.map(|p| p.coordinates), Some(vec![Int::from(3)]));
-    assert_eq!(at(&hull.upper()[0], 3)?.map(|p| p.coordinates), Some(vec![Int::from(5)]));
+    assert_eq!(at(axes[0].lower(), 3)?.map(|p| p.coordinates), Some(vec![Int::from(3)]));
+    assert_eq!(at(axes[0].upper(), 3)?.map(|p| p.coordinates), Some(vec![Int::from(5)]));
     let triangle: Relation =
         "{ A[i] -> B[j, k] : 0 <= i < 4 and 0 <= j and 0 <= k and j + k <= i }".parse()?;
-    let hull = triangle.hull()?;
-    assert_eq!(hull.upper().len(), 2);
-    assert!(!hull.exact(), "the box holds j = k = i, which the triangle does not");
+    let (axes, exact) = triangle.hull()?;
+    assert_eq!(axes.len(), 2);
+    assert!(!exact, "the box holds j = k = i, which the triangle does not");
+    let shared: Relation = "{ A[i] -> B[i] : 0 <= i < 4; A[i] -> C[i+1] : 3 <= i < 6 }".parse()?;
+    assert!(matches!(shared.hull(), Err(Error::Invalid(_))));
     Ok(())
 }
 

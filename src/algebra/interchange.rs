@@ -35,7 +35,7 @@ pub struct LinearForm {
 /// This map sends each integer to its block of four, including negative inputs.
 ///
 /// ```
-/// use icosa::{BasicPiece, Dim::*, LinearForm, Relation, Space, Test};
+/// use icosa::{BasicPiece, BasicView, Dim::*, LinearForm, Relation, Space, Test};
 ///
 /// let numerator = LinearForm { constant: 0.into(), terms: vec![(Input(0), 1.into())] };
 /// let difference = LinearForm {
@@ -48,7 +48,8 @@ pub struct LinearForm {
 /// };
 /// let key = (Space::tuple("A", 1)?, Space::tuple("Block", 1)?);
 /// let map = Relation::from_basic_spaces(&[], [(&key, [piece])])?;
-/// let copy = Relation::from_basic_spaces(map.parameters(), map.basic_spaces())?;
+/// let pieces = map.basic_views().map(|(key, views)| (key, views.map(BasicView::into_piece)));
+/// let copy = Relation::from_basic_spaces(map.parameters(), pieces)?;
 /// assert!(copy.is_equal(&map)?);
 /// # Ok::<(), icosa::Error>(())
 /// ```
@@ -59,7 +60,7 @@ pub struct BasicPiece {
 }
 
 mod matrices;
-pub use matrices::{ConstraintMatrices, MatrixLimits, SparseConstraintMatrices};
+pub use matrices::{MatrixLimits, SparseConstraintMatrices};
 
 /// A borrowed conjunction. Only local definitions need owned storage.
 /// Walking constraints of a piece without locals allocates nothing.
@@ -184,39 +185,6 @@ impl<K: Key> Union<K> {
         self.0
             .iter()
             .map(|(key, f)| (key, f.clauses().iter().map(|row| BasicView::new(row, &self.1))))
-    }
-
-    /// Like [`Self::basic_views`], materializing each piece on demand.
-    pub fn basic_spaces(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (&K, impl ExactSizeIterator<Item = BasicPiece>)> {
-        self.basic_views().map(|(key, views)| (key, views.map(BasicView::into_piece)))
-    }
-
-    /// Materialize the sparse interchange under the active request. The keys
-    /// preserve declared spaces even when they have no conjunctions.
-    pub fn basic_snapshot(&self) -> Result<Vec<(&K, Vec<BasicPiece>)>> {
-        let mut storage = crate::runtime::Workspace::for_model(0)?;
-        storage.include::<(&K, Vec<BasicPiece>)>(self.0.len())?;
-        self.0
-            .iter()
-            .map(|(key, f)| {
-                crate::runtime::region()?;
-                storage.include::<BasicPiece>(f.clauses().len())?;
-                let mut out = Vec::with_capacity(f.clauses().len());
-                for row in f.clauses() {
-                    storage.include::<(LinearForm, Test)>(row.len())?;
-                    for Atom(form, _) in row {
-                        let terms = form.terms().len();
-                        crate::runtime::charge_many(crate::Work::Traversal, 1 + terms)?;
-                        // A term can also occur in the defining bound of a local.
-                        storage.include::<(Dim, Int)>(terms.saturating_mul(2))?;
-                    }
-                    out.push(BasicView::new(row, &self.1).into_piece());
-                }
-                Ok((key, out))
-            })
-            .collect()
     }
 
     /// Union basic pieces over tuple spaces or pairs of them. Parameter columns index `params`.
