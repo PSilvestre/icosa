@@ -1,6 +1,9 @@
 use super::{Error, Int, Result, Set, Values, check_moments, parameter, total};
 use crate::{grid, poly, stops};
-use icosa::{Request, runtime::Work};
+use icosa::{
+    Request,
+    runtime::{Limit, Work},
+};
 
 fn bounded<T>(op: impl FnOnce() -> Result<T>) -> Result<T> {
     #[cfg(icosa_diagnostics)]
@@ -11,6 +14,24 @@ fn bounded<T>(op: impl FnOnce() -> Result<T>) -> Result<T> {
     }
     #[cfg(not(icosa_diagnostics))]
     op()
+}
+
+#[test]
+fn work_limits_stop_the_reduction_of_a_long_basis() -> Result<()> {
+    let (mut a, mut b) = (Int::from(0), Int::from(1));
+    for _ in 0..180 {
+        let next = a + &b;
+        (a, b) = (b, next);
+    }
+    let set: Set =
+        format!("{{ T[x,z] : 0 <= x + z <= 1 and 0 <= {a}*x + {b}*z <= {b} }}").parse()?;
+    let request = Request::default();
+    request.run(|| set.count(&Values::new()))?;
+    for limit in (0..request.total()).step_by(97) {
+        let stopped = Request::new(Some(limit), None).run(|| set.count(&Values::new()));
+        assert_eq!(stopped, Err(Error::Limit(Limit::Work)), "{limit}");
+    }
+    Ok(())
 }
 
 #[test]

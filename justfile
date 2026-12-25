@@ -82,6 +82,13 @@ adapter-test:
 cuda-test:
     ICOSA_NVCC=nvcc cargo test -p icosa-cuda --locked
 
+# Compile the emitted CUDA kernels to PTX. It needs uv, but no device.
+cuda-compile:
+    for body in range map; do \
+        cargo run --quiet --locked -p icosa-cuda --example emit -- $body | \
+            uv run --no-project --with nvidia-cuda-nvrtc-cu12 python -B backends/cuda/nvrtc.py || exit 1; \
+    done
+
 # Run an example.
 run *args:
     cargo run --locked --example pipeline -- "$@"
@@ -112,7 +119,7 @@ ci: verify serial diagnostics
 ci-native: (differential "--cases" "128") bench-check adapter-test
 
 # The CI job that needs uv and clang++.
-ci-python: python-test (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering course-test
+ci-python: python-test cuda-compile (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering course-test
 
 # The CI job that builds the browser wheel.
 ci-web: course-wheel

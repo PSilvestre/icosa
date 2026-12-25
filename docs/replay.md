@@ -101,7 +101,8 @@ fn main() -> icosa::Result<()> {
 
 `Case::new` copies the work and workspace limits of the request. Deadlines,
 cancellation and worker pools belong to the running process and are not
-saved. `Case::solve` starts a fresh request with the saved limits. To
+saved. A saved schedule passes the same check as a new one, and claimed band
+flags are never stored. `Case::solve` starts a fresh request with the saved limits. To
 inspect the counters, run the solve in `case.request()` as above.
 See [saved solves in Python](../python/README.md#save-a-solve).
 

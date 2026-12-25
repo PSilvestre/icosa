@@ -14,8 +14,6 @@ pub struct Stats {
 #[derive(Default)]
 struct Trial {
     stats: Stats,
-    /// Whether outer calls take the projection first.
-    force: bool,
     inside: bool,
 }
 
@@ -30,24 +28,15 @@ impl Drop for Scope {
     }
 }
 
-fn run<T>(force: bool, op: impl FnOnce() -> Result<T>) -> Result<(T, Stats)> {
+/// Force eligible outer count and moment calls on this thread.
+pub fn measure<T>(op: impl FnOnce() -> Result<T>) -> Result<(T, Stats)> {
     if TRIAL.with_borrow(Option::is_some) {
         return Err(invalid("nested projection trial"));
     }
-    TRIAL.set(Some(Trial { force, ..Trial::default() }));
+    TRIAL.set(Some(Trial::default()));
     let _scope = Scope;
     let result = op()?;
     Ok((result, TRIAL.take().unwrap().stats))
-}
-
-/// Force eligible outer count and moment calls on this thread.
-pub fn measure<T>(op: impl FnOnce() -> Result<T>) -> Result<(T, Stats)> {
-    run(true, op)
-}
-
-/// Record ordinary calls on this thread without changing their route.
-pub fn observe<T>(op: impl FnOnce() -> Result<T>) -> Result<(T, Stats)> {
-    run(false, op)
 }
 
 pub(crate) fn record(update: impl FnOnce(&mut Stats)) {
@@ -68,7 +57,7 @@ impl Drop for Outer {
 pub(crate) fn enter() -> Option<Outer> {
     TRIAL.with_borrow_mut(|state| {
         let trial = state.as_mut()?;
-        if trial.inside || !trial.force {
+        if trial.inside {
             return None;
         }
         trial.inside = true;

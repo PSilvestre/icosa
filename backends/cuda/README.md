@@ -22,11 +22,4 @@ kernel use, follow `Program::launches` exactly.
 From this directory, set `CARGO_TARGET_DIR` to the repository's `target/`.
 `cargo test` runs the emitted C++ with simulated lanes and checks all cells,
 including padding. `ICOSA_NVCC=nvcc cargo test` runs it on a CUDA device too.
-To compile the kernels without a device, run from the repository root
-
-```sh
-for body in range map; do
-  cargo run --locked -p icosa-cuda --example emit -- $body |
-    uv run --no-project --with nvidia-cuda-nvrtc-cu12 python -B backends/cuda/nvrtc.py
-done
-```
+`just cuda-compile` compiles the kernels to PTX without a device.

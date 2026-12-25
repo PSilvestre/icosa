@@ -641,6 +641,7 @@ fn a_level_without_a_floor_form_can_reverse_a_pair() -> Result<()> {
 fn a_level_without_a_floor_form_is_checked_but_not_lowered() -> Result<()> {
     let p: Problem = "domain={A[i]:0<=i<6}\nstep={A[i]->A[i+2]}".parse()?;
     let schedule = Schedule::from_map(p, &"{A[i]->[i%2,i]:0<=i<6}".parse()?)?;
+    assert!(schedule.guarantees(&"{A[i]->A[i+2]:0<=i<4; A[4]->A[1]}".parse()?)?);
     let tiled = schedule.edit(&[tile(&[2])])?;
     for schedule in [schedule, tiled] {
         let order = ["A[0]", "A[2]", "A[4]", "A[1]", "A[3]", "A[5]"];

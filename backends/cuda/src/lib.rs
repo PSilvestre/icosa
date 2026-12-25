@@ -64,7 +64,7 @@ impl Layout {
         // n and pitch are 32-bit, so the exclusive extent fits in u64.
         let extent = rows * u64::from(self.pitch) + n;
         if self.output < n
-            || self.elements > i64::MAX as u64 / 4
+            || self.elements > i64::MAX.unsigned_abs() / 4
             || self.output > self.elements
             || extent > self.elements - self.output
         {
@@ -149,7 +149,7 @@ impl Program {
     /// Enforce all caller rules in the wave order, with no lane tie-break.
     pub fn lower(problem: &Problem, body: Body, layout: Layout, threads: u32) -> Result<Self> {
         layout.check(body)?;
-        if !(1..=1024).contains(&threads) || layout.n.div_ceil(threads) > i32::MAX as u32 {
+        if !(1..=1024).contains(&threads) || layout.n.div_ceil(threads) > i32::MAX.unsigned_abs() {
             return Err(Error::Invalid("invalid CUDA launch dimensions".into()));
         }
         body.check(problem, layout.n)?;
