@@ -279,14 +279,13 @@ slab, a contradiction.
 Each ordinary shift removes from the survivors all heights with that
 predecessor in the **original** indicator. Exactly the minimum remains.
 The solver performs all `r²` shifts, or none after a thin certificate.
-The diagnostic replay can also stop once `Σ n(n−1)` over surviving multiplicities is zero. With one hidden coordinate, subtracting the shifted
+With one hidden coordinate, subtracting the shifted
 intersection retains the first integer in each interval without a
 matching product. With no visible coordinates, a nonzero bounded count
 gives the single empty key.
 
 Start with `b₀,b₁ ≤ d`. At rank `r ≥ 2`, at most `r²` products each add
-at most `bᵣ₋₁` factors per term, giving `bᵣ ≤ (1+r²)bᵣ₋₁`. A diagnostic
-square uses at most `2bᵣ` variables and never feeds back into the series.
+at most `bᵣ₋₁` factors per term, giving `bᵣ ≤ (1+r²)bᵣ₋₁`.
 All auxiliary dimensions are therefore bounded in terms of `d` alone.
 
 Each kernel maps polynomial-size data to polynomial-size data. In particular,
@@ -302,5 +301,4 @@ the reference path, including output size.
 algorithm above. Machine indices, allocation sizes and work counters are
 finite. A deadline or exhausted budget can prevent an answer. The bound
 does not extend to ordinary solver dispatch or to heuristic switches between
-representations. See the [measurements](../counting.md#two-routes-for-projections)
-for observed results.
+representations.

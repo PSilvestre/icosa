@@ -1,5 +1,4 @@
 //! Aggregate over coordinates while keeping parameter guards separate.
-mod quasipolynomial;
 use super::space::OUTPUT;
 use super::{Pieces, Relation, Set, Side, Space, Union, bind, scan};
 use crate::name::Var;
@@ -7,7 +6,6 @@ use crate::solver::Test;
 pub use crate::solver::count::Polynomial;
 use crate::{Affine, Error, Int, LimitReason, Name, Result, Values, invalid, solver::Formula};
 use num_traits::Signed;
-pub use quasipolynomial::{QuasiFold, QuasiPolynomial};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Set {
@@ -114,7 +112,7 @@ impl Set {
 /// The value is zero outside all of the guards.
 #[derive(Clone, Debug)]
 pub struct PiecewisePolynomial {
-    parameters: Vec<Name>,
+    pub(super) parameters: Vec<Name>,
     pieces: Vec<(Set, Polynomial)>,
     // Keep evidence of uncovered points for maxima of negative moments.
     has_zero_region: bool,
@@ -126,35 +124,37 @@ fn context(guard: Formula, parameters: &[Name]) -> Set {
     Union(Pieces::from([(Space::SCALAR, guard)]), parameters.to_vec())
 }
 
-// In a single conjunction the pure parameter guard holds throughout
-// every contributing region. If every other occurrence relaxes the
-// constraints in the same direction, the fibers are nested there.
+// The clauses share their pure parameter guard, which then holds throughout every contributing
+// region. If every other occurrence relaxes the constraints in the same direction, the fibers
+// of all clauses are nested there. Nonnegative factors make the sums nested too.
 fn nesting(domain: &Set, axes: &[usize]) -> Option<(Name, bool)> {
     let &[name] = domain.parameters() else { return None };
     let x = Var::Parameter(name);
-    if domain.0.len() != 1 {
-        return None;
-    }
-    let [row] = domain.0.values().next()?.clauses() else { return None };
-    for &i in axes {
-        let slot = Side::Input.var(i);
-        if !row.iter().any(|a| {
-            a.1 == Test::Nonnegative
-                && a.0.iter().len() == 1
-                && a.0.coefficient(slot).is_some_and(Signed::is_positive)
-                && !a.0.intercept().is_positive()
-        }) {
-            return None;
-        }
-    }
+    let mut common = None;
     let mut up = None;
-    for atom in row {
-        let Some(c) = atom.0.coefficient(x) else { continue };
-        if atom.0.iter().len() > 1 {
-            if atom.1 != Test::Nonnegative || up.is_some_and(|v| v != c.is_positive()) {
+    for row in domain.0.values().flat_map(Formula::clauses) {
+        for &i in axes {
+            let slot = Side::Input.var(i);
+            if !row.iter().any(|a| {
+                a.1 == Test::Nonnegative
+                    && a.0.terms().len() == 1
+                    && a.0.coefficient(slot).is_some_and(Signed::is_positive)
+                    && !a.0.intercept().is_positive()
+            }) {
                 return None;
             }
-            up = Some(c.is_positive());
+        }
+        let (guard, coupled): (Vec<_>, Vec<_>) =
+            row.iter().filter(|a| a.0.contains(x)).partition(|a| a.0.terms().len() == 1);
+        if *common.get_or_insert_with(|| guard.clone()) != guard {
+            return None;
+        }
+        for atom in coupled {
+            let relaxes = atom.0.coefficient(x).is_some_and(Signed::is_positive);
+            if atom.1 != Test::Nonnegative || up.is_some_and(|v| v != relaxes) {
+                return None;
+            }
+            up = Some(relaxes);
         }
     }
     up.map(|v| (name, v))

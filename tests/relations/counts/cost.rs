@@ -38,9 +38,14 @@ fn symbolic_moments_stay_cheap() -> Result<()> {
                 and (j+k)%1000005=0}",
         ),
         (
-            8192,
+            16384,
             &[0, 2],
             "[N,M]->{T[x,y,z]:x>=0 and y>=0 and z>=0 and 17*x+y+3*z<=N and 17*x+y+5*z<=M}",
+        ),
+        (
+            16384,
+            &[],
+            "[N]->{A[x,y,z]:x>=0 and y>=0 and z>=0 and 2*x+3*y+7*z<=N and x+7*y+2*z<=2*N}",
         ),
         (
             4096,
@@ -88,9 +93,20 @@ fn maxima_stay_cheap() -> Result<()> {
         (64, BLOCKS),
         (32, "[N]->{T[i,j]:0<=i and 0<=j and N<=1000000000 and 1000003*i+618031*j<=N}"),
         (32, "[N]->{T[i]:0<=i<=N and i<=42}"),
+        (64, "[N]->{T[i,j,k]:0<=i<N and 0<=j<N and 0<=k<3000000000-2*N}"),
     ] {
         let counts = text.parse::<Set>()?.cardinality()?;
         check(limit, text, |_| counts.maximum().map(drop))?;
     }
+    Ok(())
+}
+
+#[test]
+fn polynomial_terms_count_as_request_work() -> Result<()> {
+    let set: Set = "[N]->{T[x,y]:0<=x and 0<=y and 7*x+5*y<=N}".parse()?;
+    let request = Request::default();
+    let sum = request.run(|| set.moment(&[0, 0, 1, 1]))?;
+    let terms: usize = sum.pieces().map(|(_, p)| p.terms().count()).sum();
+    assert!(32 * request.count(Work::Traversal) >= terms, "{terms} terms");
     Ok(())
 }

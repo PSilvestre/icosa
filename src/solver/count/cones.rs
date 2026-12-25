@@ -21,7 +21,7 @@ fn bernoulli(a: &Polynomial, n: usize) -> Result<Vec<Polynomial>> {
         power = power.product(a)?.scaled(&Rational::new(Int::one(), k.into()));
         let mut term = power.clone();
         for (i, p) in result.iter().enumerate() {
-            term = term.add(p.clone().scaled(&Rational::new(-Int::one(), factorial(k + 1 - i))));
+            term = term.add(p.clone().scaled(&Rational::new(-Int::one(), factorial(k + 1 - i))))?;
         }
         result.push(term);
     }
@@ -82,7 +82,7 @@ impl Vertex {
         for (i, (x, y)) in first.iter().zip(second.iter().rev()).enumerate() {
             let coefficient_t = coefficient(&left, &right, degree, i, py);
             if !coefficient_t.is_zero() {
-                out = out.add(x.product(y)?.scaled(&coefficient_t));
+                out = out.add(x.product(y)?.scaled(&coefficient_t))?;
             }
         }
         Ok(out.scaled(&Rational::from_integer(det * factorial(px) * factorial(py))))
@@ -110,7 +110,7 @@ fn wedge(cut: &Factor, line: &Factor, x: Var, powers: (usize, usize)) -> Result<
         let quotient = (&numerator + (&denominator >> 1usize)).div_floor(&denominator);
         let remainder = numerator - &quotient * &denominator;
         let w = (&v.0 + &quotient * &u.0, &v.1 + quotient * &u.1);
-        sum = sum.add(vertex.cone(&u, &w, powers.0, powers.1)?);
+        sum = sum.add(vertex.cone(&u, &w, powers.0, powers.1)?)?;
         v = if remainder.is_negative() { (-u.0, -u.1) } else { u };
         u = w;
         (numerator, denominator) = (denominator, remainder.abs());
@@ -130,9 +130,10 @@ fn trapezoid(x: Var, floor: &Factor, cuts: [&Factor; 2], p: usize, q: usize) -> 
             [(cuts[0], &zero, 1), (cuts[0], &top, -1), (cuts[1], &zero, -1), (cuts[1], &top, 1)]
         {
             let poly = wedge(cut, line, x, (p, j))?;
-            term = term.add(if sign > 0 { poly } else { poly.negate() });
+            term = term.add(if sign > 0 { poly } else { poly.negate() })?;
         }
-        sum = sum.add(term.scaled(&Rational::new(factorial(q), factorial(j) * factorial(q - j))));
+        sum =
+            sum.add(term.scaled(&Rational::new(factorial(q), factorial(j) * factorial(q - j))))?;
     }
     Ok(sum)
 }
@@ -168,7 +169,7 @@ pub(super) fn sum_floors(
         let p = args.len() - rest.len() - q;
         check_size(p + q + 2, p + q + 2)?;
         let value = trapezoid(x, floor, [lo, &end], p, q)?;
-        sum = sum.add(Polynomial::monomial(rest, c.clone()).product(&value)?);
+        sum = sum.add(Polynomial::monomial(rest, c.clone()).product(&value)?)?;
     }
-    Ok(sum.add(plain.integrate(x, &Affine::default(), &Int::one(), lo, hi)?))
+    sum.add(plain.integrate(x, &Affine::default(), &Int::one(), lo, hi)?)
 }

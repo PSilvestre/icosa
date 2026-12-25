@@ -1,10 +1,15 @@
 //! Differences of witnesses with fixed visible coordinates and parameters.
-use super::super::section;
-use super::{Affine, Atom, Clause, Formula, Result, Terms, Var, region, series, width};
+use super::super::congruences;
+use super::{
+    Affine, Atom, Clause, Result, Var, region, series,
+    support::{Terms, merge},
+    width,
+};
 use crate::solver::Test;
-use crate::{Int, Matrix, Polyhedron, Work, matrix::negate, runtime};
+use crate::{Int, Matrix, Polyhedron, matrix::negate, runtime};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
+use std::collections::BTreeMap;
 
 pub(super) fn select(row: &Clause, axes: &[Var]) -> Result<Option<Terms>> {
     let mut fixed = Vec::new();
@@ -25,7 +30,7 @@ pub(super) fn select(row: &Clause, axes: &[Var]) -> Result<Option<Terms>> {
     let start = m + slacks.len();
     let coordinates =
         slacks.iter().copied().cloned().chain(axes.iter().copied().map(Affine::variable));
-    let Some(basis) = section::basis(fixed, axes, coordinates)? else { return Ok(None) };
+    let Some(basis) = congruences::basis(fixed, axes, coordinates)? else { return Ok(None) };
     let cells = 3 * (start + axes.len()).pow(2);
     let mut workspace = runtime::Workspace::for_model(cells)?;
     workspace.resize(cells)?;
@@ -235,22 +240,6 @@ fn orient(moves: &mut Matrix, slacks: &mut [&Affine]) -> Result<()> {
     Ok(())
 }
 
-// Each term has one witness per point of its support. Separate every
-// product before lifting the locals, since simplification can drop an
-// entire group of witnesses from a conjunction.
-fn union(sum: &mut Terms, part: Terms) -> Result<()> {
-    let mut delta = Vec::new();
-    for (left, c) in sum.iter() {
-        for (right, d) in &part {
-            runtime::charge_many(Work::Region, left.0.len() * right.0.len())?;
-            delta.extend(left.and(right)?.0.into_iter().map(|row| (Formula(vec![row]), -c * d)));
-        }
-    }
-    sum.extend(delta);
-    sum.extend(part);
-    Ok(())
-}
-
 fn layers(row: &Clause, slacks: &[&Affine], moves: &Matrix, try_boxes: bool) -> Result<Terms> {
     let mut basis = moves.clone();
     basis.reduce_basis()?;
@@ -274,7 +263,7 @@ fn layers(row: &Clause, slacks: &[&Affine], moves: &Matrix, try_boxes: bool) -> 
             let i = v.iter().position(|v| !v.is_zero()).unwrap();
             part.extend(Atom::remainder_bounds(slacks[i].clone(), v[i].abs()));
         }
-        return Ok(vec![(Formula::all(part), Int::one())]);
+        return Ok(crate::solver::simplify(part).map(|row| (row, Int::ONE)).into_iter().collect());
     }
     let mut result = Vec::new();
     let rank = moves.shape().0;
@@ -298,7 +287,7 @@ fn layers(row: &Clause, slacks: &[&Affine], moves: &Matrix, try_boxes: bool) -> 
         // A cap of width r² contains a homothetic copy with minimum
         // width r². John's ellipsoid and Euclidean transference ensure
         // a lattice point there. A thinner fiber uses every layer.
-        let mut sum = Vec::new();
+        let mut sum = BTreeMap::new();
         for i in 0..=rank * rank {
             region()?;
             if span.value().is_some_and(|v| v < &(d * i)) {
@@ -308,8 +297,7 @@ fn layers(row: &Clause, slacks: &[&Affine], moves: &Matrix, try_boxes: bool) -> 
             let offset = layer.height.clone() - Affine::constant(&layer.step * i);
             section.extend(Atom::remainder_bounds(offset, layer.step.clone()));
             let Some(section) = crate::solver::simplify(section) else { continue };
-            let part = project(&section, slacks, &next)?;
-            union(&mut sum, part)?;
+            merge(&mut sum, project(&section, slacks, &next)?)?;
         }
         result.extend(sum);
     }

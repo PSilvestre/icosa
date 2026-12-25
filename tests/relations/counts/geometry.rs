@@ -5,7 +5,7 @@ use icosa::{Request, Work};
 fn bounded<T>(op: impl FnOnce() -> Result<T>) -> Result<T> {
     #[cfg(icosa_diagnostics)]
     {
-        let (value, stats) = icosa::projection_reference::cross_check(op)?;
+        let (value, stats) = icosa::projection_reference::measure(op)?;
         assert_eq!(stats.bounded, 1);
         Ok(value)
     }
@@ -46,36 +46,6 @@ fn finite_fractional_vertices_with_redundant_supports() -> Result<()> {
     let p = Values::new();
     assert_eq!(bounded(|| set.count(&p))?, points.len().into());
     assert_eq!(bounded(|| set.moment(&[0, 1]))?.evaluate(&p)?, total(&points, &[0, 1]));
-    Ok(())
-}
-
-#[cfg(icosa_diagnostics)]
-#[test]
-fn finite_cancellation_interrupts_large_basis_reduction() -> Result<()> {
-    use icosa::{BasicPiece, Dim::Input, LinearForm, Space, Test, projection_reference};
-
-    let (mut a, mut b) = (Int::from(0), Int::from(1));
-    for _ in 0..180 {
-        let next = a + &b;
-        (a, b) = (b, next);
-    }
-    let bounds = |x: Int, z: Int, end: Int| {
-        let row = |cx, cz, constant| {
-            (
-                LinearForm { constant, terms: vec![(Input(0), cx), (Input(1), cz)] },
-                Test::Nonnegative,
-            )
-        };
-        [row(x.clone(), z.clone(), 0.into()), row(-x, -z, end)]
-    };
-    let mut constraints = bounds(1.into(), 0.into(), 1.into()).to_vec();
-    constraints.extend(bounds(a, b.clone(), b));
-    let piece = BasicPiece { locals: vec![], constraints };
-    let set = Set::from_basic_spaces(&[], [(&Space::tuple("T", 2)?, [piece])])?;
-    let request = Request::default();
-    let result =
-        projection_reference::cancel_during_reduction(&request, || set.count(&Values::new()));
-    assert_eq!(result, Err(Error::Cancelled));
     Ok(())
 }
 

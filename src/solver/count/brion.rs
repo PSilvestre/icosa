@@ -112,15 +112,16 @@ fn vertices(
     let cones = cones.iter().map(|(cone, sign)| (cone, sign));
     for (powers, weight) in moments {
         lattice::specialize(n, &cones, powers, |(index, ceil), _, rays, coeffs| {
-            let h = ceil.iter().cloned().zip(rays).fold(Polynomial::default(), |s, (p, c)| {
-                s.add(p.scaled(&Rational::from_integer(c)))
-            });
+            let mut h = Polynomial::default();
+            for (p, c) in ceil.iter().cloned().zip(rays) {
+                h = h.add(p.scaled(&Rational::from_integer(c)))?;
+            }
             let mut p = Polynomial::default();
             for c in coeffs {
-                p = p.product(&h)?.add(weight.clone().scaled(&c));
+                p = p.product(&h)?.add(weight.clone().scaled(&c))?;
             }
             let result = &mut out[*index].1;
-            *result = std::mem::take(result).add(p);
+            *result = std::mem::take(result).add(p)?;
             Ok(())
         })?;
     }

@@ -664,3 +664,94 @@ fn mixed_moment_of_two_independent_floors_sharing_an_axis() -> Result<()> {
     assert_eq!(both.evaluate(&parameter(n))?, expected.into());
     Ok(())
 }
+
+#[test]
+fn coefficients_that_need_many_slices_match_enumeration() -> Result<()> {
+    for c in [6_i64, 7, 8, 10] {
+        let set = format!(
+            "[N]->{{A[x,y,z]:x>=0 and y>=0 and z>=0 and 2*x+3*y+{c}*z<=N and x+{c}*y+2*z<=2*N}}"
+        )
+        .parse()?;
+        check_moments(&set, &[&[], &[0, 2]], [-1, 0, 1, 7, 20, 41].map(|n| [("N", n)]), |[n]| {
+            grid([0..=n / 2, 0..=n / 3, 0..=n / c], |[x, y, z]| {
+                2 * x + 3 * y + c * z <= n && x + c * y + 2 * z <= 2 * n
+            })
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_shared_residue_keeps_one_polynomial_per_class() -> Result<()> {
+    let set = "[N]->{T[x,y,z]:-4<=x<=4 and -4<=y<=4 and -4<=z<N
+        and exists(e:0<=e<=1 and (x+2*y+z+e+N)%3=0)}"
+        .parse()?;
+    check_moments(&set, &[&[], &[0, 2]], (-6..=12).map(|n| [("N", n)]), |[n]| {
+        grid([-4..=4, -4..=4, -4..=n - 1], |[x, y, z]| {
+            (0..=1).any(|e| (x + 2 * y + z + e + n).rem_euclid(3) == 0)
+        })
+    })
+}
+
+#[test]
+fn long_ranges_have_exact_polynomial_maxima() -> Result<()> {
+    check_maxima([
+        ("[N]->{T[i,j,k]:0<=i<N and 0<=j<N and 0<=k<3000-2*N}", &[], Ok(1_000_000_000)),
+        (
+            "[N]->{T[i,j,k]:0<=i<N and 0<=j<N and 0<=k<3000000000-2*N}",
+            &[],
+            Ok(1_000_000_000_000_000_000_000_000_000),
+        ),
+    ])
+}
+
+#[test]
+fn maxima_of_polynomials_with_several_peaks_match_enumeration() -> Result<()> {
+    for guard in ["N>=0", "N>=0 and N%7=3", "N>=130 and N%11=5"] {
+        let set = format!("[N]->{{T[N-100,2*N-610,i]:0<=i<500-N and {guard}}}");
+        let allowed = |n: i64| match guard {
+            "N>=0" => true,
+            "N>=0 and N%7=3" => n % 7 == 3,
+            _ => n >= 130 && n % 11 == 5,
+        };
+        for axes in [&[0_usize, 1][..], &[1], &[0, 0, 1], &[0, 1, 1, 1]] {
+            let value = |n: i64| -> i128 {
+                let point = [n - 100, 2 * n - 610].map(i128::from);
+                axes.iter().map(|&i| point[i]).product::<i128>() * i128::from(500 - n)
+            };
+            let best = (0..500).filter(|&n| allowed(n)).map(value).max().unwrap();
+            check_maxima([(&set, axes, Ok(best.max(0)))])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_cubic_maxima_enumerate_only_short_ranges() -> Result<()> {
+    let set = |bound: i64| {
+        let guard = format!("0<=M and 0<=N and M+N<={bound}");
+        format!("[M,N]->{{A[M,N]:{guard}; B[M,1]:{guard}}}")
+    };
+    let best = grid([0..=12, 0..=12], |[m, n]| m + n <= 12)
+        .iter()
+        .map(|[m, n]| i128::from(m.pow(3) * (n.pow(3) + 1)))
+        .max()
+        .unwrap();
+    let unsupported = Err(Error::Unsupported("multivariate polynomial growth"));
+    check_maxima([
+        (&set(12), &[0, 0, 0, 1, 1, 1], Ok(best)),
+        (&set(1_000_000_000), &[0, 0, 0, 1, 1, 1], unsupported),
+    ])
+}
+
+#[test]
+fn nested_fibers_of_several_spaces_peak_at_one_endpoint() -> Result<()> {
+    let guard = "0<=i and 0<=j and N<=1000000000";
+    let count = card(&format!(
+        "[N]->{{A[i,j]:{guard} and 1000003*i+618031*j<=N; B[i,j]:{guard} and 100003*i+61813*j<=N;
+            C[i,j]:{guard} and i<=7 and j<=N}}"
+    ))?;
+    let last = count.evaluate(&parameter(1_000_000_000))?;
+    assert_eq!(with_budget(4096, || count.maximum())?, Some(last));
+    Ok(())
+}

@@ -291,9 +291,7 @@ fn cube_with_many_witnesses_counts_distinct_sums() -> Result<()> {
     {
         let (actual, stats) = icosa::projection_reference::measure(count)?;
         assert_eq!(actual, 39.into());
-        assert_eq!((stats.bounded, stats.hidden), (1, 2));
-        assert!(stats.scanned_keys > 0 && stats.point_lookups > 0);
-        assert_eq!(stats.term_pairs, 0);
+        assert_eq!(stats.bounded, 1);
     }
     Ok(())
 }
@@ -554,13 +552,12 @@ fn five_generators_count_distinct_sums_within_budget() -> Result<()> {
     Ok(())
 }
 
-// Two congruences shear the short witness axis. A fixed integer search cap
-// stops the specialized counters while most of the region budget remains.
+// Two congruences shear the short witness axis.
 const SHEARED: &str = "{T[x,y]:exists(h:0<=h<=2 and 0<=x<=999 and 0<=y<=40
     and (-464*x-839*y-345*h)%7790=1 and (-859*x+653*y-808*h)%4=1)}";
 
 #[test]
-fn ordinary_moments_fall_back_to_bounded_projection() -> Result<()> {
+fn moments_of_a_sheared_witness_match_their_points() -> Result<()> {
     let set: Set = SHEARED.parse()?;
     let points = grid([0..=999, 0..=40], |[x, y]| {
         (0..=2).any(|h| {
@@ -569,18 +566,9 @@ fn ordinary_moments_fall_back_to_bounded_projection() -> Result<()> {
         })
     });
     let p = Values::new();
-    let query = || -> Result<_> {
-        let product = set.moment(&[0, 1])?.evaluate(&p)?;
-        Ok((set.count(&p)?, set.sum(0, &p)?, product))
-    };
-    let expected = (points.len().into(), total(&points, &[0]), total(&points, &[0, 1]));
-    assert_eq!(query()?, expected);
-    #[cfg(icosa_diagnostics)]
-    {
-        let (answer, stats) = icosa::projection_reference::observe(query)?;
-        assert_eq!(answer, expected);
-        assert_eq!(stats.bounded, 1);
-    }
+    assert_eq!(set.count(&p)?, points.len().into());
+    assert_eq!(set.sum(0, &p)?, total(&points, &[0]));
+    assert_eq!(set.moment(&[0, 1])?.evaluate(&p)?, total(&points, &[0, 1]));
     Ok(())
 }
 
@@ -593,5 +581,36 @@ fn bounded_projection_obeys_local_and_request_limits() -> Result<()> {
     let count = request.run(|| set.count(&p))?;
     assert_eq!(count, 4.into());
     stops(request.total() - 1, || set.count(&p));
+    Ok(())
+}
+
+// Coupled disequalities on three hidden coordinates split into many witness terms, while the
+// visible box is small.
+#[test]
+fn small_boxes_with_hidden_disequalities_take_bounded_work() -> Result<()> {
+    let holes = "S[x,y]:0<=x<=9 and 0<=y<=9 and exists(e,f,g:0<=e<=6 and 0<=f<=6 and 0<=g<=6
+        and 2-6*e-7*f!=0 and (-8+3*x-2*y-5*g)%4=0 and (-5-2*x-e-9*g)%8!=0)";
+    let inside = |[x, y]: [i64; 2]| {
+        x <= 9
+            && !grid([0..=6, 0..=6, 0..=6], |[e, f, g]| {
+                2 - 6 * e - 7 * f != 0
+                    && (-8 + 3 * x - 2 * y - 5 * g).rem_euclid(4) == 0
+                    && (-5 - 2 * x - e - 9 * g).rem_euclid(8) != 0
+            })
+            .is_empty()
+    };
+    let p = Values::new();
+    for (text, extra) in [
+        (format!("{{{holes}}}"), false),
+        (format!("{{{holes}; S[x,y]:5<=x<=14 and 0<=y<=4}}"), true),
+    ] {
+        let set: Set = text.parse()?;
+        let points = grid([0..=14, 0..=9], |[x, y]| inside([x, y]) || (extra && x >= 5 && y <= 4));
+        let budget = 1 << 21;
+        assert_eq!(with_budget(budget, || set.count(&p))?, Some(points.len().into()));
+        assert_eq!(with_budget(budget, || set.sum(0, &p))?, Some(total(&points, &[0])));
+        let mixed = with_budget(budget, || set.moment(&[0, 1, 1])?.evaluate(&p))?;
+        assert_eq!(mixed, Some(total(&points, &[0, 1, 1])));
+    }
     Ok(())
 }

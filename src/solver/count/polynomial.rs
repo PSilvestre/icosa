@@ -1,6 +1,7 @@
 //! Sparse rational polynomials in integer floor expressions.
 use super::{Affine, Int, Result};
 use crate::name::{Assignment, Values, Var};
+use crate::runtime::Traversal;
 use crate::{Rational, polyhedron::lattice::add_term, solver::check_size};
 use num_integer::Integer;
 use num_traits::{One, Zero};
@@ -62,19 +63,26 @@ impl Polynomial {
         }
     }
 
-    fn into_terms(self) -> Terms {
-        match self.0 {
-            Form::Sparse(terms) => terms,
-            Form::Product(_) => self.sparse().clone(),
+    /// The terms, after the request pays for a product that has not been multiplied out.
+    pub(super) fn expand(&self) -> Result<&Terms> {
+        if let Form::Product(p) = &self.0
+            && p.expanded.get().is_none()
+        {
+            let mut visits = Traversal::default();
+            let mut size = 1usize;
+            for f in &p.factors {
+                size = size.saturating_mul(f.expand()?.len());
+                visits.add(size)?;
+            }
         }
+        Ok(self.sparse())
     }
 
-    fn sparse_mut(&mut self) -> &mut Terms {
-        if let Form::Product(_) = self.0 {
-            self.0 = Form::Sparse(self.sparse().clone());
+    fn into_terms(self) -> Result<Terms> {
+        match self.0 {
+            Form::Sparse(terms) => Ok(terms),
+            Form::Product(_) => self.expand().cloned(),
         }
-        let Form::Sparse(terms) = &mut self.0 else { unreachable!() };
-        terms
     }
 
     // Only completed sums are kept factored. Reserve the expansion bound
@@ -88,7 +96,7 @@ impl Polynomial {
         }
         let mut size = 1;
         for f in &factors {
-            let n = f.sparse().len();
+            let n = f.expand()?.len();
             if check_size(size, n).is_err() {
                 return factors.iter().try_fold(Self::weight(&[]), |a, b| a.product(b));
             }
@@ -202,36 +210,61 @@ impl Polynomial {
         if c.is_zero() {
             return;
         }
+        let Form::Sparse(terms) = &mut self.0 else {
+            unreachable!("a completed product gains no term")
+        };
         factors.sort_unstable();
-        add_term(self.sparse_mut(), factors, c);
+        add_term(terms, factors, c);
     }
 
-    pub(crate) fn add(mut self, rhs: Self) -> Self {
+    pub(super) fn add(self, rhs: Self) -> Result<Self> {
         if self.empty() {
-            return rhs;
+            return Ok(rhs);
         }
-        for (term, c) in rhs.into_terms() {
-            self.insert(term, c);
+        if rhs.empty() {
+            return Ok(self);
         }
-        self
+        let (mut terms, rhs) = (self.into_terms()?, rhs.into_terms()?);
+        Traversal::default().add(rhs.len())?;
+        for (factors, c) in rhs {
+            add_term(&mut terms, factors, c);
+        }
+        Ok(Self(Form::Sparse(terms)))
     }
 
     pub(super) fn negate(self) -> Self {
         self.scaled(&-Rational::one())
     }
 
-    pub(super) fn scaled(mut self, factor: &Rational) -> Self {
+    pub(super) fn scaled(self, factor: &Rational) -> Self {
         if factor.is_zero() {
             return Self::default();
         }
-        for c in self.sparse_mut().values_mut() {
-            *c *= factor;
-        }
-        self
+        Self(match self.0 {
+            Form::Sparse(mut terms) => {
+                for c in terms.values_mut() {
+                    *c *= factor;
+                }
+                Form::Sparse(terms)
+            }
+            // One factor takes the scale, so the product stays factored.
+            Form::Product(p) => {
+                let mut factors = p.factors.clone();
+                factors[0] = std::mem::take(&mut factors[0]).scaled(factor);
+                Form::Product(Arc::new(Product { factors, expanded: OnceLock::new() }))
+            }
+        })
     }
 
     pub(super) fn product(&self, rhs: &Self) -> Result<Self> {
-        check_size(self.sparse().len(), rhs.sparse().len())?;
+        self.times(rhs, &mut Traversal::default())
+    }
+
+    // Small products add up over a long sum, so the caller can carry the visits.
+    fn times(&self, rhs: &Self, visits: &mut Traversal) -> Result<Self> {
+        let (a, b) = (self.expand()?.len(), rhs.expand()?.len());
+        check_size(a, b)?;
+        visits.add(a * b)?;
         Ok(self.multiply(rhs))
     }
 
@@ -270,17 +303,22 @@ impl Polynomial {
     }
 
     pub(super) fn substitute(&self, x: Var, v: &Affine, scale: &Int) -> Result<Self> {
-        let mut out = Self::default();
-        for (c, factors) in self.terms() {
+        let mut out = Terms::new();
+        let mut visits = Traversal::default();
+        for (factors, c) in self.expand()? {
             let mut term = Self::monomial(vec![], c.clone());
             for (f, d) in factors {
                 let (a, b) = f.split(x);
-                term =
-                    term.product(&Self::floor(b * scale.clone() + v.clone() * a, &(d * scale)))?;
+                let value = Self::floor(b * scale.clone() + v.clone() * a, &(d * scale));
+                term = term.times(&value, &mut visits)?;
             }
-            out = out.add(term);
+            let term = term.into_terms()?;
+            visits.add(term.len())?;
+            for (factors, c) in term {
+                add_term(&mut out, factors, c);
+            }
         }
-        Ok(out)
+        Ok(Self(Form::Sparse(out)))
     }
 
     fn choose(self, bound: &Factor, k: usize) -> Result<Self> {
@@ -315,10 +353,10 @@ impl Polynomial {
         for k in 1..=degree + 1 {
             lower = lower.choose(&before, k)?;
             upper = upper.choose(hi, k)?;
-            let range = upper.clone().add(lower.clone().negate());
-            result = result.add(range.product(&diff[0])?);
+            let range = upper.clone().add(lower.clone().negate())?;
+            result = result.add(range.product(&diff[0])?)?;
             for i in 0..diff.len() - 1 {
-                diff[i] = diff[i + 1].clone().add(std::mem::take(&mut diff[i]).negate());
+                diff[i] = diff[i + 1].clone().add(std::mem::take(&mut diff[i]).negate())?;
             }
             diff.pop();
         }

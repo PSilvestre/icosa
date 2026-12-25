@@ -40,6 +40,10 @@ pub(super) fn fixed_axis(f: &Formula, x: Var) -> Result<Formula> {
 }
 
 impl AxisBounds {
+    pub(super) fn from_parts(domain: Set, lower: Piecewise, upper: Piecewise) -> Self {
+        Self { domain, lower, upper }
+    }
+
     /// Fibers with at least one point, including fibers with infinite bounds.
     pub fn domain(&self) -> &Set {
         &self.domain

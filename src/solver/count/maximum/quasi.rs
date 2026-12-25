@@ -1,5 +1,5 @@
 //! Optimize or threshold a sum of floors without separating correlated quotients.
-use super::{Affine, Error, Formula, Int, Polynomial, Result, region};
+use super::super::{Affine, Error, Formula, Int, Polynomial, Result, region};
 use crate::name::Var;
 use crate::solver::{Atom, check_size, next_index, temporary_index};
 use num_integer::Integer;
@@ -66,7 +66,7 @@ struct Branches {
 }
 
 pub(super) fn feasible<T>(value: Option<T>) -> Result<T> {
-    value.ok_or_else(|| crate::invalid("empty polynomial chamber"))
+    value.ok_or(Error::Internal("empty polynomial chamber"))
 }
 
 impl Polynomial {

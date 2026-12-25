@@ -269,9 +269,9 @@ fn explicit_pieces_give_every_output_on_the_entire_domain() -> Result<()> {
 #[test]
 fn overlapping_guards_must_agree() -> Result<()> {
     let agree = "{ S[i] -> T[floor(i/2)] : -3 <= i <= 2; S[i] -> T[floor(i/2)] : i < 0 }";
-    assert!(Piecewise::new(agree.parse()?).is_ok());
+    assert!(agree.parse::<Relation>()?.is_single_valued()?);
     let clash = "{ S[i] -> T[floor(i/2)] : -3 <= i <= 2; S[i] -> T[i] : i < 0 }";
-    assert!(matches!(Piecewise::new(clash.parse()?), Err(Error::Invalid(_))));
+    assert!(!clash.parse::<Relation>()?.is_single_valued()?);
     Ok(())
 }
 
@@ -529,5 +529,15 @@ fn unbounded_second_axis_after_a_periodic_maximum() -> Result<()> {
         .parse()?;
     assert!(matches!(map.lex_max(), Err(Error::Unbounded)));
     assert!(map.last()?.is_empty()?);
+    Ok(())
+}
+
+#[test]
+fn an_affine_hull_needs_no_solver_workspace() -> Result<()> {
+    let set: Set = "{A[i,j]:i=j and 0<=i<=9}".parse()?;
+    let request = Request::default().with_workspace_limit(0);
+    let hull = request.run(|| set.affine_hull())?;
+    assert!(hull.is_equal(&"{A[i,j]:i=j}".parse()?)?);
+    assert_eq!(request.peak_workspace_bytes(), 0);
     Ok(())
 }

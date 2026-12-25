@@ -18,56 +18,66 @@ For the calls see [counts and bounds](algebra.md#counts-and-bounds).
 | Projection with hidden coordinates | One representative per visible point. Cost grows with the coefficients and the number of hidden coordinates. |
 | High dimension or many vertices | Cone decomposition. Work grows quickly with the dimension and the degree. |
 
-The size of the numbers rarely matters. The shape of the constraints does.
-Some paths scan a short coordinate directly. Without a limit, a hard query
-can run for a very long time, so set a [`Request`](configuration.md#work-and-time-limits)
-for inputs you do not control.
+The size of a bound rarely matters. Coefficients matter when three or more
+coordinates are coupled, because they set the periods of the floors and the
+depth of the cone decomposition. The degree of a moment and the number of
+coordinates matter most.
+
+Without a limit, a hard query can run for a very long time, so set a
+[`Request`](configuration.md#work-and-time-limits) for inputs you do not
+control. Request work includes the terms of the polynomials.
 
 An error says whether the request ran out (`RequestWork`) or a fixed internal
-limit was reached, such as `CountingResidues`. Neither gives a partial count.
+limit was reached, such as `PresburgerExpansion`. Neither gives a partial count.
 
 ## How it works
 
-1. **Simplify.** Substitute equalities, reduce the lattice of the congruences
-   and split coordinates that do not interact. Independent sums multiply.
-2. **Make clauses disjoint.** Subtract earlier clauses from later ones. If
-   every point lies in a consecutive run of clauses, subtracting only the
-   previous clause is enough. The proof of that run is a sufficient test, so
-   some unions that qualify still take the general path.
-3. **Remove duplicates.** A projected point can have many hidden witnesses.
+1. **Remove duplicates.** A projected point can have many hidden witnesses.
    When all clauses define the same floors in the same order, each point has
    one extension. Icosa counts the union in that larger space and keeps each
    clause’s guards. When witnesses can differ, Icosa combines the projected
    supports by inclusion and exclusion. For each term it keeps one witness,
    such as the end of an interval or the lexicographically least witness in
-   slack coordinates. If it finds no such description, a count without
-   parameters scans the visible coordinates. With parameters it first writes
-   every witness as a floor.
+   slack coordinates. If it finds no such description, a sum without
+   parameters fixes the first visible coordinate at each of its values. With
+   parameters it first writes every witness as a floor.
+2. **Make clauses disjoint.** Subtract earlier clauses from later ones. If
+   every point lies in a consecutive run of clauses, subtracting only the
+   previous clause is enough. The proof of that run is a sufficient test, so
+   some unions that qualify still take the general path.
+3. **Simplify.** Substitute equalities, split coordinates that do not interact
+   and reduce the lattice of coupled congruences. Independent sums multiply.
 4. **Sum.** One coordinate at a time uses closed formulas. Floors that vary
    with it take one sum per residue class. If their period is long and no
    product holds two different ones, each floor becomes a second coordinate
    instead. This gives planar regions with two vertices for any period.
-   Planar and coupled regions use
+   Three or more coupled coordinates race this elimination against
    [signed cone decomposition](https://barvinok.sourceforge.io/barvinok.pdf#page=45),
-   as in Barvinok.
+   as in Barvinok. The first pays for periods, the second for vertices.
 
-### Two routes for projections
+### Sums without parameters
 
-For a fixed projection Icosa alternates two methods with growing allowances:
-the selection above and [finite generating functions](proofs/finite-projection.md)
-after [Barvinok and Woods](https://arxiv.org/abs/math/0211146). Total work stays
-within a constant factor of the cheaper one. See the [projection trials](benchmarks.md#projection-trials)
-to compare methods under a fixed work limit.
+A sum without parameters races up to four methods under growing allowances.
+Total work stays within a constant factor of the cheapest one.
 
-The second method has a polynomial bound for a fixed number of coordinates.
-The bound covers that algorithm. It does not cover the choice between methods,
-symbolic parameters or unbounded inputs.
+| Method | Applies to |
+|---|---|
+| Merge the intervals on each visible line | Counts with hidden coordinates and few lines |
+| The steps above | Every set |
+| [Finite generating functions](proofs/finite-projection.md), after [Barvinok and Woods](https://arxiv.org/abs/math/0211146) | One bounded clause without `!=` |
+| Scan the visible coordinates | Every bounded set. The cost grows with its box. |
+
+The generating functions have a polynomial bound for a fixed number of
+coordinates. The bound does not cover symbolic parameters or unbounded inputs.
 
 ## Maxima
 
-`maximum` compares the endpoints and the integer neighbours of stationary
-points on each region. Some coupled forms return `Unsupported`. A parameter
-value outside every piece counts as zero.
+With one parameter, `maximum` finds every turning point of the polynomial on
+each region, so its cost grows with the digits of the range. With several, it
+compares the endpoints and the integer neighbours of stationary points of
+quadratics. Other forms enumerate a parameter with fewer than 65,536 values, or
+return `Unsupported`. Growth without a bound is an `Unbounded` error. A
+parameter value outside every piece counts as zero.
 
 ## Examples with known answers
 

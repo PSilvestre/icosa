@@ -1,7 +1,7 @@
 //! Sample points outside an affine span or lattice until it encloses the input.
 use crate::algebra::{Dim, Key, LinearForm, Pieces, Set, Side, Space, Union};
 use crate::name::{Assignment, Var};
-use crate::runtime::{self, Workspace};
+use crate::runtime;
 use crate::solver::{Atom, Formula, Test};
 use crate::{Affine, Int, Matrix, Name, Result, Work, invalid};
 use num_integer::Integer;
@@ -58,9 +58,6 @@ struct Span {
 fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
     let Some(origin) = f.sample()? else { return Ok(None) };
     let n = vars.len();
-    let mut workspace = Workspace::for_model(0)?;
-    let width = n.saturating_add(1);
-    workspace.resize(width.saturating_mul(width).saturating_mul(8))?;
     let anchor: Vec<_> = vars.iter().map(|v| origin.get(v).cloned().unwrap_or_default()).collect();
     let mut basis = Matrix::zeros(0, n);
     'enlarge: loop {

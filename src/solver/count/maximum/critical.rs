@@ -1,7 +1,7 @@
 //! Reduce a polynomial maximum to lower-dimensional integer faces.
 //! For a fixed assignment of the other parameters a quadratic attains
 //! its maximum at an endpoint or next to its stationary point.
-use super::{
+use super::super::{
     Affine, Clause, Error, Formula, Int, Polynomial, Result, Test,
     polynomial::{Factor, reduced},
     region,

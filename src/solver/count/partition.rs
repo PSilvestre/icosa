@@ -13,23 +13,23 @@ fn sweep(terms: Output, x: &Affine) -> Result<(Output, bool)> {
         let Some(bounds) = guard.image_bounds(x)? else { continue };
         if let Some(hi) = bounds.max {
             let stop = events.entry(Some(hi + 1)).or_default();
-            *stop = std::mem::take(stop).add(term.clone().negate());
+            *stop = std::mem::take(stop).add(term.clone().negate())?;
         }
         let start = events.entry(bounds.min).or_default();
-        *start = std::mem::take(start).add(term);
+        *start = std::mem::take(start).add(term)?;
     }
     let mut pieces = Vec::new();
     let mut active = Polynomial::default();
     let mut has_zero = events.get(&None).is_none_or(Polynomial::empty);
     let mut changes = events.into_iter().filter(|(_, p)| !p.empty()).peekable();
     while let Some((lo, delta)) = changes.next() {
-        active = active.add(delta);
+        active = active.add(delta)?;
         if active.empty() {
             has_zero = true;
             continue;
         }
         let hi = changes.peek().and_then(|(v, _)| v.as_ref());
-        pieces.push((slab(x, lo, hi), active.clone()));
+        pieces.push((slab(x, lo, hi), active.by_residue()?.unwrap_or_else(|| active.clone())));
     }
     Ok((pieces, has_zero))
 }
@@ -123,7 +123,7 @@ fn overlay(terms: Output) -> Result<(Output, bool)> {
                 }
                 if let Some(common) = common {
                     region()?;
-                    done.push((common, p.add(value.clone())));
+                    done.push((common, p.add(value.clone())?));
                 }
             }
             pieces = next;

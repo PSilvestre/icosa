@@ -1,8 +1,8 @@
 //! Eliminate one lattice coordinate at a time, partitioning parameter
 //! space where the active lower or upper bound changes.
 use super::{
-    Affine, Clause, Error, Formula, Int, LimitReason, Output, Polynomial, Result, Test, partition,
-    polynomial::Factor, progression, region,
+    Affine, Clause, Error, Formula, Int, LimitReason, Output, Polynomial, Proof, Result, Test,
+    partition, polynomial::Factor, progression, race, region,
 };
 use crate::name::Var;
 use crate::solver::{Atom, difference, envelope::sides, implies};
@@ -10,7 +10,7 @@ use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn period(weight: &Polynomial, x: Var, stride: &Int) -> Int {
+pub(super) fn period(weight: &Polynomial, x: Var, stride: &Int) -> Int {
     weight.terms().flat_map(|(_, args)| args).fold(stride.clone(), |p, (f, d)| {
         if let Some(a) = f.coefficient(x) { p.lcm(&(d / a.gcd(d))) } else { p }
     })
@@ -38,7 +38,7 @@ struct Slice<'a> {
 
 impl Slice<'_> {
     fn process(&mut self, row: &Clause) -> Result<()> {
-        if let Some((rest, holes)) = super::exclusions(row, self.x) {
+        if let Some((rest, holes)) = super::holes(row, self.x) {
             integrate(&Formula::all(rest.clone()), self.axes, self.weight, self.out)?;
             let negative = self.weight.clone().negate();
             for hole in holes {
@@ -139,30 +139,9 @@ impl Slice<'_> {
     }
 }
 
-// Compare the largest coupled period with the number of candidate
-// bases. Planar slices already have a direct Euclidean decomposition.
-fn prefer_vertices(row: &Clause, axes: &[Var]) -> bool {
-    let n = axes.len();
-    if n < 3 || row.len() < n {
-        return false;
-    }
-    let bases =
-        (1..=n.min(row.len() - n)).fold(1usize, |v, k| v.saturating_mul(row.len() + 1 - k) / k);
-    let cost = Int::from(bases);
-    row.iter().any(|a| {
-        let mut coefficients = axes.iter().filter_map(|&x| a.0.coefficient(x));
-        if coefficients.clone().nth(1).is_none() {
-            return false;
-        }
-        if matches!(&a.1, Test::Divisible(d, _) if d > &cost) {
-            return true;
-        }
-        // A common factor rounds only the parameter offset. The period
-        // seen by the other summation axes comes from the primitive normal.
-        let gcd = coefficients.clone().fold(Int::ZERO, |g, v| g.gcd(v));
-        let threshold = &cost * gcd;
-        coefficients.any(|v| v.abs() > threshold)
-    })
+// The most vertices of a polyhedron with this many rows and coordinates.
+fn bases(rows: usize, n: usize) -> usize {
+    (1..=n.min(rows - n)).fold(1usize, |v, k| v.saturating_mul(rows + 1 - k) / k)
 }
 
 // A single-valued weight may mention otherwise independent blocks.
@@ -343,14 +322,29 @@ pub(crate) fn integrate(
     {
         return Ok(());
     }
-    if let Some((domain, value)) = super::section::reduce(row, axes, weight)? {
+    if let Some((domain, value)) = super::congruences::reduce(row, axes, weight)? {
         return integrate(&domain, axes, &value, out);
     }
-    if prefer_vertices(row, axes)
-        && let Some(moments) = super::brion::moments(axes, weight)
-    {
-        return super::brion::integrate(f, axes, &moments, out);
-    }
     let (&x, outer) = axes.split_last().expect("a counted axis");
-    Slice { x, outer, axes, weight, out }.process(row)
+    // Planar slices already have a direct Euclidean decomposition.
+    if axes.len() < 3 || row.len() < axes.len() {
+        return Slice { x, outer, axes, weight, out }.process(row);
+    }
+    let Some(moments) = super::brion::moments(axes, weight) else {
+        return Slice { x, outer, axes, weight, out }.process(row);
+    };
+    // Slices cost the product of the periods, and vertex cones the number of bases.
+    let slices = || -> Result<_> {
+        let mut terms = Vec::new();
+        Slice { x, outer, axes, weight, out: &mut terms }.process(row)?;
+        Ok(Some(terms))
+    };
+    let cones = || -> Result<_> {
+        let mut terms = Vec::new();
+        super::brion::integrate(f, axes, &moments, &mut terms)?;
+        Ok(Some(terms))
+    };
+    let allowance = bases(row.len(), axes.len()).saturating_mul(8);
+    out.append(&mut race(allowance, vec![Proof::new(1, slices), Proof::new(8, cones)])?);
+    Ok(())
 }

@@ -1,6 +1,6 @@
 //! A disjoint sum of products z^lo (1 - z^(hi-lo)) / (1 - z).
 //! An open end omits the numerator factor. All operations act on support.
-use super::{Affine, Atom, Clause, Formula, Result, Terms, region};
+use super::{Affine, Atom, Clause, Formula, Result, region, support::Terms};
 use crate::matrix::{dot, negate};
 use crate::{Int, Matrix, Optimum, Polyhedron};
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -228,7 +228,7 @@ pub(super) fn restrict(
         }
         for part in slice(term)? {
             let part = crate::solver::simplify(constraints(row, slacks, &part));
-            selected.extend(part.map(|row| (Formula(vec![row]), Int::one())));
+            selected.extend(part.map(|row| (row, Int::ONE)));
         }
     }
     Ok(Some(selected))

@@ -1,15 +1,59 @@
 //! Certified maxima of guarded integer-valued polynomials.
+mod critical;
+mod quasi;
+
 use super::products::connect;
-use super::{Affine, Error, Formula, Int, MAX_SCAN, Polynomial, Result, quasi::feasible, region};
+use super::{Affine, Error, Formula, Int, MAX_SCAN, Polynomial, Result, region};
 use crate::name::{Assignment, Var};
+use crate::runtime::Traversal;
 use crate::solver::{Atom, Bounds, Clause, components, next_index, temporary_index};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
+use quasi::feasible;
 use std::collections::{BTreeMap, BTreeSet};
 
 // The integers from zero to below the limit.
 fn below(limit: &Int) -> impl Iterator<Item = Int> {
     (0usize..).map(Int::from).take_while(move |i| i < limit)
+}
+
+// The arguments in 1..=last where the test h > 0 changes, for h(k) = Σ h[j]·C(k, j).
+// The changes for its forward difference split 0..=last into monotone runs of h.
+fn turns(h: &[Int], last: &Int, visits: &mut Traversal) -> Result<Vec<Int>> {
+    if h.len() < 2 || !last.is_positive() {
+        return Ok(Vec::new());
+    }
+    let mut ends = turns(&h[1..], &(last - 1), visits)?;
+    ends.push(last.clone());
+    let mut positive = |k: &Int| -> Result<bool> {
+        visits.add(h.len())?;
+        let (mut sum, mut binomial) = (h[0].clone(), Int::one());
+        for (j, c) in h.iter().enumerate().skip(1) {
+            binomial = binomial * (k + 1 - j) / j;
+            sum += c * &binomial;
+        }
+        Ok(sum.is_positive())
+    };
+    let mut start = Int::ZERO;
+    let mut sign = positive(&start)?;
+    let mut cuts = Vec::new();
+    for end in ends {
+        if positive(&end)? != sign {
+            let (mut before, mut after) = (start, end.clone());
+            while &after - &before > Int::one() {
+                let middle = (&before + &after).div_floor(&Int::from(2));
+                if positive(&middle)? == sign {
+                    before = middle;
+                } else {
+                    after = middle;
+                }
+            }
+            cuts.push(after);
+            sign = !sign;
+        }
+        start = end;
+    }
+    Ok(cuts)
 }
 
 impl Polynomial {
@@ -40,7 +84,7 @@ impl Polynomial {
                 }
                 product = product.product(&Self::floor(value, &Int::one()))?;
             }
-            out = out.add(product);
+            out = out.add(product)?;
         }
         Ok((out, guard.and(&Formula::all(constraints))?))
     }
@@ -79,7 +123,7 @@ impl Polynomial {
             && let Some(x) = axes.first().copied()
             && axes.len() == 1
             && let Some(test) = guard.univariate_test(x)
-            && let Some((len, lo, step)) = super::short_range(row, x)
+            && let Some((len, lo, step)) = super::fixed::short_range(row, x)
         {
             let mut best = None;
             for k in 0..len {
@@ -201,7 +245,7 @@ impl Polynomial {
         if ordinary && let Some(value) = self.critical(guard, axes, split.as_ref().map(|s| &s.0))? {
             return Ok(value);
         }
-        let Some((width, x, lo)) = split else {
+        let Some((width, x, lo)) = split.filter(|(width, ..)| *width < Int::from(MAX_SCAN)) else {
             return Err(Error::Unsupported("multivariate polynomial growth"));
         };
         let count = width + 1;
@@ -288,36 +332,42 @@ impl Polynomial {
         Ok(Some(total / scale))
     }
 
+    // Each sign change of the forward difference ends a monotone run. The greatest value lies
+    // at an end of the guard in one run, so the cost grows with the bits of the range.
     fn ordinary(&self, guard: &Formula, x: Var) -> Result<Int> {
-        let mut stack = vec![guard.clone()];
         let axis = Affine::variable(x);
+        let mut domain = guard.clone();
+        let mut bounds = feasible(domain.linear_bounds(&axis)?)?;
+        if bounds.min.is_none() || bounds.max.is_none() {
+            domain = self.truncate(guard, x, &bounds)?;
+            bounds = feasible(domain.linear_bounds(&axis)?)?;
+        }
+        let (lo, hi) = bounds.min.zip(bounds.max).expect("a truncated domain");
+        let value = |v: Int| self.evaluate_at(&Assignment::from([(x, v)]));
+        let scale = self.coefficient_scale();
+        let degree = self.terms().map(|(_, args)| args.len()).max().unwrap_or_default();
+        let mut values = (0..=degree)
+            .map(|i| -> Result<Int> { Ok((value(&lo + i)? * &scale).to_integer()) })
+            .collect::<Result<Vec<_>>>()?;
+        let mut steps = Vec::with_capacity(degree);
+        while values.len() > 1 {
+            values = values.windows(2).map(|w| &w[1] - &w[0]).collect();
+            steps.push(values[0].clone());
+        }
+        let length = hi - &lo;
+        let mut ends = vec![Int::ZERO];
+        ends.extend(turns(&steps, &(&length - 1), &mut Traversal::default())?);
+        ends.push(length);
         let mut best = None;
-        while let Some(g) = stack.pop() {
+        for run in ends.windows(2) {
             region()?;
-            let Some(bounds) = g.linear_bounds(&axis)? else {
-                continue;
-            };
-            let (Some(lo), Some(hi)) = (&bounds.min, &bounds.max) else {
-                stack.push(self.truncate(&g, x, &bounds)?);
-                continue;
-            };
-            let mut solved = false;
-            for (v, sign) in [(lo, 1), (hi, -1)] {
-                let point = Assignment::from([(x, v.clone())]);
-                let value = self.evaluate_at(&point)?.to_integer();
-                best = best.max(Some(value));
-                let shifted = self
-                    .replace(x, &(Affine::constant(v.clone()) + axis.clone() * Int::from(sign)))?;
-                let mut coefficients = shifted.terms().filter(|(_, args)| !args.is_empty());
-                if let Some((c, _)) = coefficients.next() {
-                    solved |= coefficients.all(|(other, _)| c.signum() == other.signum());
-                }
-            }
-            if !solved && lo < hi {
-                let mid = (lo + hi).div_floor(&Int::from(2));
-                let half = Formula::all([Atom::ge(Affine::constant(mid) - axis.clone())]);
-                stack.push(g.and(&half)?);
-                stack.push(g.minus(&half)?);
+            let run = Formula::all([
+                Atom::ge(axis.clone() - Affine::constant(&lo + &run[0])),
+                Atom::ge(Affine::constant(&lo + &run[1]) - axis.clone()),
+            ]);
+            let Some(reached) = domain.and(&run)?.linear_bounds(&axis)? else { continue };
+            for v in reached.min.into_iter().chain(reached.max) {
+                best = best.max(Some(value(v)?.to_integer()));
             }
         }
         feasible(best)

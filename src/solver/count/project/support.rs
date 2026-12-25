@@ -47,9 +47,31 @@ fn pieces(row: &Clause) -> Result<Vec<Clause>> {
     Ok(pieces.into_iter().filter_map(simplify).collect())
 }
 
-// The Hadamard product requires the same visible exponent and independent
-// witnesses on the two sides. Formula::and scopes those witnesses apart.
-// A union has series F + G - F ⊙ G. Cancel identical terms before counting.
+/// Signed clauses. At each point the coefficients of the clauses that hold sum to one if the
+/// point has a witness, else to zero.
+pub(super) type Terms = Vec<(Clause, Int)>;
+
+/// Add the points of `part` to those of `sum`, which has the series F + G - F ⊙ G.
+/// The Hadamard product requires the same visible exponent and independent witnesses on the
+/// two sides. `Formula::and` scopes those witnesses apart. Identical terms cancel.
+pub(super) fn merge(sum: &mut BTreeMap<Clause, Int>, part: Terms) -> Result<()> {
+    let mut delta = Vec::new();
+    for (right, d) in part {
+        let product = Formula(vec![right.clone()]);
+        for (left, c) in sum.iter() {
+            region()?;
+            let both = Formula(vec![left.clone()]).and(&product)?;
+            delta.extend(both.0.into_iter().map(|row| (row, -c * &d)));
+        }
+        delta.push((right, d));
+    }
+    for (row, c) in delta {
+        *sum.entry(row).or_default() += c;
+    }
+    sum.retain(|_, c| !c.is_zero());
+    Ok(())
+}
+
 pub(super) fn union(f: &Formula) -> Result<BTreeMap<Clause, Int>> {
     if let [row] = f.0.as_slice()
         && !row.iter().any(excluded)
@@ -60,17 +82,7 @@ pub(super) fn union(f: &Formula) -> Result<BTreeMap<Clause, Int>> {
     for row in &f.0 {
         for piece in pieces(row)? {
             region()?;
-            let right = Formula(vec![piece.clone()]);
-            let mut delta = vec![(piece, Int::ONE)];
-            for (prior, coefficient) in &sum {
-                region()?;
-                let left = Formula(vec![prior.clone()]);
-                delta.extend(left.and(&right)?.0.into_iter().map(|row| (row, -coefficient)));
-            }
-            for (term, c) in delta {
-                *sum.entry(term).or_default() += c;
-            }
-            sum.retain(|_, c| !c.is_zero());
+            merge(&mut sum, vec![(piece, Int::ONE)])?;
         }
     }
     Ok(sum)

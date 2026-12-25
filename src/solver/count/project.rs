@@ -18,13 +18,9 @@ use crate::{Error, Int, Result, Test, runtime};
 use num_traits::Signed;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-/// Signed guards. At each point the coefficients of the guards that hold sum to one if the
-/// point has a witness, else to zero.
-type Terms = Vec<(Formula, Int)>;
-
 // Two opposite bounds 0 <= r < d with |coeff(q)| = d fix one
 // quotient q. Each remaining test r != k removes one residue or none.
-fn exclusions(group: &Clause, q: Var) -> Option<Clause> {
+fn residue_holes(group: &Clause, q: Var) -> Option<Clause> {
     let mut bounds = group.iter().filter(|a| a.1 == Test::Nonnegative);
     let r = &bounds.next()?.0;
     let d = r.coefficient(q)?.abs();
@@ -62,7 +58,7 @@ pub(super) fn residues(f: &Formula) -> Option<Formula> {
         let (mut kept, groups) = local_groups(row.clone());
         for (names, group) in groups {
             if names.len() == 1
-                && let Some(holes) = exclusions(&group, *names.first()?)
+                && let Some(holes) = residue_holes(&group, *names.first()?)
             {
                 kept.extend(holes);
                 changed = true;
@@ -78,7 +74,7 @@ pub(super) fn residues(f: &Formula) -> Option<Formula> {
 // Expose one local as `axis` to the interval solver. It proves that the other
 // locals are fixed independently of this one. Tied bounds select the same endpoint,
 // so the ordinary union of the resulting clauses still has one witness.
-fn select(row: Clause, hidden: &BTreeSet<Var>, axis: Var) -> Result<Option<Terms>> {
+fn select(row: Clause, hidden: &BTreeSet<Var>, axis: Var) -> Result<Option<Vec<(Formula, Int)>>> {
     let single = |domain| Ok(Some(vec![(domain, Int::ONE)]));
     if definitions(&row, hidden.clone()).is_some() {
         return single(Formula(vec![row]));
@@ -103,7 +99,8 @@ fn select(row: Clause, hidden: &BTreeSet<Var>, axis: Var) -> Result<Option<Terms
     {
         return single(domain);
     }
-    crate::solver::optional_proof(lattice::select(row, &vars))
+    let terms = crate::solver::optional_proof(lattice::select(row, &vars))?;
+    Ok(terms.map(|t| t.into_iter().map(|(row, c)| (Formula(vec![row]), c)).collect()))
 }
 
 pub(super) struct Section {

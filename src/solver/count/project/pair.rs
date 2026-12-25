@@ -1,5 +1,5 @@
 //! Select one lattice point in each triangular fiber.
-use super::super::section;
+use super::super::congruences;
 use super::{Affine, Atom, Clause, Formula, Result, Var, region};
 use crate::Int;
 use crate::solver::Test;
@@ -31,7 +31,7 @@ pub(super) fn select(row: &Clause, x: Var, y: Var) -> Result<Option<Formula>> {
     edges.sort_by_key(|(cost, _)| cost.abs());
     let [_, (cx, left), (cy, right)] = edges;
     let m = tests.len();
-    let Some(basis) = section::basis(tests, &[x, y], [left.clone(), right.clone()])? else {
+    let Some(basis) = congruences::basis(tests, &[x, y], [left.clone(), right.clone()])? else {
         return Ok(None);
     };
     let h = &basis.matrix;
