@@ -1,6 +1,7 @@
 //! Run a checked schedule map on finite resources at one binding.
-use super::Binding;
-use super::{Focus, Metric, Observation, Prepared, Readings, Resources, TimedRun, Timeline};
+use super::{
+    Binding, Focus, Measurement, Metric, Prepared, Readings, Resources, TimedRun, Timeline,
+};
 use crate::runtime::Traversal;
 use crate::{Int, Kind, Name, Relation, Result, invalid};
 use num_traits::Signed;
@@ -10,10 +11,6 @@ impl Prepared<'_> {
     /// Check overrides against all enumerated instances.
     pub(super) fn check_tasks(&self, resources: &Resources) -> Result<()> {
         resources.validate()?;
-        let problem = self.problem;
-        if let Some(name) = resources.tasks.keys().find(|&&n| !problem.has_statement(n)) {
-            return Err(invalid(format!("task for unknown statement {name}")));
-        }
         let points: BTreeSet<_> = self.cases.iter().flat_map(|case| &case.points).collect();
         for point in &points {
             resources.task(point)?;
@@ -29,17 +26,17 @@ impl Prepared<'_> {
         &self,
         case: &Binding,
         resources: &Resources,
+        limit: usize,
         clock: &Relation,
-    ) -> Result<Observation> {
-        let mut list = clock.pairs(&case.parameters, self.model.limit)?;
-        list.sort_unstable_by(|(_, x), (_, y)| x.coordinates.cmp(&y.coordinates));
-        let (order, times): (Vec<_>, Vec<_>) = list.into_iter().unzip();
+    ) -> Result<Measurement> {
+        let (order, times) = case.execution(clock, limit)?;
         let at = case.positions(&order)?;
         let rules = self.rules.values().zip(&case.pairs);
         let required = rules.clone().filter(|(rule, _)| rule.kind() == Kind::Before);
         let edges = required.flat_map(|(_, pairs)| pairs).map(|&(a, b)| (at[a], at[b]));
         let edges: Vec<_> = edges.collect();
-        let (timeline, launches) = resources.simulate(&order, &edges, case.placed(&at))?;
+        let storage = case.storage.as_ref().map(|storage| storage.at(&at));
+        let (timeline, launches) = resources.simulate(&order, &edges, storage)?;
         let mut values = readings(&timeline, case.storage.is_some());
         for (rule, pairs) in rules {
             let (mut wait, mut gap) = (0, Int::ZERO);
@@ -63,7 +60,7 @@ impl Prepared<'_> {
             }
         }
         let execution = TimedRun { order, timeline };
-        Ok(Observation {
+        Ok(Measurement {
             values,
             execution: Some(execution),
             parameters: Some(case.parameters.clone()),
@@ -79,7 +76,7 @@ impl Prepared<'_> {
         ticks: &Int,
     ) -> Result<Focus> {
         let index = self.rules.keys().position(|&name| name == rule);
-        let index = index.ok_or_else(|| invalid("missing timed rule"))?;
+        let index = index.expect("every tier names a known rule");
         let at = case.positions(&execution.order)?;
         let timeline = &execution.timeline;
         let mut visits = Traversal::default();

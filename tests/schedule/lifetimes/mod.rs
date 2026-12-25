@@ -4,14 +4,13 @@
 //! coordinate, and each allocation adds a single interval of cuts to the usage pieces.
 
 mod check;
-mod docs;
 pub(crate) mod layout;
 mod oracle;
 mod parametric;
 mod search;
 mod symbolic;
 
-use icosa::schedule::retention::{Peak, Retention, RetentionCheck};
+use icosa::schedule::retention::{Cut, Peak, Retention, RetentionCheck};
 use icosa::{Int, Name, PiecewisePolynomial, Point, Relation, Result, Set, Values};
 use layout::Layout;
 use oracle::{Case, Summary};
@@ -90,7 +89,8 @@ fn peaks(retention: &Retention, names: &[Name], bytes: &[Vec<u64>]) -> Result<Ve
         if physical > 0
             && let Some(t) = bytes.iter().position(|cut| cut[p] == physical)
         {
-            assert_eq!(peak.cut, [Int::from(t)], "earliest peak step of {}", peak.pool);
+            let first = Some(Cut::Time(vec![Int::from(t)]));
+            assert_eq!(peak.cut, first, "earliest peak step of {}", peak.pool);
         }
         physical
     };
@@ -139,7 +139,7 @@ fn observe(case: &Case) -> Result<Summary> {
     let live = (0..case.steps).map(|t| allocations(&live, &at(t.into()))).collect::<Result<_>>()?;
     let usage: Vec<_> = names
         .iter()
-        .map(|&name| retention.usage(name, 1).map(|u| u.physical))
+        .map(|&name| Ok(retention.live(1)?.usage(name)?.physical))
         .collect::<Result<_>>()?;
     for outside in [Int::from(-1), Int::from(case.steps)] {
         for u in &usage {

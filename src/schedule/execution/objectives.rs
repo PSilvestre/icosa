@@ -5,53 +5,86 @@ mod capture;
 mod cost;
 mod evidence;
 mod finite;
+mod frontier;
+mod gaps;
 mod guided;
+mod serial;
 pub use crate::schedule::loops::Transformation;
 use crate::schedule::{
-    retention::score::{TickGaps, excess},
-    retention::{Endpoints, PreparedStorage, Retained, StorageProfile, SymbolicPeak},
+    memory::Memory,
+    retention::{
+        Cut, Endpoints, Model, Peak, PreparedStorage, Retained, StorageProfile, SymbolicPeak,
+    },
     timeline::{Resources, Timeline},
 };
-use crate::{Int, Kind, Name, Point, Problem, Relation, Result, Rule, Set, Values, invalid};
-pub(super) use binding::Binding;
+use crate::{Int, Kind, Name, Point, Problem, Relation, Result, Rule, Set, Space, Values, invalid};
+use binding::Binding;
 pub use candidates::{Candidate, Progress, Rejection, Source, Verdict};
-pub use capture::rank_json;
+pub use capture::RankingFile;
 use cost::Readings;
 pub use cost::{Cost, Metric, Tier};
+pub use frontier::{Choice, Frontier};
+use gaps::TickGaps;
 pub use guided::{Optimization, Search, Stop, Trial};
+use serial::Costs;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use super::{Measured, SerialSummary, SlotUsage, WorkGap};
-pub use crate::schedule::retention::{Choice, Frontier};
-
+/// What runs the instances of a schedule.
 #[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Machine {
+    /// No execution. Metrics are maxima over the whole context, and only the enclosing
+    /// [`Request`](crate::Request) bounds the work.
     Symbolic,
-    Serial,
-    Timed(#[serde(deserialize_with = "capture::timed")] Resources),
+    /// One instance at a time in schedule order.
+    Serial {
+        /// Bounds the bindings and each enumeration.
+        limit: usize,
+        /// Work of each statement, one by default.
+        #[serde(deserialize_with = "crate::schedule::text::named")]
+        costs: BTreeMap<Name, u64>,
+        /// Buffers to place in reusable slots. The budget is a capacity.
+        #[serde(deserialize_with = "Option::deserialize")]
+        slots: Option<Memory>,
+    },
+    /// Tasks on finite resources, with the schedule as their priority.
+    Timed {
+        /// Bounds the bindings and each enumeration.
+        limit: usize,
+        #[serde(deserialize_with = "capture::resources")]
+        resources: Resources,
+    },
 }
 
-pub enum Layout {
-    None,
-    Pools(PreparedStorage),
-    Slots(crate::schedule::memory::Memory),
-}
-
-/// All tiers are minimized, most important first. The limit applies per
-/// enumeration. Symbolic counting obeys only the enclosing Request.
+/// How to measure and rank schedules. A capacity counts before all tiers. Every tier is
+/// minimized, the most important first.
 pub struct Objectives {
     pub context: Set,
-    pub limit: usize,
     pub machine: Machine,
-    pub layout: Layout,
-    pub costs: BTreeMap<Name, u64>,
+    pub storage: Option<PreparedStorage>,
     pub tiers: Vec<Tier>,
+}
+
+/// Worst serial work strictly between the endpoints of one rule.
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
+pub struct WorkGap {
+    #[serde(serialize_with = "crate::schedule::text::decimal")]
+    pub cost: u128,
+    pub pair: (Point, Point),
+    pub parameters: Values,
+}
+
+/// Where the worst serial values occur. The first binding wins ties.
+#[derive(serde::Serialize, Debug)]
+pub struct SerialSummary {
+    pub gaps: BTreeMap<Name, WorkGap>,
+    /// One peak per pool in caller order.
+    pub peaks: Vec<Peak>,
 }
 
 /// Values at one finite binding, or independent maxima in symbolic mode.
 #[derive(serde::Serialize, Debug)]
-pub struct Observation {
+pub struct Measurement {
     #[serde(rename = "metrics", serialize_with = "capture::metrics")]
     pub values: BTreeMap<Metric, Int>,
     pub execution: Option<TimedRun>,
@@ -64,25 +97,28 @@ pub struct TimedRun {
     pub timeline: Timeline,
 }
 
-/// An attaining elapsed tick or symbolic timestamp cut.
+/// A capacity that a schedule exceeds, at the binding with the most bytes.
 #[derive(serde::Serialize, Debug)]
-pub struct Violation {
-    pub pool: Name,
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
+pub struct CapacityViolation {
+    /// None for the slot budget.
+    pub pool: Option<Name>,
+    #[serde(serialize_with = "crate::schedule::text::decimal")]
     pub capacity: u128,
+    /// Live bytes of a pool, or reserved bytes of all slots.
     pub bytes: Int,
     pub parameters: Values,
-    pub cut: Vec<Int>,
+    /// The first step with these bytes.
+    pub cut: Cut,
 }
 
 #[derive(serde::Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Focus {
-    TimedPeak {
+    /// The allocations that are live at the peak of a finite execution.
+    Peak {
         pool: Name,
         parameters: Values,
-        #[serde(rename = "tick", serialize_with = "crate::schedule::solve::decimal")]
-        tick: u128,
+        cut: Cut,
         #[serde(rename = "allocations")]
         live: Vec<Retained>,
     },
@@ -100,9 +136,9 @@ pub enum Focus {
         parameters: Values,
         before: Point,
         after: Point,
-        #[serde(rename = "producer_end", serialize_with = "crate::schedule::solve::decimal")]
+        #[serde(rename = "producer_end", serialize_with = "crate::schedule::text::decimal")]
         end: u128,
-        #[serde(rename = "consumer_start", serialize_with = "crate::schedule::solve::decimal")]
+        #[serde(rename = "consumer_start", serialize_with = "crate::schedule::text::decimal")]
         start: u128,
     },
     /// Endpoint statements of the named rule, consumers first.
@@ -118,14 +154,14 @@ pub enum Focus {
 pub struct Assessment {
     pub name: String,
     pub schedule_map: Relation,
-    pub observations: Vec<Observation>,
+    pub observations: Vec<Measurement>,
     pub scores: Vec<Int>,
     /// Top-level additive contributions for each tier at its maximum.
     pub terms: Vec<Vec<Int>>,
-    /// Observation attaining each worst cost. Independent tiers have no common binding.
+    /// Index of the measurement attaining each worst cost. Independent tiers have no common binding.
     pub witnesses: Vec<Option<usize>>,
-    pub violations: Vec<Violation>,
-    /// Sum over pools of the worst excess, zero iff feasible.
+    pub violations: Vec<CapacityViolation>,
+    /// Bytes above each capacity, summed over the violations. Zero iff feasible.
     pub excess: Int,
     pub serial: Option<SerialSummary>,
 }
@@ -135,37 +171,52 @@ impl Assessment {
         self.excess == Int::ZERO
     }
 
-    fn key(&self) -> (&Int, Option<SlotUsage>, &[Int]) {
-        (&self.excess, self.serial.as_ref().and_then(|s| s.slots), &self.scores)
+    /// The order of every search.
+    fn key(&self) -> (&Int, &[Int]) {
+        (&self.excess, &self.scores)
+    }
+
+    /// The largest value of a metric over all bindings. None if it was not measured.
+    pub fn worst(&self, metric: &Metric) -> Option<&Int> {
+        self.maximum(metric).map(|(_, value)| value)
     }
 }
 
 #[derive(Debug)]
 pub struct Ranking {
+    /// The name of the first candidate.
     pub baseline: String,
     /// None means no evaluated candidate fit. See rejections for unsolved sources.
     pub winner: Option<String>,
-    /// Zero-based. Absent for a tie, a rejected baseline or a decision by capacity.
+    /// Zero-based. Absent for a tie, a decision by capacity or a baseline without a schedule of
+    /// its own name.
     pub first_difference: Option<usize>,
     pub candidates: Vec<Assessment>,
     pub exhaustive_families: Vec<String>,
     pub rejected: Vec<(String, Rejection)>,
 }
 
+impl Ranking {
+    /// The first candidate with the least excess, then the least scores. It is the winner iff
+    /// it fits every capacity.
+    pub fn best(&self) -> Option<&Assessment> {
+        self.candidates.iter().min_by_key(|candidate| candidate.key())
+    }
+}
+
 struct Prepared<'a> {
-    space: crate::runtime::Workspace,
     problem: &'a Problem,
     model: &'a Objectives,
+    storage: Option<&'a Model>,
     rules: BTreeMap<Name, &'a Rule>,
     /// Parameters of the domain and rules.
     parameters: BTreeSet<Name>,
     metrics: BTreeSet<Metric>,
     /// Each acquire before the holds of its value.
     holds: Option<Relation>,
-    caps: BTreeMap<Name, Option<u128>>,
     /// Bindings with the pairs of all `rules`. Empty in symbolic mode.
     cases: Vec<Binding>,
-    /// Present with storage and without resources.
+    /// Present with storage in symbolic mode.
     endpoints: Option<Endpoints<'a>>,
 }
 
@@ -176,57 +227,39 @@ impl Objectives {
         self.prepare(problem)?.compare(candidates)
     }
 
-    /// Retain checked schedules with nondominated symbolic peaks and penalties.
-    pub fn frontier(&self, problem: &Problem, family: &crate::SharedOptions) -> Result<Frontier> {
-        let Layout::Pools(storage) = &self.layout else {
-            return Err(invalid("frontier needs pools"));
-        };
-        if !matches!(self.machine, Machine::Symbolic)
-            || !self.tiers.is_empty()
-            || !self.costs.is_empty()
-        {
-            return Err(invalid("frontier needs symbolic execution and family pricing"));
-        }
-        storage.frontier(problem, family, &self.context)
-    }
     fn prepare<'a>(&'a self, problem: &'a Problem) -> Result<Prepared<'a>> {
         if self.tiers.is_empty() || self.context.parameter_guard()?.sample()?.is_none() {
             return Err(invalid("expected cost tiers and a nonempty parameter context"));
         }
-        let storage = self.layout.storage();
-        if !matches!(self.machine, Machine::Serial)
-            && (!self.costs.is_empty() || matches!(self.layout, Layout::Slots(_)))
-        {
-            return Err(invalid("statement costs and slots require serial execution"));
-        }
+        let storage = self.storage.as_ref().map(PreparedStorage::model);
         let mut metrics = BTreeSet::new();
         for tier in &self.tiers {
             tier.prepare(&mut metrics, !matches!(self.machine, Machine::Symbolic))?;
         }
-        let holds = storage.map(|s| problem.storage_orders(s)).transpose()?;
-        let caps = storage.iter().flat_map(|s| &s.pools).map(|p| (p.name, p.capacity)).collect();
         let parameters = problem.rules().iter().flat_map(|r| r.pairs().parameters());
         let mut prepared = Prepared {
-            space: crate::runtime::Workspace::for_model(0)?,
             problem,
             model: self,
+            storage,
             rules: problem.rules().iter().map(|r| (r.name(), r)).collect(),
             parameters: problem.domain().parameters().iter().chain(parameters).copied().collect(),
             metrics,
-            holds,
-            caps,
+            holds: storage.map(|s| problem.storage_orders(s)).transpose()?,
             cases: Vec::new(),
             endpoints: None,
         };
         for m in &prepared.metrics {
             prepared.validate(m)?;
         }
-        if matches!(self.machine, Machine::Symbolic) {
-            prepared.endpoints = storage.map(Endpoints::new).transpose()?;
-        } else {
-            let rules: Vec<_> = prepared.rules.values().copied().collect();
-            prepared.cases = Binding::enumerate(self, problem, &rules, &mut prepared.space)?;
-            if let Machine::Timed(resources) = &self.machine {
+        match &self.machine {
+            Machine::Symbolic => prepared.endpoints = storage.map(Endpoints::new).transpose()?,
+            Machine::Serial { limit, costs, .. } => {
+                prepared.check_statements(costs.keys())?;
+                prepared.enumerate(*limit)?;
+            }
+            Machine::Timed { limit, resources } => {
+                prepared.check_statements(resources.tasks.keys())?;
+                prepared.enumerate(*limit)?;
                 prepared.check_tasks(resources)?;
             }
         }
@@ -235,29 +268,41 @@ impl Objectives {
 }
 
 impl Prepared<'_> {
-    fn bindings(&self) -> usize {
-        self.cases.len().max(1)
+    fn check_statements<'n>(&self, mut names: impl Iterator<Item = &'n Name>) -> Result<()> {
+        let known: BTreeSet<_> = self.problem.domain().spaces().map(Space::name).collect();
+        match names.find(|name| !known.contains(*name)) {
+            Some(name) => Err(invalid(format!("unknown statement {name}"))),
+            None => Ok(()),
+        }
     }
+
+    fn enumerate(&mut self, limit: usize) -> Result<()> {
+        let rules: Vec<_> = self.rules.values().copied().collect();
+        self.cases = Binding::enumerate(self.model, self.problem, &rules, limit)?;
+        Ok(())
+    }
+
     fn validate(&self, m: &Metric) -> Result<()> {
-        let resources = match &self.model.machine {
-            Machine::Timed(r) => Some(r),
-            _ => None,
+        let (serial, slots, resources) = match &self.model.machine {
+            Machine::Symbolic => (false, false, None),
+            Machine::Serial { slots, .. } => (true, slots.is_some(), None),
+            Machine::Timed { resources, .. } => (false, false, Some(resources)),
         };
+        let timed = resources.is_some();
         let rule = |s: &String| self.rules.get(&Name::text(s));
         let valid = match m {
             Metric::Gap(s) | Metric::Miss(s) => rule(s).is_some(),
-            Metric::Work(s) => matches!(self.model.machine, Machine::Serial) && rule(s).is_some(),
-            Metric::Distance(s) => resources.is_some() && rule(s).is_some(),
-            Metric::Peak(s) => self.caps.contains_key(&Name::text(s)),
+            Metric::Work(s) => serial && rule(s).is_some(),
+            Metric::Distance(s) => timed && rule(s).is_some(),
+            Metric::Peak(s) => {
+                let name = Name::text(s);
+                self.storage.is_some_and(|model| model.pools.iter().any(|p| p.name == name))
+            }
             Metric::Idle(s) => resources.is_some_and(|r| r.capacities.contains_key(&Name::text(s))),
-            Metric::Wait(s) => {
-                resources.is_some() && rule(s).is_some_and(|r| r.kind() == Kind::Before)
-            }
-            Metric::MemoryTime => {
-                (resources.is_some() || matches!(self.model.machine, Machine::Serial))
-                    && self.model.layout.storage().is_some()
-            }
-            Metric::Makespan => resources.is_some(),
+            Metric::Wait(s) => timed && rule(s).is_some_and(|r| r.kind() == Kind::Before),
+            Metric::MemoryTime => (timed || serial) && self.storage.is_some(),
+            Metric::SlotPeak | Metric::SlotReserved => slots,
+            Metric::Makespan => timed,
         };
         if !valid {
             return Err(invalid(format!("unavailable objective metric {m:?}")));
@@ -275,7 +320,7 @@ impl Prepared<'_> {
         &self,
         clock: &Relation,
         profile: Option<&StorageProfile<'_>>,
-    ) -> Result<Observation> {
+    ) -> Result<Measurement> {
         let mut values = Readings::new();
         let gaps = TickGaps::new(clock, &self.model.context)?;
         for metric in &self.metrics {
@@ -292,37 +337,47 @@ impl Prepared<'_> {
                 values.insert(Metric::Peak(pool.to_string()), bytes);
             }
         }
-        Ok(Observation { values, execution: None, parameters: None })
+        Ok(Measurement { values, execution: None, parameters: None })
     }
 
     /// Evaluate one globally checked priority.
     fn measure(&self, name: String, schedule_map: Relation) -> Result<Assessment> {
-        let profile = self.profile(&schedule_map)?;
-        let mut serial = None;
-        let observations = if matches!(self.model.machine, Machine::Serial) {
-            let rules: Vec<_> = self.rules.values().copied().collect();
-            let (rows, summary) =
-                super::observe(&self.cases, &rules, &schedule_map, self.model.limit)?;
-            serial = Some(summary);
-            rows
-        } else if let Machine::Timed(resources) = &self.model.machine {
-            let cases = self.cases.iter();
-            cases.map(|c| self.time(c, resources, &schedule_map)).collect::<Result<Vec<_>>>()?
-        } else {
-            vec![self.symbolic(&schedule_map, profile.as_ref())?]
+        let (observations, serial, violations) = match &self.model.machine {
+            Machine::Symbolic => {
+                let profile = self.profile(&schedule_map)?;
+                let rows = vec![self.symbolic(&schedule_map, profile.as_ref())?];
+                let violations = self.violations(&rows, |pool, _| {
+                    let peak = profile.as_ref().map(|p| p.peak(pool)).transpose()?.flatten();
+                    Ok(peak.map(|peak| (peak.parameters, Cut::Time(peak.cut))))
+                })?;
+                (rows, None, violations)
+            }
+            Machine::Serial { limit, costs, slots } => {
+                let costs = Costs { limit: *limit, work: costs, slots: slots.as_ref() };
+                let (rows, summary, over) = self.serial(&schedule_map, costs)?;
+                let mut violations = self.violations(&rows, |pool, _| {
+                    let peak = summary.peaks.iter().find(|peak| peak.pool == pool);
+                    Ok(peak.and_then(|peak| Some((peak.parameters.clone(), peak.cut.clone()?))))
+                })?;
+                violations.extend(over);
+                (rows, Some(summary), violations)
+            }
+            Machine::Timed { limit, resources } => {
+                let cases = self.cases.iter();
+                let rows = cases.map(|c| self.time(c, resources, *limit, &schedule_map));
+                let rows = rows.collect::<Result<Vec<_>>>()?;
+                let violations = self.violations(&rows, |pool, worst| {
+                    let tick = worst.execution.as_ref().and_then(|run| run.peak_time(pool));
+                    Ok(worst.parameters.clone().zip(tick.map(Cut::Tick)))
+                })?;
+                (rows, None, violations)
+            }
         };
-        let violations = self.violations(&observations, profile.as_ref(), serial.as_ref())?;
         let independent = self.model.tiers.iter().any(|t| matches!(t, Tier::Independent(_)));
         let maxima = if independent { maximums(&observations) } else { Readings::new() };
         let scores = self.model.tiers.iter().map(|tier| score(tier, &observations, &maxima));
         let (scores, terms, witnesses) = scores.collect::<Result<_>>()?;
-        let excess = if let (Layout::Slots(m), Some(slots)) =
-            (&self.model.layout, serial.as_ref().and_then(|s| s.slots))
-        {
-            m.score(slots).excess
-        } else {
-            excess(violations.iter().map(|v| (v.bytes.clone(), Some(v.capacity))))
-        };
+        let excess = violations.iter().map(|v| &v.bytes - Int::from(v.capacity)).sum();
         Ok(Assessment {
             name,
             schedule_map,
@@ -337,7 +392,14 @@ impl Prepared<'_> {
     }
 }
 
-fn maximums(observations: &[Observation]) -> Readings {
+impl TimedRun {
+    /// The first tick with the most live bytes of a pool.
+    fn peak_time(&self, pool: Name) -> Option<u128> {
+        self.timeline.peak_times.get(&pool).copied()
+    }
+}
+
+fn maximums(observations: &[Measurement]) -> Readings {
     let mut values = Readings::new();
     for (metric, value) in observations.iter().flat_map(|o| &o.values) {
         let worst = values.entry(metric.clone()).or_insert_with(|| value.clone());
@@ -348,11 +410,11 @@ fn maximums(observations: &[Observation]) -> Readings {
     values
 }
 
-// The index names the first observation attaining the combined worst cost.
-// Independent maxima can come from different observations.
+// The index names the first measurement attaining the combined worst cost.
+// Independent maxima can come from different measurements.
 type Score = (Int, Vec<Int>, Option<usize>);
 
-fn score(tier: &Tier, observations: &[Observation], maxima: &Readings) -> Result<Score> {
+fn score(tier: &Tier, observations: &[Measurement], maxima: &Readings) -> Result<Score> {
     let terms = match tier.cost() {
         Cost::Sum(xs) => xs.as_slice(),
         term => std::slice::from_ref(term),

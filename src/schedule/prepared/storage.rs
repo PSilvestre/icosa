@@ -77,13 +77,14 @@ impl Reuse<'_> {
         Ok((same, distinct))
     }
 
-    // Each read precedes every later overwrite of its value. Remove in-place
-    // pairs from ordinary reads first, so other self conflicts remain.
-    fn read_obligations(&self, later: &Relation) -> Result<Relation> {
-        let ordinary = self.reads.difference(self.in_place)?.then(later)?;
-        let in_place = self.in_place.then(later)?;
-        let in_place = in_place.difference(&self.in_place.domain()?.identity()?)?;
-        Ok(ordinary.union(&in_place))
+    /// The reads without an exemption.
+    fn ordinary(&self) -> Result<Relation> {
+        self.reads.difference(self.in_place)
+    }
+
+    /// An in-place read precedes every later overwrite except its own.
+    fn in_place_obligations(&self, later: &Relation) -> Result<Relation> {
+        self.in_place.then(later)?.difference(&self.in_place.domain()?.identity()?)
     }
 
     /// Orders needed for this layout, given the intended write order.
@@ -107,7 +108,8 @@ impl Reuse<'_> {
         } else {
             order
         };
-        Ok(later.union(&self.read_obligations(&later)?))
+        let reads = self.ordinary()?.then(&later)?.union(&self.in_place_obligations(&later)?);
+        Ok(later.union(&reads))
     }
 }
 
@@ -154,13 +156,9 @@ impl Times {
         // Writes are covered and distinct pairs comparable, so `later` and its
         // reverse partition them. Strict order already excludes identity.
         let later = self.ordered(&same, None)?;
-        // Without exemptions we can stop at the first conflicting composition.
-        // Even an empty exemption can declare parameters needed in a witness.
-        let undeclared = reuse.in_place.pair_views().next().is_none();
-        let conflict = if undeclared && reuse.in_place.parameters().is_empty() {
-            self.read_conflict(reuse.reads, &later)?
-        } else {
-            self.counterexample(&reuse.read_obligations(&later)?)?
+        let conflict = match self.read_conflict(&reuse.ordinary()?, &later)? {
+            None => self.counterexample(&reuse.in_place_obligations(&later)?)?,
+            found => found,
         };
         if let Some(witness) = conflict {
             return Ok(ReuseCheck::ReadConflict(witness));

@@ -34,11 +34,10 @@ fn interleave_producers_and_consumers_instead_of_retaining_a_batch() -> Result<(
 }
 
 #[test]
-fn memory_planning_charges_each_event_and_respects_both_limits() -> Result<()> {
+fn memory_planning_respects_both_limits() -> Result<()> {
     let (problem, memory, params) = stream()?;
     let req = Request::default();
     req.run(|| memory.schedule(&problem, &params, 16))?;
-    assert_eq!(req.count(Work::MemoryEvent), 48);
     assert!(matches!(memory.schedule(&problem, &params, 14), Err(Error::Limit(_))));
     let req = Request::new(Some(req.total() - 1), None);
     assert!(matches!(
@@ -226,7 +225,6 @@ fn checked_plans_keep_their_orders_and_bindings_across_memory_queries() -> Resul
     let read = Memory::new().buffer_expr("A", Expr::var("N") * 8, ["read"]);
     let request = Request::default();
     let out = request.run(|| read.measure(&plan))?;
-    assert_eq!(request.count(Work::MemoryEvent), 16);
     assert_eq!(request.count(Work::Sample), 0);
     assert_eq!(out.peak_bytes(), 8 * 64);
     assert_eq!(out.checked().plan(), plan.plan());

@@ -32,7 +32,7 @@ fn orders() -> impl Iterator<Item = Order> {
 
 fn layout() -> Result<PreparedStorage> {
     let data: Value = serde_json::from_str(PIPELINE).unwrap();
-    let spec = &data["layout"]["pools"];
+    let spec = &data["storage"];
     let text = |key: &str| spec[key].as_str().unwrap();
     let allocations = spec["pools"][0]["allocations"].as_str().unwrap();
     Layout {

@@ -17,7 +17,7 @@ type Demands = BTreeMap<Name, u64>;
 #[serde(deny_unknown_fields)]
 pub struct Task {
     pub duration: u64,
-    #[serde(deserialize_with = "crate::schedule::solve::named")]
+    #[serde(deserialize_with = "crate::schedule::text::named")]
     pub demands: BTreeMap<Name, u64>,
 }
 
@@ -33,9 +33,9 @@ pub struct Resources {
 /// A nonempty half-open interval with unused capacity.
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Idle {
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
+    #[serde(serialize_with = "crate::schedule::text::decimal")]
     pub start: u128,
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
+    #[serde(serialize_with = "crate::schedule::text::decimal")]
     pub end: u128,
     pub free: u64,
 }
@@ -126,13 +126,10 @@ impl Resources {
         runtime::charge_many(Work::Scan, order.len())?;
         let tasks = order.iter().map(|point| self.task(point)).collect::<Result<Vec<_>>>()?;
         let (mut result, launches) = Simulation::new(&self.capacities, &tasks, edges)?.run()?;
-        if edges.iter().any(|&(i, j)| result.ends[i] > result.starts[j]) {
-            return Err(invalid("timed execution violates a required order"));
-        }
         if let Some((events, positions)) = storage {
             let live = result.occupy(events, positions)?;
             result.memory_time = live.memory_time(|span| span.last - span.first)?;
-            for peak in live.peaks(None)? {
+            for peak in live.peaks()? {
                 result.peaks.insert(peak.pool, peak.physical);
                 result.peak_times.extend(peak.step.map(|tick| (peak.pool, tick)));
             }

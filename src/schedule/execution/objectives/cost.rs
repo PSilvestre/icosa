@@ -1,5 +1,5 @@
 //! Inspectable objective syntax. Leaves name observations, never a solver variable.
-use crate::{Error, Int, Result, invalid};
+use crate::{Error, Int, Kind, Problem, Result, SharedOptions, invalid};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,9 +10,15 @@ pub enum Metric {
     Makespan,
     Idle(String),
     MemoryTime,
+    /// Physical bytes of one pool.
     Peak(String),
+    /// Live bytes of the outputs in slots.
+    SlotPeak,
+    /// Capacity of all slots, including idle ones.
+    SlotReserved,
     Wait(String),
     Gap(String),
+    /// Serial work strictly between the endpoints of a rule.
     Work(String),
     Miss(String),
     /// Maximum absolute difference in launch positions, including tied starts.
@@ -85,14 +91,33 @@ impl Cost {
 }
 
 impl Tier {
+    /// The goals of a family, one tier for each priority. An alignment costs its miss, and any
+    /// other goal costs `distance` of its rule, for example [`Metric::Gap`] or [`Metric::Work`].
+    pub fn goals(
+        problem: &Problem,
+        family: &SharedOptions,
+        distance: fn(String) -> Metric,
+    ) -> Result<Vec<Self>> {
+        let (_, goals) = problem.shared_goals(family)?.split();
+        let mut tiers = BTreeMap::<u32, Vec<Cost>>::new();
+        for (kind, rule, (priority, weight)) in goals {
+            let metric: fn(String) -> Metric =
+                if kind == Kind::Align { Metric::Miss } else { distance };
+            let cost = Cost::Metric(metric(rule.name().to_string()));
+            let weight = Cost::Constant(i64::from(weight));
+            tiers.entry(priority).or_default().push(Cost::Product(vec![weight, cost]));
+        }
+        Ok(tiers.into_values().map(|goals| Self::Independent(Cost::Sum(goals))).collect())
+    }
+
     pub(super) fn cost(&self) -> &Cost {
         match self {
             Self::Worst(x) | Self::Independent(x) => x,
         }
     }
-    pub(super) fn prepare(&self, leaves: &mut BTreeSet<Metric>, timed: bool) -> Result<()> {
+    pub(super) fn prepare(&self, leaves: &mut BTreeSet<Metric>, finite: bool) -> Result<()> {
         self.cost().collect(leaves)?;
-        if !timed
+        if !finite
             && matches!(self, Self::Worst(x) if !matches!(x, Cost::Constant(_) | Cost::Metric(_)))
         {
             return Err(Error::Unsupported(

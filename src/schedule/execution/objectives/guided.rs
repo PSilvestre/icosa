@@ -1,4 +1,4 @@
-//! Deterministic first-improvement search on a checked serial schedule.
+//! Deterministic first-improvement search on a checked schedule.
 use super::evidence::distinct;
 use super::{
     Assessment, Candidate, Focus, Objectives, Prepared, Progress, Source, Transformation, Verdict,
@@ -74,14 +74,8 @@ impl Objectives {
         if search.tile_sizes.iter().any(|&s| s < 2) {
             return Err(invalid("tile sizes must be at least two"));
         }
-        if matches!(self.machine, super::Machine::Serial) {
-            return Err(invalid("improve requires timed or symbolic execution"));
-        }
         let prepared = self.prepare(problem)?;
-        let mut space = runtime::Workspace::for_model(0)?;
-        space.include::<Assessment>(1)?;
-        space.include::<super::Observation>(prepared.bindings())?;
-        let best = prepared.seed(seed)?;
+        let (schedule, best) = prepared.seed(seed)?;
         let mut result = Optimization {
             baseline: Progress::from(&best),
             best_trial: 0,
@@ -91,7 +85,7 @@ impl Objectives {
             stop: Stop::Attempts,
         };
         if search.attempts > 0 {
-            let mut run = || prepared.improve(search, &mut result);
+            let run = || prepared.improve(search, schedule, &mut result);
             result.stop = if let Some(budget) = search.work_budget {
                 runtime::with_budget(budget, run)?.unwrap_or(Stop::WorkBudget)
             } else {
@@ -109,7 +103,7 @@ impl Focus {
     /// All statements, those of the evidence first.
     fn priority(&self, domain: &crate::Set) -> Result<Vec<Name>> {
         let mut names: Vec<_> = match self {
-            Self::TimedPeak { live, .. } => {
+            Self::Peak { live, .. } => {
                 let holders = live.iter().flat_map(|x| x.holders.iter().rev());
                 holders.map(|hold| hold.space.name()).collect()
             }
@@ -173,15 +167,17 @@ impl Predecessors {
 }
 
 impl Prepared<'_> {
-    fn improve(&self, search: &Search, result: &mut Optimization) -> Result<Stop> {
+    fn improve(
+        &self,
+        search: &Search,
+        mut best: Schedule,
+        result: &mut Optimization,
+    ) -> Result<Stop> {
         runtime::charge(Work::Region)?;
-        let mut evidence = runtime::Workspace::for_model(0)?;
         let domain = self.problem.domain();
-        let mut best = Schedule::from_map(self.problem.clone(), &result.best.schedule_map)?;
         let hard = self.rules.values().filter(|r| r.kind() == Kind::Before).map(|r| r.pairs());
         let graph = Predecessors::new(hard.chain(self.holds.iter()))?;
         'restart: while result.trials.len() < search.attempts {
-            evidence.include::<Focus>(1)?;
             let focus = self.focus(&result.best)?;
             let priority = focus.priority(domain)?;
             let incumbent = result.best_trial;
@@ -200,7 +196,6 @@ impl Prepared<'_> {
                 for change in proposals(search, &priority, &axes, &phases) {
                     runtime::charge(Work::Region)?;
                     let trial = result.trials.len() + 1;
-                    evidence.include::<Trial>(1)?;
                     let next = graph.apply(base, &change);
                     let (verdict, accepted) = self.trial(next, &result.best)?;
                     if search.lookahead

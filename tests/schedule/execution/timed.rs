@@ -1,7 +1,7 @@
 use crate::lifetimes::layout::Layout;
 use crate::{controlled, nm};
-use icosa::schedule::objectives::{Layout as Placement, Machine, Objectives};
-use icosa::schedule::retention::RetentionCheck;
+use icosa::schedule::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
+use icosa::schedule::retention::{Cut, RetentionCheck};
 use icosa::schedule::timeline::{Idle, Resources, Task, Timeline};
 use icosa::{Error, Int, Point, Problem, Request, Result, SharedOptions, Values};
 
@@ -104,19 +104,16 @@ fn serial_timed_and_prefix_peaks_differ_for_one_order() -> Result<()> {
     let problem: Problem = "domain={A[0];Ra[0];B[0];Rb[0]}
         order={A[0]->Ra[0];Ra[0]->B[0];B[0]->Rb[0]}"
         .parse()?;
-    let (strategy, context) = (SharedOptions::default(), "{[]}".parse()?);
-    let serial = Objectives {
-        machine: Machine::Serial,
-        layout: Placement::Pools(storage.prepare()?),
-        context,
-        limit: 64,
-        costs: [].into(),
-        tiers: vec![],
-    }
-    .best(&problem, &strategy, None)?
-    .summary;
-    assert!(serial.first_over.is_none());
-    assert_eq!((serial.peaks[0].physical, serial.peaks[0].cut.clone()), (4, vec![Int::from(0)]));
+    let model = Objectives {
+        context: "{[]}".parse()?,
+        machine: Machine::Serial { limit: 64, costs: [].into(), slots: None },
+        storage: Some(storage.prepare()?),
+        tiers: vec![Tier::Worst(Cost::Metric(Metric::Peak("hbm".into())))],
+    };
+    let family = Source::Family(SharedOptions::default());
+    let ranking = model.rank(&problem, &[Candidate { name: "all".into(), source: family }])?;
+    let peak = &ranking.best().unwrap().serial.as_ref().unwrap().peaks[0];
+    assert_eq!((peak.physical, &peak.cut), (4, &Some(Cut::Ordinal(0))));
 
     let layout = storage.prepare()?;
     let names = ["A", "Ra", "B", "Rb"];
@@ -136,7 +133,7 @@ fn serial_timed_and_prefix_peaks_differ_for_one_order() -> Result<()> {
         let check = retention.check(&params, depth, 64)?;
         let RetentionCheck::Fits(peaks) = check else { panic!("the pool is unlimited") };
         let cut: Vec<_> = cut.into_iter().map(Int::from).collect();
-        assert_eq!((peaks[0].physical, &peaks[0].cut), (physical, &cut));
+        assert_eq!((peaks[0].physical, &peaks[0].cut), (physical, &Some(Cut::Time(cut))));
     }
     Ok(())
 }

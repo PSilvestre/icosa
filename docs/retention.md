@@ -13,7 +13,7 @@ both orders fit 64 bytes, but only one reads the first value before the
 second write overwrites it.
 
 Use `icosa::schedule::retention` for layouts and measurements and
-`icosa::schedule::execution` for bounded clock searches.
+[`icosa::schedule::objectives`](objectives.md) for bounded clock searches.
 Every query returns `Result`. `Error::Invalid` reports malformed input.
 `Error::Unsupported`, `Error::Limit`, `Error::Unbounded`, `Error::Cancelled`
 and `Error::Deadline` propagate unchanged and never mean that a pool fits.
@@ -66,7 +66,7 @@ a wait.
 
 `retention.depth()` is the arity of the time tuple. `retention.missing()`
 returns one acquire or hold event without a clock time. While it is `Some`,
-`live` and `usage` return `Error::Invalid`. `reserved` ignores the clock and
+`live` returns `Error::Invalid`. `reserved` ignores the clock and
 still works. `check` still works at bindings where every event has a time.
 
 ## Cuts
@@ -85,8 +85,8 @@ returns these names. Depth zero is only valid for a zero-arity clock.
 
 `live` returns the live values and allocations as sets over the original
 parameters and the cut. At `N = 4` and cut `(2, 0)`, `A[1]` still waits for
-its hold at `(2, 1)` and `A[2]` was just acquired. `usage` returns two counts. `physical` sums the
-bytes of live allocations in the pool. `logical` sums the bytes of live
+its hold at `(2, 1)` and `A[2]` was just acquired. `live.usage(pool)`
+returns two counts. `physical` sums the bytes of live allocations in the pool. `logical` sums the bytes of live
 values backed by that pool, so it counts each view of a shared block.
 
 `Set::weighted(&weights)` is the generic
@@ -165,22 +165,21 @@ released as a whole.
 
 ### Symbolic schedule search
 
-`objectives.frontier(&problem, &strategy)` checks each
+`Frontier::new(&problem, &storage, &family, &context)` checks each
 shared-slope clock against the original rules and minimizes the vector
 of per-pool peaks and active soft penalties. It keeps one schedule for each nondominated vector.
 Every peak covers the whole supplied context. Separate pools may attain
 their peaks at different times and bindings. The solver never enumerates
 bindings or events. The strategy still limits candidate clocks.
 
-`frontier.best(&[("device", 2)])` ranks by summed excess above capacities
+`frontier.best(&[("device".into(), 2)])` ranks by summed excess above capacities
 then by weighted preference tiers and finally by weighted peak bytes. Omitted weights default to one.
 The second return value is the excess. A positive value rules out a fit
 within this family and context only. Use `set_capacity` and `set_preference` to
 reprice the frontier without another integer solve. A near penalty is
 the largest absolute first-coordinate gap. Alignment costs one if any
 pair misses. Empty rules cost zero. Each maximum can occur at a different
-binding. Use `Objectives::best` for serial work costs
-and memory-time. See the [capacity example](../examples/capacity.rs).
+binding. Rank the family on a serial machine for work costs and memory-time. See the [capacity example](../examples/capacity.rs).
 
 ## Checking one binding
 
@@ -189,13 +188,13 @@ order. Events tied on the first `depth` coordinates share a cut. It returns
 one of three results.
 
 * `Fits(peaks)` has one `Peak` per pool in caller order.
-* `Exceeds(violation)` reports the first pool in caller order whose physical
+* `Exceeds(overrun)` reports the first pool in caller order whose physical
   peak exceeds its capacity.
 * `MissingClock(point)` names an event without a time at this binding.
 
-`Peak.cut` is the time prefix of the earliest cut with the largest physical
+`Peak.cut` is the `Cut::Time` prefix of the earliest cut with the largest physical
 peak. `Peak.logical` is measured at that cut. A pool without allocations at
-the binding reports zero bytes and an empty cut. A `Violation` holds the
+the binding reports zero bytes and no cut. An `Overrun` holds the
 peak, the capacity, the excess and the live allocations at the cut, largest
 first. Each `Retained.holders` lists the remaining holds, at or after the
 cut, of the values that the allocation backs. The allocation interval also
@@ -205,35 +204,28 @@ one binding.
 
 ## Searching a clock family
 
-`Objectives::best` searches a shared-slope family in serial mode.
-For each candidate it replays every binding of the context. The search
-ranks candidates by total excess of each pool's worst physical peak over its
-capacity, then by the named goal tiers. Passing `Some((priority, weight))` adds
-worst-case memory-time to one of those tiers. Memory-time sums the bytes of
-each allocation times the cost units from the start of its first acquire to
-the end of its last acquire or hold.
+[`Objectives::rank`](objectives.md) takes a shared-slope family as a candidate.
+On a serial machine it replays every binding of the context for each clock.
+It ranks by the total excess of each pool's worst physical peak over its
+capacity, then by the tiers. `Metric::MemoryTime` sums the bytes of each
+allocation times the cost units from the start of its first acquire to the
+end of its last acquire or hold.
 
-`Measured` holds a checked schedule and a serial summary. Read per-pool measurements from `summary.peaks`. The caller supplied
-the allocation layout, so `summary.slots` is `None`.
-Each peak is the worst binding of its pool. Its `cut` holds one serial
-ordinal that counts every instance of the serial order from zero. Two
-instances in the same outer tick get different ordinals, so the replay never
-treats them as simultaneous. The ordinal is not a clock time. It is empty
-when the binding has no instances or the pool has no allocations.
+`serial.peaks` of an assessment has one peak per pool, at the worst binding of
+that pool. Its `Cut::Ordinal` counts every instance of the serial order from
+zero. Two instances in the same outer tick get different ordinals, so the
+replay never treats them as simultaneous. A pool without allocations has no cut.
 
-* Zero excess gives a clock that satisfies every hard rule for all parameter
-  values. Its pools fit on every binding of the context.
-* Positive excess means every clock of the searched family exceeds some capacity
-  on the context. It carries the closest clock and its violation. Other
+* A winner satisfies every hard rule for all parameter values. Its pools fit
+  on every binding of the context.
+* Without a winner, every clock of the family exceeds some capacity on the
+  context. `Ranking::best` gives the closest one and its violations. Other
   families or legal orders may still fit.
 * `Error::Limit` from `SharedOptions::budget`, the point limit or the active
   `Request` leaves the question open.
 
-The original rules must place each acquire before its holds from other
-events. Otherwise a candidate can reverse a lifetime and the search returns
-`Error::Invalid`. Choose `Layout::Slots(model)` to plan slots or
-`Layout::Pools(storage)` to price a fixed layout. Memory-time pricing
-requires pools.
+Each candidate must place every acquire before its holds from other events.
+Otherwise the search returns `Error::Invalid`.
 
 ## Guarantees
 
@@ -244,15 +236,15 @@ requires pools.
 | `maximum` of `physical` at most the capacity | The order fits on the scoped parameter region |
 | `check` returns `Fits` or `Exceeds` | That execution at that binding |
 | `reserved` above the capacity | Reserving every allocation at once does not fit |
-| `summary.first_over == None` | That clock fits on every binding of the context |
-| `summary.first_over == Some(violation)` | No clock of the searched family fits on the context |
+| `Ranking::winner` is present | That schedule fits on every binding of the context |
+| `Ranking::winner` is absent for one family | No clock of the searched family fits on the context |
 | `Unsupported`, `Limit`, `Unbounded`, `Cancelled` or `Deadline` | No conclusion |
 
 ## Limits
 
 The active `Request` bounds the work of `usage`, `reserved` and `weighted`. A maximum over unbounded
 parameters can fail with `Error::Unbounded` or `Error::Unsupported`. `check`
-and `Objectives::best` cap enumerated points per binding with `limit` and
+and a serial machine cap enumerated points per binding with `limit` and
 charge `Work::MemoryEvent` for each event they sweep. Their byte totals
 and memory-time use checked `u128` arithmetic. An overflow returns
 `Error::Invalid`. Symbolic counts use unbounded integers.
@@ -282,7 +274,7 @@ let retention = storage.at(&clock)?;
 
 // Live allocations at a cut
 let live = retention.live(2)?;
-let usage = retention.usage("device", 2)?;
+let usage = live.usage("device")?;
 let at = Values::from([
     ("N".into(), Int::from(4)),
     ("cut0".into(), Int::from(2)),
@@ -303,27 +295,29 @@ profile.set_capacity("device", Some(64))?;
 assert!(profile.fitting()?.is_equal(&"[N] -> { [] : N = 1 }".parse()?)?);
 
 // Peak at one binding
-use icosa::schedule::retention::RetentionCheck;
+use icosa::schedule::retention::{Cut, RetentionCheck};
 
 let params = Values::from([("N".into(), Int::from(4))]);
 let RetentionCheck::Fits(peaks) = retention.check(&params, 2, 1_000)? else {
     unreachable!()
 };
 assert_eq!(peaks[0].physical, 128);
-assert_eq!(peaks[0].cut, [1, 0].map(Int::from));
+assert_eq!(peaks[0].cut, Some(Cut::Time(vec![1.into(), 0.into()])));
 
 // Search for a clock
-use icosa::schedule::objectives::{Layout, Machine, Objectives};
+use icosa::schedule::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 use icosa::{Problem, SharedOptions};
 
 let problem: Problem = "domain=[N]->{P[i]:0<=i<N; R[i]:0<=i<N}
     read={P[i]->R[i]}".parse()?;
-let context = "[N]->{[]:1<=N<=8}".parse()?;
 let model = Objectives {
-    context, limit: 64, machine: Machine::Serial, layout: Layout::Pools(storage),
-    costs: [("P".into(), 3)].into(), tiers: vec![],
+    context: "[N]->{[]:1<=N<=8}".parse()?,
+    machine: Machine::Serial { limit: 64, costs: [("P".into(), 3)].into(), slots: None },
+    storage: Some(storage),
+    tiers: vec![Tier::Worst(Cost::Metric(Metric::MemoryTime))],
 };
-let found = model.best(&problem, &SharedOptions::default(), Some((0, 1)))?;
-assert!(found.summary.first_over.is_none());
+let family = Source::Family(SharedOptions::default());
+let ranking = model.rank(&problem, &[Candidate { name: "all".into(), source: family }])?;
+assert!(ranking.winner.is_some());
 # Ok::<(), icosa::Error>(())
 ```

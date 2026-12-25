@@ -1,9 +1,11 @@
 //! A fixed clock and parameter context. Keep the counts when capacities change.
-use super::{Model, Retention, between, clock_depth, cut_names, select, side, unknown_pool};
+use super::{Lifetimes, Model, Retention, clock_depth, cut_names, select, side, unknown_pool};
 use crate::algebra::Space;
 use crate::name::Var;
 use crate::solver::Formula;
-use crate::{Affine, Int, Name, PiecewisePolynomial, Relation, Result, Set, Values, invalid};
+use crate::{
+    Affine, Error, Int, Name, PiecewisePolynomial, Relation, Result, Set, Values, invalid,
+};
 use num_traits::Zero;
 use std::collections::BTreeMap;
 
@@ -36,22 +38,15 @@ pub struct StorageProfile<'a> {
     counts: BTreeMap<Name, Counts>,
 }
 
-/// The first and last events of each allocation. They depend on the layout
-/// only, so resolve them once for a family of clocks.
+/// The lifetimes of the allocations of one layout, for a family of clocks.
 pub(in crate::schedule) struct Endpoints<'a> {
     model: &'a Model,
-    starts: Relation,
-    ends: Relation,
+    allocations: Lifetimes,
 }
 
 impl<'a> Endpoints<'a> {
     pub(in crate::schedule) fn new(model: &'a Model) -> Result<Self> {
-        let units = model.backing.reverse();
-        Ok(Self {
-            model,
-            starts: units.then(&model.acquires.reverse())?,
-            ends: units.then(&model.keeps()?.reverse())?,
-        })
+        Ok(Self { model, allocations: Lifetimes::of_allocations(model)? })
     }
 
     /// Count every cut on the first `depth` time coordinates, or on all of
@@ -74,9 +69,7 @@ impl<'a> Endpoints<'a> {
             return Err(invalid("inputs use a reserved cut parameter"));
         }
         let context = parameter_set(context.parameter_guard()?, &names);
-        let acquired = self.starts.then(clock)?;
-        let kept = self.ends.then(clock)?;
-        let live = between(&acquired, &kept, depth)?.assuming(&context)?;
+        let live = self.allocations.live(clock, depth)?.assuming(&context)?;
         let mut counts = BTreeMap::new();
         for super::Pool { name, allocations: pool, capacity } in &model.pools {
             crate::runtime::charge(crate::Work::Region)?;
@@ -145,13 +138,13 @@ impl StorageProfile<'_> {
             if self.context.is_empty()? {
                 return Ok(None);
             }
-            return Err(invalid("maximum has no attaining cut"));
+            return Err(Error::Internal("a maximum has no attaining cut"));
         };
         for &name in self.context.parameters().iter().chain(&self.cuts) {
             at.entry(name).or_default();
         }
         if usage.evaluate(&at)? != bytes {
-            return Err(invalid("peak witness does not attain the maximum"));
+            return Err(Error::Internal("a peak witness misses the maximum"));
         }
         let allocations = counts.live.clone().specialize(&at)?;
         let holds = self.remaining(&allocations, &at)?;

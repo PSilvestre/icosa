@@ -10,9 +10,9 @@
 //! | serial | a position in a total order | its own position |
 //! | clock cut | a distinct time prefix | its own prefix, together with all ties |
 //! | timed | an elapsed tick | every tick from its start to its end |
-use super::{Model, Peak, Retained, Retention, RetentionCheck, Violation};
+use super::{Cut, Model, Overrun, Peak, Retained, Retention, RetentionCheck};
 use crate::runtime::{self, Traversal};
-use crate::{Error, Int, Name, Point, Relation, Result, Values, Work, invalid};
+use crate::{Error, Name, Point, Relation, Result, Values, Work, invalid};
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
 
@@ -81,27 +81,16 @@ pub(in crate::schedule) struct PoolPeak<T> {
     pub(in crate::schedule) step: Option<T>,
     pub(in crate::schedule) logical: u128,
     pub(in crate::schedule) physical: u128,
-    /// Largest first, then by allocation. Collected on overflow or by request.
-    pub(in crate::schedule) live: Vec<Retained>,
 }
 
 impl<T> PoolPeak<T> {
     pub(in crate::schedule) fn report(
         self,
         parameters: Values,
-        cut: Vec<Int>,
-    ) -> std::result::Result<Peak, Box<Violation>> {
-        let Self { pool, logical, physical, .. } = self;
-        let peak = Peak { pool, parameters, cut, logical, physical };
-        match self.capacity {
-            Some(capacity) if physical > capacity => Err(Box::new(Violation {
-                peak,
-                capacity,
-                excess: physical - capacity,
-                retained: self.live,
-            })),
-            _ => Ok(peak),
-        }
+        cut: impl FnOnce(T) -> Cut,
+    ) -> Peak {
+        let Self { pool, step, logical, physical, .. } = self;
+        Peak { pool, parameters, cut: step.map(cut), logical, physical }
     }
 }
 
@@ -207,6 +196,26 @@ impl Events {
         Ok(Self { points, values, allocations, pools })
     }
 
+    /// Values that each have their own allocation, outside any pool. `values` gives the acquire
+    /// of each value, its bytes and its distinct holds, as positions in `points`.
+    pub(in crate::schedule) fn unshared(
+        points: Vec<Point>,
+        values: impl IntoIterator<Item = (usize, u128, Vec<usize>)>,
+    ) -> Self {
+        let (mut owned, mut allocations) = (Vec::new(), Vec::new());
+        for (acquire, bytes, holds) in values {
+            let (point, values) = (points[acquire].clone(), vec![owned.len()]);
+            allocations.push(Allocation { point, bytes, values });
+            owned.push(Value { bytes, acquire, holds });
+        }
+        Self { points, values: owned, allocations, pools: Vec::new() }
+    }
+
+    /// The acquire, the bytes and the holds of each value, in the order of [`Self::locate`].
+    pub(in crate::schedule) fn values(&self) -> impl Iterator<Item = (usize, u128, &[usize])> {
+        self.values.iter().map(|value| (value.acquire, value.bytes, value.holds.as_slice()))
+    }
+
     /// Look up every event, in the order that [`Self::occupy`] takes.
     pub(in crate::schedule) fn locate<T, E>(
         &self,
@@ -256,7 +265,15 @@ pub(in crate::schedule) struct Occupancy<'e, T> {
     allocations: Vec<Span<T>>,
 }
 
-impl<T: Copy + Ord> Occupancy<'_, T> {
+impl<'e, T: Copy + Ord> Occupancy<'e, T> {
+    /// Each allocation with its bytes and the steps that it occupies.
+    pub(in crate::schedule) fn allocations(
+        &self,
+    ) -> impl Iterator<Item = (&'e Point, u128, Span<T>)> {
+        let allocations = self.events.allocations.iter().zip(&self.allocations);
+        allocations.map(|(allocation, &span)| (&allocation.point, allocation.bytes, span))
+    }
+
     /// Physical bytes times elapsed units, summed over the allocations.
     pub(in crate::schedule) fn memory_time(
         &self,
@@ -272,38 +289,47 @@ impl<T: Copy + Ord> Occupancy<'_, T> {
         Ok(total)
     }
 
-    /// One peak per pool in caller order. The live allocations are listed for
-    /// a pool above its capacity and for the pool named by `explain`.
-    pub(in crate::schedule) fn peaks(&self, explain: Option<Name>) -> Result<Vec<PoolPeak<T>>> {
-        let pools = self.events.pools.iter();
-        pools.map(|pool| self.peak(pool, explain == Some(pool.name))).collect()
+    /// One peak per pool in caller order.
+    pub(in crate::schedule) fn peaks(&self) -> Result<Vec<PoolPeak<T>>> {
+        self.events.pools.iter().map(|pool| self.peak(pool)).collect()
     }
 
-    fn peak(&self, pool: &Pool, explain: bool) -> Result<PoolPeak<T>> {
+    fn peak(&self, pool: &Pool) -> Result<PoolPeak<T>> {
         let &Pool { name, capacity, ref members } = pool;
         let mut visits = Traversal::default();
         visits.add(members.len())?;
         let span = |&a: &usize| (self.allocations[a], self.events.allocations[a].bytes);
         let peak = busiest(members.iter().map(span), |_, _| {})?;
-        let (mut logical, mut live) = (0u128, Vec::new());
-        if let Some((step, physical)) = peak {
-            let explain = explain || capacity.is_some_and(|c| physical > c);
+        let mut logical = 0u128;
+        if let Some((step, _)) = peak {
             for &a in members.iter().filter(|&&a| self.allocations[a].contains(step)) {
-                let Allocation { point, bytes, values } = &self.events.allocations[a];
+                let values = &self.events.allocations[a].values;
                 visits.add(values.len())?;
                 for &v in values.iter().filter(|&&v| self.values[v].contains(step)) {
                     let sum = logical.checked_add(self.events.values[v].bytes);
                     logical = sum.ok_or_else(overflow)?;
                 }
-                if explain {
-                    let holders = self.holders(values, step, &mut visits)?;
-                    live.push(Retained { allocation: point.clone(), bytes: *bytes, holders });
-                }
+            }
+        }
+        let (step, physical) = peak.unzip();
+        Ok(PoolPeak { pool: name, capacity, step, logical, physical: physical.unwrap_or(0) })
+    }
+
+    /// The allocations of `pool` that are live at `step`, largest first, then by allocation.
+    pub(in crate::schedule) fn retained(&self, pool: Name, step: T) -> Result<Vec<Retained>> {
+        let mut visits = Traversal::default();
+        let mut live = Vec::new();
+        let pools = self.events.pools.iter().filter(|p| p.name == pool);
+        for &a in pools.flat_map(|p| &p.members) {
+            visits.step()?;
+            if self.allocations[a].contains(step) {
+                let Allocation { point, bytes, values } = &self.events.allocations[a];
+                let holders = self.holders(values, step, &mut visits)?;
+                live.push(Retained { allocation: point.clone(), bytes: *bytes, holders });
             }
         }
         live.sort_by(|x, y| y.bytes.cmp(&x.bytes).then_with(|| x.allocation.cmp(&y.allocation)));
-        let (step, physical) = peak.unzip();
-        Ok(PoolPeak { pool: name, capacity, step, logical, physical: physical.unwrap_or(0), live })
+        Ok(live)
     }
 
     // Distinct hold events at or after `step`, in step order. Acquires are
@@ -328,8 +354,8 @@ impl Retention {
     /// overlap. `depth` ranges from one to [`Self::depth`], or is zero for a
     /// zero-dimensional clock. Each pool reports its earliest physical peak
     /// in caller order, with the logical bytes live at the same step.
-    /// [`Peak::cut`] is the time prefix of that step, and is empty when the
-    /// pool has no allocation at `params`. The first pool above its capacity
+    /// [`Peak::cut`] is the time prefix of that step, and is absent when
+    /// the pool has no allocation at `params`. The first pool above its capacity
     /// gives [`RetentionCheck::Exceeds`] with its live allocations, largest
     /// first. Each lists its hold events at or after the cut, so scratch
     /// lists none. An event without a time at `params` gives
@@ -348,13 +374,21 @@ impl Retention {
             Ok(steps) => steps,
             Err(missing) => return Ok(RetentionCheck::MissingClock(missing)),
         };
-        let peaks = events.occupy(steps)?.peaks(None)?.into_iter().map(|peak| {
-            let cut = peak.step.unwrap_or_default().to_vec();
-            peak.report(params.clone(), cut)
-        });
-        Ok(match peaks.collect::<std::result::Result<_, _>>() {
-            Ok(peaks) => RetentionCheck::Fits(peaks),
-            Err(violation) => RetentionCheck::Exceeds(violation),
-        })
+        let live = events.occupy(steps)?;
+        let mut peaks = Vec::new();
+        for found in live.peaks()? {
+            let (step, capacity) = (found.step, found.capacity);
+            let peak = found.report(params.clone(), |time| Cut::Time(time.to_vec()));
+            if let (Some(step), Some(capacity)) = (step, capacity)
+                && peak.physical > capacity
+            {
+                let retained = live.retained(peak.pool, step)?;
+                let excess = peak.physical - capacity;
+                let overrun = Overrun { peak, capacity, excess, retained };
+                return Ok(RetentionCheck::Exceeds(Box::new(overrun)));
+            }
+            peaks.push(peak);
+        }
+        Ok(RetentionCheck::Fits(peaks))
     }
 }

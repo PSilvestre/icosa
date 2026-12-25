@@ -1,8 +1,7 @@
 //! Finite schedules with one reusable output buffer per modeled instance.
-use super::retention::replay::{Change, Span, busiest};
-use super::retention::score::{Score, SlotUsage, excess};
+use super::retention::replay::{Change, Events, Occupancy, Span, busiest};
 use super::{CheckedPlan, Plan, Problem, Step};
-use crate::{Error, Expr, Int, Name, Point, Result, Values, Work, invalid, runtime};
+use crate::{Error, Expr, Name, Point, Result, Values, Work, invalid, runtime};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,9 +10,26 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Memory {
-    outputs: Vec<(Name, Expr, BTreeSet<Name>)>,
-    #[serde(deserialize_with = "crate::schedule::solve::capacity")]
+    outputs: Vec<Output>,
+    #[serde(deserialize_with = "crate::schedule::text::capacity")]
     budget: Option<u128>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Output {
+    producer: Name,
+    bytes: Expr,
+    reads: BTreeSet<Name>,
+}
+
+/// Bytes of one execution, compared in field order.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct SlotUsage {
+    /// Peak live bytes of the modeled values.
+    pub(super) peak: u128,
+    /// Total slot capacity, including idle slots.
+    pub(super) reserved: u128,
 }
 
 impl Memory {
@@ -40,7 +56,8 @@ impl Memory {
         bytes: Expr,
         reads: impl IntoIterator<Item = impl Into<Name>>,
     ) -> Self {
-        self.outputs.push((producer.into(), bytes, reads.into_iter().map(Into::into).collect()));
+        let reads = reads.into_iter().map(Into::into).collect();
+        self.outputs.push(Output { producer: producer.into(), bytes, reads });
         self
     }
 
@@ -51,26 +68,27 @@ impl Memory {
         self
     }
 
-    pub(super) fn score(&self, slots: SlotUsage) -> Score {
-        let excess = excess([(Int::from(slots.reserved_bytes), self.budget)]);
-        Score { excess, slots: Some(slots), ..Score::default() }
+    pub(super) fn budget(&self) -> Option<u128> {
+        self.budget
     }
 
-    pub(super) fn enforce(&self, slots: SlotUsage) -> Result<()> {
+    /// The least excess over the budget first, then the least usage.
+    fn key(&self, usage: SlotUsage) -> (u128, SlotUsage) {
+        (self.budget.map_or(0, |budget| usage.reserved.saturating_sub(budget)), usage)
+    }
+
+    fn enforce(&self, plan: MemoryPlan) -> Result<MemoryPlan> {
+        let reserved = plan.usage.reserved;
         match self.budget {
-            Some(budget) if slots.reserved_bytes > budget => {
-                Err(Error::MemoryBudget { budget, reserved: slots.reserved_bytes })
-            }
-            _ => Ok(()),
+            Some(budget) if reserved > budget => Err(Error::MemoryBudget { budget, reserved }),
+            _ => Ok(plan),
         }
     }
 
     /// Assign buffers to a checked execution with its original parameters and reads.
     /// No scheduling or enumeration is repeated.
     pub fn measure(&self, plan: &CheckedPlan) -> Result<MemoryPlan> {
-        let plan = self.compile(plan)?.allocate(plan.clone())?;
-        self.enforce(plan.usage)?;
-        Ok(plan)
+        self.enforce(MemoryPlan::new(&self.values(plan)?, plan.clone())?)
     }
 
     /// Check a concrete plan, then assign buffers without reordering events.
@@ -89,39 +107,33 @@ impl Memory {
     /// pool considered and does not prove infeasibility.
     /// Retain the ordinary linearization on ties. This search is heuristic.
     pub fn schedule(&self, problem: &Problem, params: &Values, limit: usize) -> Result<MemoryPlan> {
-        let graph = self.prepare(problem, params, limit)?;
+        let baseline = problem.linearize(params, limit)?;
+        let values = self.values(&baseline)?;
+        let graph = Graph::new(&baseline, &values);
         let lower = graph.lower_bound();
-        let mut best = graph.allocate(graph.baseline.clone())?;
+        let mut best = MemoryPlan::new(&values, baseline.clone())?;
         for backward in [false, true] {
             if best.reserved_bytes() == lower {
                 break;
             }
             let plan = graph.greedy(backward)?;
-            if plan == *graph.baseline.plan() || plan == *best.checked.plan() {
+            if plan == *baseline.plan() || plan == *best.checked.plan() {
                 continue;
             }
-            let candidate = graph.allocate(problem.check_plan(plan, params, limit)?)?;
-            if self.score(candidate.usage) < self.score(best.usage) {
+            let candidate = MemoryPlan::new(&values, problem.check_plan(plan, params, limit)?)?;
+            if self.key(candidate.usage) < self.key(best.usage) {
                 best = candidate;
             }
         }
-        self.enforce(best.usage)?;
-        Ok(best)
+        self.enforce(best)
     }
 
-    pub(super) fn prepare(
-        &self,
-        problem: &Problem,
-        params: &Values,
-        limit: usize,
-    ) -> Result<Graph> {
-        self.compile(&problem.linearize(params, limit)?)
-    }
-
-    fn compile(&self, checked: &CheckedPlan) -> Result<Graph> {
+    /// Each output as a value that its producer acquires and its listed reads hold, among all
+    /// events of the plan. The readers of one output come in plan order.
+    pub(super) fn values(&self, checked: &CheckedPlan) -> Result<Events> {
         let mut sizes = BTreeMap::new();
         let mut reads = Vec::new();
-        for &(producer, ref bytes, ref names) in &self.outputs {
+        for &Output { producer, ref bytes, reads: ref names } in &self.outputs {
             let orders = checked.orders_from(producer)?;
             let bytes = u64::try_from(bytes.evaluate(checked.parameters())?)
                 .map_err(|_| invalid(format!("buffer size for {producer} must fit u64")))?;
@@ -136,19 +148,22 @@ impl Memory {
             }
         }
         let mut visits = runtime::Traversal::default();
-        let mut nodes = Vec::new();
-        for p in checked.events() {
+        let points: Vec<_> = checked.events().cloned().collect();
+        let mut readers = vec![Vec::new(); points.len()];
+        for &(event, reader) in reads.into_iter().flatten() {
             visits.step()?;
-            let bytes = sizes.get(&p.space.name()).copied().unwrap_or(0);
-            nodes.push(Node { bytes, ..Node::default() });
+            readers[event].push(reader);
         }
-        for &(i, j) in reads.into_iter().flatten() {
+        let mut values = Vec::new();
+        for (event, mut readers) in readers.into_iter().enumerate() {
             visits.step()?;
-            if nodes[i].users.insert(j) {
-                nodes[j].inputs.push(i);
+            if let Some(&bytes) = sizes.get(&points[event].space.name()) {
+                readers.sort_unstable();
+                readers.dedup();
+                values.push((event, u128::from(bytes), readers));
             }
         }
-        Ok(Graph { baseline: checked.clone(), nodes })
+        Ok(Events::unshared(points, values))
     }
 }
 
@@ -174,16 +189,43 @@ pub struct MemoryPlan {
 }
 
 impl MemoryPlan {
+    /// Assign slots to `values` in the order of `checked`. An unordered step is one group.
+    fn new(values: &Events, checked: CheckedPlan) -> Result<Self> {
+        let mut groups = BTreeMap::new();
+        let mut group = 0;
+        for step in &checked.plan().0 {
+            let points = step.points();
+            if matches!(step, Step::Unordered(_)) {
+                groups.extend(points.iter().map(|point| (point, group)));
+                group += 1;
+            } else {
+                groups.extend(points.iter().zip(group..));
+                group += points.len();
+            }
+        }
+        let steps = values.locate(|point| Ok::<_, Error>(Span::at(groups[point])))?;
+        let Slots { usage, capacities, outputs, .. } = Slots::assign(&values.occupy(steps)?)?;
+        let outputs: BTreeMap<_, _> =
+            outputs.into_iter().map(|(point, range, slot)| (point, (range, slot))).collect();
+        Ok(Self {
+            usage,
+            capacities,
+            assignments: outputs.iter().map(|(&p, &(_, slot))| (p.clone(), slot)).collect(),
+            ranges: outputs.into_values().map(|(range, _)| range).collect(),
+            checked,
+        })
+    }
+
     pub fn checked(&self) -> &CheckedPlan {
         &self.checked
     }
 
     pub fn peak_bytes(&self) -> u128 {
-        self.usage.peak_bytes
+        self.usage.peak
     }
 
     pub fn reserved_bytes(&self) -> u128 {
-        self.usage.reserved_bytes
+        self.usage.reserved
     }
 
     pub fn capacities(&self) -> &[u64] {
@@ -204,7 +246,8 @@ impl MemoryPlan {
 struct Node {
     bytes: u64,
     inputs: Vec<usize>,
-    users: BTreeSet<usize>,
+    /// The distinct readers.
+    users: Vec<usize>,
 }
 
 type Priority = (i128, i128, usize);
@@ -225,12 +268,25 @@ impl Node {
     }
 }
 
-pub(super) struct Graph {
-    baseline: CheckedPlan,
+/// The events of a baseline plan with their buffers, for a greedy reordering.
+struct Graph<'a> {
+    baseline: &'a CheckedPlan,
     nodes: Vec<Node>,
 }
 
-impl Graph {
+impl<'a> Graph<'a> {
+    fn new(baseline: &'a CheckedPlan, values: &Events) -> Self {
+        let mut nodes: Vec<_> = baseline.events().map(|_| Node::default()).collect();
+        for (producer, bytes, readers) in values.values() {
+            nodes[producer].bytes = size(bytes);
+            nodes[producer].users = readers.to_vec();
+            for &reader in readers {
+                nodes[reader].inputs.push(producer);
+            }
+        }
+        Self { baseline, nodes }
+    }
+
     fn input_bytes(&self, node: &Node) -> i128 {
         node.inputs.iter().map(|&a| i128::from(self.nodes[a].bytes)).sum()
     }
@@ -303,88 +359,54 @@ impl Graph {
         }
         Ok(Plan(steps))
     }
+}
 
-    fn allocate(&self, checked: CheckedPlan) -> Result<MemoryPlan> {
-        let mut launches = Vec::with_capacity(self.nodes.len());
-        let mut group = 0;
-        for step in &checked.plan().0 {
-            let mut events: Vec<_> = step.points().iter().map(|p| (self.node(p), p)).collect();
-            if matches!(step, Step::Unordered(_)) {
-                // Simultaneous outputs take idle slots in descending size order.
-                events.sort_unstable_by_key(|&(i, p)| (Reverse(self.nodes[i].bytes), p));
-                launches.extend(events.iter().map(|&(i, _)| (group, i)));
-                group += 1;
-            } else {
-                launches.extend((group..).zip(events.iter().map(|&(i, _)| i)));
-                group += events.len();
-            }
-        }
-        let Reservation { usage, capacities, ranges, slots } = self.reserve(launches)?;
-        let outputs = self.baseline.events().zip(slots.into_iter().zip(ranges));
-        let outputs: BTreeMap<_, _> = outputs.filter(|(_, (_, range))| range.bytes > 0).collect();
-        Ok(MemoryPlan {
-            checked,
-            usage,
-            capacities,
-            assignments: outputs.iter().map(|(&p, &(slot, _))| (p.clone(), slot)).collect(),
-            ranges: outputs.into_values().map(|(_, range)| range).collect(),
-        })
-    }
+fn size(bytes: u128) -> u64 {
+    u64::try_from(bytes).expect("every buffer size comes from a u64")
+}
 
-    /// The index of an instance in the baseline execution.
-    pub(super) fn node(&self, point: &Point) -> usize {
-        self.baseline.event(point)
-    }
+/// A reusable slot for each output of one execution.
+pub(super) struct Slots<'e> {
+    pub(super) usage: SlotUsage,
+    /// The first step at which every slot has its final capacity, or none without outputs.
+    pub(super) reserved_at: Option<usize>,
+    capacities: Vec<u64>,
+    outputs: Vec<(&'e Point, LiveRange, usize)>,
+}
 
-    /// Slots under a serial order of all nodes.
-    pub(super) fn usage(&self, order: impl Iterator<Item = usize>) -> Result<SlotUsage> {
-        Ok(self.reserve(order.enumerate())?.usage)
-    }
-
-    /// Assign slots to nodes in launch order, each with its execution group.
-    /// A group allocates all its outputs before retiring any input or scratch.
-    fn reserve(&self, launches: impl IntoIterator<Item = (usize, usize)>) -> Result<Reservation> {
-        let mut ranges = vec![LiveRange { start: 0, end: 0, bytes: 0 }; self.nodes.len()];
-        let mut outputs = Vec::new();
-        for (group, i) in launches {
-            runtime::charge(Work::MemoryEvent)?;
-            let Node { bytes, ref inputs, .. } = self.nodes[i];
-            if bytes > 0 {
-                ranges[i] = LiveRange { start: group, end: group, bytes };
-                outputs.push(i);
-            }
-            // Readers launch in group order, so the last one sets the end.
-            for &input in inputs {
-                ranges[input].end = group;
-            }
-        }
-        let mut pool = Pool::default();
-        let mut slots = vec![0; self.nodes.len()];
-        let spans = outputs.iter().map(|&i| {
-            let LiveRange { start, end, bytes } = ranges[i];
-            (Span { first: start, last: end }, u128::from(bytes))
+impl<'e> Slots<'e> {
+    /// A step allocates all its outputs, the largest first, before it retires any.
+    pub(super) fn assign(live: &Occupancy<'e, usize>) -> Result<Self> {
+        let ranges = live.allocations().map(|(point, bytes, Span { first, last })| {
+            (point, LiveRange { start: first, end: last, bytes: size(bytes) }, 0)
         });
-        let peak = busiest(spans, |change, output| {
-            let i = outputs[output];
+        let mut outputs: Vec<_> = ranges.collect();
+        outputs.sort_unstable_by_key(|&(point, range, _)| (Reverse(range.bytes), point));
+        let spans: Vec<_> = outputs
+            .iter()
+            .map(|(_, x, _)| (Span { first: x.start, last: x.end }, u128::from(x.bytes)))
+            .collect();
+        let mut pool = Pool::default();
+        let mut reserved_at = None;
+        let peak = busiest(spans, |change, i| {
+            let (_, range, slot) = &mut outputs[i];
             match change {
-                Change::Start => slots[i] = pool.take(ranges[i].bytes),
-                Change::End => pool.release(slots[i]),
+                Change::Start => {
+                    let (found, grown) = pool.take(range.bytes);
+                    *slot = found;
+                    if grown {
+                        reserved_at = Some(range.start);
+                    }
+                }
+                Change::End => pool.release(*slot),
             }
         })?;
         let usage = SlotUsage {
-            peak_bytes: peak.map_or(0, |(_, bytes)| bytes),
-            reserved_bytes: pool.capacities.iter().copied().map(u128::from).sum(),
+            peak: peak.map_or(0, |(_, bytes)| bytes),
+            reserved: pool.capacities.iter().copied().map(u128::from).sum(),
         };
-        Ok(Reservation { usage, capacities: pool.capacities, ranges, slots })
+        Ok(Self { usage, reserved_at, capacities: pool.capacities, outputs })
     }
-}
-
-/// Ranges and slots by node. A node without a buffer has a range of zero bytes.
-struct Reservation {
-    usage: SlotUsage,
-    capacities: Vec<u64>,
-    ranges: Vec<LiveRange>,
-    slots: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -395,16 +417,17 @@ struct Pool {
 }
 
 impl Pool {
-    // Smallest adequate slot, otherwise grow the largest free slot offline.
-    fn take(&mut self, bytes: u64) -> usize {
+    /// The smallest adequate slot, otherwise grow the largest free slot offline. Also says
+    /// whether the total capacity grew.
+    fn take(&mut self, bytes: u64) -> (usize, bool) {
         let best = self.free.range((bytes, 0)..).next().or_else(|| self.free.last());
         if let Some(&(capacity, slot)) = best {
             self.free.remove(&(capacity, slot));
             self.capacities[slot] = capacity.max(bytes);
-            slot
+            (slot, bytes > capacity)
         } else {
             self.capacities.push(bytes);
-            self.capacities.len() - 1
+            (self.capacities.len() - 1, true)
         }
     }
 

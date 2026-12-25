@@ -9,18 +9,20 @@ cap and the baseline wins in 13 ticks. At 15 bytes both fit, so the
 just replay tests/data/objectives/pipeline.json
 ```
 
-Rust exposes four methods on `schedule::objectives::Objectives`.
-Python, the CLI and Rust's `rank_json` accept the same file.
+Rust calls `schedule::objectives` directly. A ranking file saves one call
+for Python, the CLI and Rust's `RankingFile`.
 
-| Call | Inputs | Result |
+| Rust | Inputs | Result |
 |---|---|---|
-| `rank` | Named `candidates`, explicit tiers | Distinct assessments and rejections |
-| `best` | Serial `family`, nullable `memory_time` priority and weight | One checked schedule and its [serial measurements](memory.md) |
-| `frontier` | Symbolic `family` with pools | [Nondominated choices](retention.md) for repricing |
-| `improve` | Symbolic or timed `seed`, `search`, explicit tiers | Best assessment and completed trials |
+| `Objectives::rank` | Named candidates and tiers | Distinct assessments and rejections |
+| `Objectives::improve` | A seed, search settings and tiers | Best assessment and completed trials |
+| `Frontier::new` | Storage, a shared family and a context | [Nondominated choices](retention.md#symbolic-schedule-search) for repricing |
 
-Use empty tiers for `best` and `frontier`. They price the family's goals.
-A memory-time price requires pools and a positive weight.
+`Tier::goals(&problem, &family, Metric::Work)` turns the goals of a family
+into tiers, one per priority. `Ranking::best` gives the closest schedule even
+if nothing fits. `RankingFile::request` gives a request with the saved limits,
+and `run` works under the active request. In a file, `frontier` needs symbolic
+execution, storage and an empty tier list.
 
 ```python
 import json
@@ -84,7 +86,7 @@ assert report["best"]["scores"] == ["1"]
 overrun takes priority. Otherwise Icosa uses a first-tier measurement
 or the critical path. When several bindings reach the same timed peak,
 the violation report uses the first. Search uses the last with an
-allocation. A peak lists physical allocations and outstanding holds.
+allocation. A peak gives its cut and lists physical allocations and outstanding holds.
 A wait names the actual producer and consumer. Starting at
 `best_trial`, follow `parent` links in `trials` back to the seed at zero.
 Trial IDs start at one. A `tied` parent explains a two-edit improvement.
@@ -98,19 +100,21 @@ from a serial map. Recheck costs after further edits.
 
 Use the [pipeline file](../tests/data/objectives/pipeline.json) as a template.
 Set `icosa` to the producing version. Supply the parsed `problem` (domain
-and named rules), parameter `context`, enumeration `limit`, `machine`,
-`layout`, statement `costs`, `tiers` and one `call`. Both `request_limit`
-and `workspace_limit` are required. Use null for no bound. A limit aborts
-the comparison. Store byte capacities and point coordinates as decimal strings.
+and named rules), parameter `context`, `machine`, `storage` or null, `tiers`
+and one `call`. The `format` is 1, and another number is an error. Both
+`request_limit` and `workspace_limit` are required. Use null for no bound.
+A limit aborts the comparison. Store byte capacities and point coordinates
+as decimal strings.
 
-- Start `call.rank.candidates` with one baseline. A candidate has a distinct
+- The first of `call.rank.candidates` is the baseline. A candidate has a distinct
   `name` and a `source` containing one of `schedule_map`, `solve` or `family`.
   A supplied map must be injective and cover the entire domain. A solve uses
   the full solver settings from a [saved solve](replay.md), including tie order.
 - A family takes the shared solver settings and enumerates legal normalized
-  clocks in declaration order. It cannot be the baseline. Members get names
-  such as `tiny#1`.
-- Check every original hard rule globally. With `layout.pools`,
+  clocks in declaration order. The report keeps its best member, with a name
+  such as `tiny#1`. Use `call.frontier` to keep all tradeoffs. A family can be
+  the only candidate. As the baseline it has no `first_difference`.
+- Check every original hard rule globally. With `storage`,
   order every acquire before its distinct holds. Invalid inputs abort.
   Only hard rules create timing edges. A concurrent read before its
   acquire completes is an error. Include completion waits in the graph.
@@ -119,16 +123,26 @@ the comparison. Store byte capacities and point coordinates as decimal strings.
 
 ## Measurements
 
-Choose `"none"`, supplied `pools` or serial `slots` for the layout.
-With `"serial"`, each statement costs one by default. Supply nonnegative
-integer overrides in `costs`. Other machines require an empty cost map.
+The machine decides how a schedule runs. `"symbolic"` runs nothing. The
+others enumerate up to `limit` bindings, instances and pairs each.
+
+| Machine | Fields |
+|---|---|
+| `"symbolic"` | None |
+| `{"serial":{...}}` | `limit`, `costs` by statement (one by default), `slots` or null |
+| `{"timed":{...}}` | `limit`, `resources` with `capacities`, `tasks` and `overrides` |
+
+`storage` gives a [fixed layout](retention.md) with capacities. `slots` places
+[declared outputs](memory.md) in reusable slots, for example
+`{"budget":"4096","outputs":[{"producer":"P","bytes":{"linear":["128",[]]},"reads":["read"]}]}`.
+A budget is a capacity. Bytes below a capacity count only in a tier.
 Serial storage uses inclusive positions in the priority order.
 
-With `machine.timed`, give a bounded context binding every parameter. A
+With `timed`, give a bounded context binding every parameter. A
 `task` has integer `duration` and simultaneous `demands` on named
 renewable capacities. A point override replaces its task, for example
 `{"statement":"A","coordinates":["2"],"task":{"duration":4,"demands":{"gpu":1}}}`
-in `machine.timed.overrides`.
+in `resources.overrides`.
 
 Timestamps prioritize ready events. Start the earliest one that fits.
 Run it to completion. Independent tasks may overlap. Supply all queue
@@ -146,6 +160,8 @@ and makes no prediction about undeclared hardware effects.
 | `"memory_time"` | Physical bytes × elapsed ticks or serial cost units across all pools |
 | `{"work":"send"}` | Maximum serial cost strictly between endpoints |
 | `{"peak":"hbm"}` | Peak physical bytes in this pool |
+| `"slot_peak"` | Largest live bytes of the serial `slots` outputs |
+| `"slot_reserved"` | Capacity of all slots, including idle ones |
 | `{"distance":"send"}` | Maximum absolute difference in launch positions. Adjacent launches are one apart. |
 | `{"gap":"send"}` | Maximum absolute first timestamp coordinate difference |
 | `{"miss":"send"}` | One if any first coordinates differ, zero otherwise |
@@ -158,12 +174,12 @@ The [loop nest](../tests/data/objectives/nest.json) reduces the worst
 launch distance from 25 to 1 by fusing two dimensions.
 
 With `"symbolic"`, Icosa computes symbolic peak, gap and miss maxima.
-A peak then uses serial timestamp cuts. Slot reservations are separate.
+A peak then uses serial timestamp cuts.
 Empty rules cost zero. An unavailable or unbounded measurement fails.
 
 ## Costs and evidence
 
-Minimize tiers lexicographically after enforcing every pool cap at every
+Minimize tiers lexicographically after enforcing every capacity at every
 binding. Supply integer weights and unit conversions explicitly. For
 example, square the number of ticks beyond 10 with this tier.
 
@@ -185,7 +201,8 @@ evaluated against a map of measurements outside the search.
 The ranking report lists scores and top-level additive terms as
 decimal strings. `first_difference` indexes the first deciding tier
 against a fitting baseline. `witnesses` index observations. Execution
-indices refer to the displayed order. Violations give a binding, cut,
-bytes and cap. A null winner means no evaluated candidate fit. Inspect
+indices refer to the displayed order. Violations give a pool (null for
+the slot budget), binding, cut, bytes and cap. A cut is a `tick`, a serial
+`ordinal` or a symbolic `time`. A null winner means no evaluated candidate fit. Inspect
 `rejected` for duplicates, stalls and exhausted families before drawing
 conclusions. Ranking indices start at zero.

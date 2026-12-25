@@ -2,7 +2,7 @@
 use crate::lifetimes::layout::Layout;
 use crate::nm;
 
-use icosa::schedule::objectives::{Layout as Placement, Machine, Objectives};
+use icosa::schedule::objectives::{Candidate, Frontier, Machine, Metric, Objectives, Source, Tier};
 use icosa::schedule::retention::{Pool, PreparedStorage, RetentionCheck, SymbolicPeak};
 use icosa::{
     Error, Goals, Int, Name, Problem, Relation, Request, Result, SharedOptions, Values, Work,
@@ -113,7 +113,7 @@ fn overlapping_slices_release_independent_units() -> Result<()> {
     for (start, peak) in [(1, 60), (3, 40)] {
         let clock = format!("{{A[]->[0];X[]->[1];B[]->[{start}];Y[]->[4]}}").parse()?;
         let trace = layout.at(&clock)?;
-        let usage = trace.usage("ram", 1)?;
+        let usage = trace.live(1)?.usage("ram")?;
         let model = trace.profile(&"{[]}".parse()?, 1)?;
         assert_eq!(model.peak("ram")?.unwrap().bytes, Int::from(peak));
         assert_eq!(model.fitting()?.is_empty()?, peak > 40);
@@ -147,15 +147,7 @@ fn reprice_incomparable_clocks_without_solving_again() -> Result<()> {
     let strategy =
         SharedOptions { coefficients: vec![vec![]], max_offset: 0, ..Default::default() };
     let ctx: icosa::Set = "{[]}".parse()?;
-    let mut frontier = Objectives {
-        machine: Machine::Symbolic,
-        layout: Placement::Pools(layout.clone()),
-        context: ctx.clone(),
-        limit: 0,
-        costs: [].into(),
-        tiers: vec![],
-    }
-    .frontier(&p, &strategy)?;
+    let mut frontier = Frontier::new(&p, &layout, &strategy, &ctx)?;
     assert_eq!(frontier.choices().len(), 2);
     let warm = Request::default();
     warm.run(|| {
@@ -176,18 +168,7 @@ fn reprice_incomparable_clocks_without_solving_again() -> Result<()> {
         c.schedule.instantiate(&Values::new(), 4)?;
     }
     let short = SharedOptions { budget: 1, ..strategy };
-    assert!(matches!(
-        Objectives {
-            machine: Machine::Symbolic,
-            layout: Placement::Pools(layout.clone()),
-            context: ctx.clone(),
-            limit: 0,
-            costs: [].into(),
-            tiers: vec![]
-        }
-        .frontier(&p, &short),
-        Err(Error::Limit(_))
-    ));
+    assert!(matches!(Frontier::new(&p, &layout, &short, &ctx), Err(Error::Limit(_))));
     Ok(())
 }
 
@@ -201,30 +182,21 @@ fn pricing_a_required_read_keeps_it_mandatory() -> Result<()> {
         budget: 2,
         ..Default::default()
     };
-    let measured = Objectives {
-        machine: Machine::Serial,
-        layout: Placement::None,
+    let ranking = Objectives {
         context: ctx.clone(),
-        limit: 4,
-        costs: [].into(),
-        tiers: vec![],
+        machine: Machine::Serial { limit: 4, costs: [].into(), slots: None },
+        storage: None,
+        tiers: Tier::goals(&p, &strategy, Metric::Work)?,
     }
-    .best(&p, &strategy, None)?;
-    assert_eq!(measured.schedule.clock().unwrap().order, [(nm("P"), 0), (nm("R"), 0)]);
-    assert_eq!(measured.summary.gaps[&nm("read")].cost, 0);
+    .rank(&p, &[Candidate { name: "all".into(), source: Source::Family(strategy.clone()) }])?;
+    let ranked = ranking.best().unwrap();
+    assert_eq!(ranked.scores, [Int::ZERO]);
 
     let layout = stream()?;
-    let result = Objectives {
-        machine: Machine::Symbolic,
-        layout: Placement::Pools(layout.clone()),
-        context: ctx.clone(),
-        limit: 0,
-        costs: [].into(),
-        tiers: vec![],
-    }
-    .frontier(&p, &strategy)?;
+    let result = Frontier::new(&p, &layout, &strategy, &ctx)?;
     let (choice, _) = result.best(&[])?;
-    assert_eq!(choice.schedule.clock(), measured.schedule.clock());
+    assert_eq!(choice.schedule.clock().unwrap().order, [(nm("P"), 0), (nm("R"), 0)]);
+    assert!(choice.schedule.map()?.is_equal(&ranked.schedule_map)?);
     assert_eq!(choice.penalties[&nm("read")], Int::ZERO);
     Ok(())
 }
@@ -236,17 +208,7 @@ fn symbolic_schedule_search_never_materializes_the_stream() -> Result<()> {
     let strategy = SharedOptions { max_offset: 1, ..Default::default() };
     let req = Request::new(Some(250_000), None);
     let layout = stream()?;
-    let front = req.run(|| {
-        Objectives {
-            machine: Machine::Symbolic,
-            layout: Placement::Pools(layout.clone()),
-            context: ctx.clone(),
-            limit: 0,
-            costs: [].into(),
-            tiers: vec![],
-        }
-        .frontier(&p, &strategy)
-    })?;
+    let front = req.run(|| Frontier::new(&p, &layout, &strategy, &ctx))?;
     let (choice, excess) = front.best(&[])?;
     assert_eq!(choice.peaks[&nm("device")], 8.into());
     assert_eq!(excess, Int::ZERO);

@@ -5,9 +5,11 @@ mod symbolic_goals;
 mod timed;
 use crate::{nm, shared};
 use icosa::schedule::memory::Memory;
-use icosa::schedule::objectives::rank_json;
-use icosa::schedule::objectives::{Layout, Machine, Objectives};
-use icosa::{Error, Expr, Goals, Point, Problem, Request, Result, SharedOptions, Values, Work};
+use icosa::schedule::objectives::{
+    Assessment, Candidate, Cost, Machine, Metric, Objectives, Ranking, RankingFile, Source, Tier,
+};
+use icosa::schedule::retention::Cut;
+use icosa::{Error, Expr, Goals, Int, Point, Problem, Result, Schedule, SharedOptions, Values};
 use serde_json::{Value, json};
 
 /// A pipeline with resources, storage and two candidates.
@@ -22,20 +24,55 @@ fn solver(name: &str, ties: &[&str]) -> Value {
     *s.goals_mut() = Goals::new().tie_break(ties.iter().copied());
     json!({"solve":s})
 }
-fn rank(input: &Value) -> Result<Value> {
-    Ok(serde_json::from_str(&rank_json(&input.to_string())?).unwrap())
+fn run(text: &str) -> Result<String> {
+    let file = RankingFile::from_json(text)?;
+    file.request().run(|| file.run())
 }
 
-fn serial(context: &icosa::Set, limit: usize, layout: Layout) -> Objectives {
+fn rank(input: &Value) -> Result<Value> {
+    Ok(serde_json::from_str(&run(&input.to_string())?).unwrap())
+}
+
+fn serial(context: &icosa::Set, limit: usize, slots: Option<Memory>) -> Objectives {
     Objectives {
-        machine: Machine::Serial,
-        layout,
         context: context.clone(),
-        limit,
-        costs: [].into(),
+        machine: Machine::Serial { limit, costs: [].into(), slots },
+        storage: None,
         tiers: vec![],
     }
 }
+
+/// Rank a whole family by its goals, after the tiers of `model`.
+fn search(mut model: Objectives, problem: &Problem, family: &SharedOptions) -> Result<Ranking> {
+    model.tiers.extend(Tier::goals(problem, family, Metric::Work)?);
+    let source = Source::Family(family.clone());
+    model.rank(problem, &[Candidate { name: "all".into(), source }])
+}
+
+fn slot_tiers() -> Vec<Tier> {
+    let tier = |metric| Tier::Independent(Cost::Metric(metric));
+    vec![tier(Metric::SlotPeak), tier(Metric::SlotReserved)]
+}
+
+fn slot_search(
+    context: &icosa::Set,
+    memory: Memory,
+    problem: &Problem,
+    family: &SharedOptions,
+) -> Result<Ranking> {
+    let mut model = serial(context, 8, Some(memory));
+    model.tiers = slot_tiers();
+    search(model, problem, family)
+}
+
+fn slots(found: &Assessment) -> [&Int; 2] {
+    [Metric::SlotPeak, Metric::SlotReserved].map(|metric| found.worst(&metric).unwrap())
+}
+
+fn gap(found: &Assessment, rule: &str) -> u128 {
+    found.serial.as_ref().unwrap().gaps[&nm(rule)].cost
+}
+
 const TOKENS: &str = "domain=[N]->{Send[0]; Token[0,i]:0<=i<N; Wait[1]}
     chain={Token[0,i]->Token[0,i+1]}
     order={Send[0]->Wait[1]}
@@ -51,17 +88,21 @@ fn a_single_tick_can_hide_a_whole_loop() -> Result<()> {
     let ordinary = shared(&problem, &strategy)?.instantiate(&params, 32)?;
     assert_eq!(ordinary.observations()[&nm("near")].gap, 1);
     assert_eq!(ordinary.plan().0[0].points()[0], Point::new("Send", [0]));
-    let mut model = serial(&context, 32, Layout::None);
-    model.costs.insert(nm("Token"), 3);
-    let result = model.best(&problem, &strategy, None)?;
-    let plan = result.schedule.instantiate(&params, 32)?;
-    assert_eq!(plan.observations()[&nm("near")].gap, 1);
-    assert_eq!(plan.plan().0[0].points()[4], Point::new("Send", [0]));
-    assert_eq!(result.summary.gaps[&nm("near")].cost, 0);
+    let model = || {
+        let mut model = serial(&context, 32, None);
+        let costs = [(nm("Token"), 3)].into();
+        model.machine = Machine::Serial { limit: 32, costs, slots: None };
+        model
+    };
+    let ranking = search(model(), &problem, &strategy)?;
+    let best = ranking.best().unwrap();
+    assert_eq!(best.worst(&Metric::Gap("near".into())), Some(&Int::from(1)));
+    assert_eq!(gap(best, "near"), 0);
 
     let forced = format!("{TOKENS}\nstart={{Send[0]->Token[0,0]}}").parse()?;
-    let result = model.best(&forced, &strategy, None)?;
-    let gap = &result.summary.gaps[&nm("near")];
+    let ranking = search(model(), &forced, &strategy)?;
+    let summary = ranking.best().unwrap().serial.as_ref().unwrap();
+    let gap = &summary.gaps[&nm("near")];
     assert_eq!(gap.cost, 12);
     assert_eq!(gap.parameters, params);
     assert_eq!(gap.pair, (Point::new("Send", [0]), Point::new("Wait", [1])));
@@ -80,12 +121,12 @@ fn aligned_statements_share_a_tick_and_keep_the_first_zero_gap() -> Result<()> {
         max_offset: 0,
         ..SharedOptions::default()
     };
-    let result = serial(&context, 8, Layout::None).best(&problem, &strategy, None)?;
-    let gap = &result.summary.gaps[&nm("near")];
+    let ranking = search(serial(&context, 8, None), &problem, &strategy)?;
+    let best = ranking.best().unwrap();
+    assert_eq!(best.worst(&Metric::Miss("align".into())), Some(&Int::ZERO));
+    let gap = &best.serial.as_ref().unwrap().gaps[&nm("near")];
     assert_eq!(gap.cost, 0);
     assert_eq!(gap.parameters[&nm("N")], 1.into());
-    let plan = result.schedule.instantiate(&gap.parameters, 8)?;
-    assert_eq!(plan.plan().0.len(), 1);
     Ok(())
 }
 
@@ -97,14 +138,15 @@ fn weighted_work_trades_off_named_rules_and_charges_mirrors_once() -> Result<()>
         other={B[]~A[]}"
         .parse()?;
     let context = "{[]}".parse()?;
-    let mut execution = serial(&context, 4, Layout::None);
-    execution.costs = [(nm("B"), 4), (nm("C"), 3)].into();
     for (weight, near, other) in [(1, 0, 3), (2, 4, 0)] {
         let goals = Goals::new().tier([("near", 1), ("other", weight)]).tie_break(["B", "C"]);
         let strategy = SharedOptions { goals, max_offset: 0, ..SharedOptions::default() };
-        let result = execution.best(&problem, &strategy, None)?;
-        assert_eq!(result.summary.gaps[&nm("near")].cost, near);
-        assert_eq!(result.summary.gaps[&nm("other")].cost, other);
+        let mut model = serial(&context, 8, None);
+        let costs = [(nm("B"), 4), (nm("C"), 3)].into();
+        model.machine = Machine::Serial { limit: 8, costs, slots: None };
+        let ranking = search(model, &problem, &strategy)?;
+        let best = ranking.best().unwrap();
+        assert_eq!((gap(best, "near"), gap(best, "other")), (near, other));
     }
     Ok(())
 }
@@ -122,27 +164,66 @@ fn omitted_slots_differ_from_zero_and_budgets_include_idle_capacity() -> Result<
         .parse()?;
     let context = "{[]}".parse()?;
     let strategy = SharedOptions { max_offset: 0, ..SharedOptions::default() };
-    let plain = serial(&context, 4, Layout::None).best(&problem, &strategy, None)?;
-    assert!(plain.summary.slots.is_none());
-    let run = |memory| serial(&context, 4, Layout::Slots(memory)).best(&problem, &strategy, None);
-    let empty = run(Memory::new())?.summary.slots.unwrap();
-    assert_eq!((empty.peak_bytes, empty.reserved_bytes), (0, 0));
+    let run = |memory| slot_search(&context, memory, &problem, &strategy);
+    let mut plain = serial(&context, 8, None);
+    plain.tiers = slot_tiers();
+    assert!(matches!(search(plain, &problem, &strategy), Err(Error::Invalid(_))));
+    let empty = run(Memory::new().with_budget(0))?;
+    assert_eq!(slots(empty.best().unwrap()), [&Int::ZERO; 2]);
+    assert!(empty.winner.is_some());
 
     // B reuses A's 8-byte slot and stays live while C needs another 2 bytes.
     let memory =
         Memory::new().buffer("A", 8, NO_READS).buffer("B", 1, ["read"]).buffer("C", 2, NO_READS);
-    let slots = run(memory.clone())?.summary.slots.unwrap();
-    assert_eq!((slots.peak_bytes, slots.reserved_bytes), (8, 10));
-    assert!(matches!(
-        run(memory.with_budget(8)),
-        Err(Error::MemoryBudget { budget: 8, reserved: 10 })
-    ));
+    let free = run(memory.clone())?;
+    assert_eq!(slots(free.best().unwrap()), [&Int::from(8), &Int::from(10)]);
+    let capped = run(memory.with_budget(8))?;
+    assert!(capped.winner.is_none());
+    let violation = &capped.best().unwrap().violations[0];
+    assert_eq!((violation.pool, violation.capacity), (None, 8));
+    assert_eq!((&violation.bytes, &violation.cut), (&Int::from(10), &Cut::Ordinal(2)));
     Ok(())
 }
 
 // Adjacent producers close the gap but keep both outputs live.
 #[test]
-fn slot_bytes_are_minimized_before_goal_tiers() -> Result<()> {
+fn slot_bytes_count_only_in_declared_tiers_and_budgets() -> Result<()> {
+    let problem: Problem = "domain={A[];B[];C[];D[]}
+        u={A[]->C[]}
+        v={B[]->D[]}
+        near={A[]~B[]}"
+        .parse()?;
+    let candidate = |name: &str, map: &str| -> Result<_> {
+        Ok(Candidate { name: name.into(), source: Source::ScheduleMap(map.parse()?) })
+    };
+    let candidates = [
+        candidate("apart", "{A[]->[0];C[]->[1];B[]->[2];D[]->[3]}")?,
+        candidate("adjacent", "{A[]->[0];B[]->[1];C[]->[2];D[]->[3]}")?,
+    ];
+    let context = "{[]}".parse()?;
+    let work = Tier::Worst(Cost::Metric(Metric::Work("near".into())));
+    let rank = |slots: Option<Memory>, mut tiers: Vec<Tier>| {
+        tiers.push(work.clone());
+        Objectives { tiers, ..serial(&context, 8, slots) }.rank(&problem, &candidates)
+    };
+    let memory = Memory::new().buffer("A", 1, ["u"]).buffer("B", 1, ["v"]);
+    for slots in [None, Some(memory.clone())] {
+        assert_eq!(rank(slots, vec![])?.winner.as_deref(), Some("adjacent"));
+    }
+    let tiered = rank(Some(memory.clone()), slot_tiers())?;
+    assert_eq!(tiered.winner.as_deref(), Some("apart"));
+
+    let over = rank(Some(memory.with_budget(0)), vec![])?;
+    assert_eq!(over.winner, None);
+    assert_eq!(over.best().unwrap().name, "apart");
+    let excess: Vec<_> = over.candidates.iter().map(|c| c.excess.clone()).collect();
+    assert_eq!(excess, [Int::from(1), Int::from(2)]);
+    assert!(over.candidates.iter().all(|c| c.violations.len() == 1));
+    Ok(())
+}
+
+#[test]
+fn a_family_is_searched_for_slots_before_goals() -> Result<()> {
     let problem: Problem = "domain={A[];B[];C[];D[]}
         use_a={A[]->C[]}
         use_b={B[]->D[]}
@@ -151,13 +232,13 @@ fn slot_bytes_are_minimized_before_goal_tiers() -> Result<()> {
     let context = "{[]}".parse()?;
     let strategy =
         SharedOptions { coefficients: vec![vec![]], max_offset: 0, ..SharedOptions::default() };
-    let plain = serial(&context, 8, Layout::None).best(&problem, &strategy, None)?;
-    assert_eq!(plain.summary.gaps[&nm("near")].cost, 0);
+    let plain = search(serial(&context, 8, None), &problem, &strategy)?;
+    assert_eq!(gap(plain.best().unwrap(), "near"), 0);
     let memory = Memory::new().buffer("A", 4, ["use_a"]).buffer("B", 4, ["use_b"]);
-    let planned = serial(&context, 8, Layout::Slots(memory)).best(&problem, &strategy, None)?;
-    let slots = planned.summary.slots.unwrap();
-    assert_eq!((slots.peak_bytes, slots.reserved_bytes), (4, 4));
-    assert_eq!(planned.summary.gaps[&nm("near")].cost, 1);
+    let planned = slot_search(&context, memory, &problem, &strategy)?;
+    let best = planned.best().unwrap();
+    assert_eq!(slots(best), [&Int::from(4); 2]);
+    assert_eq!(gap(best, "near"), 1);
     Ok(())
 }
 
@@ -169,25 +250,25 @@ fn affine_search_enforces_pool_capacity_and_minimizes_live_bytes() -> Result<()>
     let p: Problem = STREAM.parse()?;
     let baseline = shared(&p, &strategy)?.instantiate(&Values::new(), 8)?;
     assert_eq!(model.analyze(&p, baseline.plan().clone(), &Values::new(), 8)?.peak_bytes(), 512);
-    let run = |budget| serial(&context, 8, Layout::Slots(model.clone().with_budget(budget)));
+    let run = |problem: &Problem, budget| {
+        slot_search(&context, model.clone().with_budget(budget), problem, &strategy)
+    };
     for budget in [128, 512] {
-        let result = run(budget).best(&p, &strategy, None)?;
-        let slots = result.summary.slots.unwrap();
-        assert_eq!((slots.peak_bytes, slots.reserved_bytes), (128, 128));
-        let checked = result.schedule.instantiate(&Values::new(), 8)?;
+        let ranking = run(&p, budget)?;
+        let best = ranking.best().unwrap();
+        assert_eq!(ranking.winner.as_ref(), Some(&best.name));
+        assert_eq!(slots(best), [&Int::from(128); 2]);
+        let schedule = Schedule::from_map(p.clone(), &best.schedule_map)?;
+        let checked = schedule.instantiate(&Values::new(), 8)?;
         let actual = model.analyze(&p, checked.plan().clone(), &Values::new(), 8)?;
-        assert_eq!(actual.peak_bytes(), slots.peak_bytes);
-        assert_eq!(actual.reserved_bytes(), slots.reserved_bytes);
+        assert_eq!((actual.peak_bytes(), actual.reserved_bytes()), (128, 128));
     }
-    assert!(matches!(
-        run(127).best(&p, &strategy, None),
-        Err(Error::MemoryBudget { reserved: 128, .. })
-    ));
     let forced = format!("{STREAM}\nforce={{P[3]->R[0]}}").parse()?;
-    assert!(matches!(
-        run(128).best(&forced, &strategy, None),
-        Err(Error::MemoryBudget { reserved: 512, .. })
-    ));
+    for (problem, budget, reserved) in [(&p, 127, 128), (&forced, 128, 512)] {
+        let ranking = run(problem, budget)?;
+        assert_eq!(ranking.winner, None);
+        assert_eq!(ranking.best().unwrap().violations[0].bytes, Int::from(reserved));
+    }
     Ok(())
 }
 
@@ -200,50 +281,31 @@ fn a_budget_must_hold_for_every_binding_and_legality_even_outside_it() -> Result
     let model = Memory::new().buffer_expr("P", Expr::var("N") * 8, ["read"]);
     let context = "[N]->{[]:1<=N<=2}".parse()?;
     let strategy = SharedOptions { max_offset: 2, ..SharedOptions::default() };
-    let answer = serial(&context, 8, Layout::Slots(model.clone())).best(&p, &strategy, None)?;
-    assert_eq!(answer.summary.slots.unwrap().peak_bytes, 32);
-    answer.schedule.instantiate(&Values::from([("N".into(), 3.into())]), 8)?;
-    let insufficient = serial(&context, 8, Layout::Slots(model.with_budget(31)));
-    assert!(matches!(
-        insufficient.best(&p, &strategy, None),
-        Err(Error::MemoryBudget { reserved: 32, .. })
-    ));
+    let free = slot_search(&context, model.clone(), &p, &strategy)?;
+    let best = free.best().unwrap();
+    assert_eq!(slots(best)[0], &Int::from(32));
+    let schedule = Schedule::from_map(p.clone(), &best.schedule_map)?;
+    schedule.instantiate(&Values::from([("N".into(), 3.into())]), 8)?;
+    let tight = model.with_budget(31);
+    let over = slot_search(&context, tight.clone(), &p, &strategy)?;
+    assert_eq!(over.winner, None);
+    let violation = &over.best().unwrap().violations[0];
+    assert_eq!(violation.bytes, Int::from(32));
+    assert_eq!(violation.parameters[&nm("N")], 2.into());
     let strategy = SharedOptions { budget: 1, ..strategy };
-    assert!(matches!(insufficient.best(&p, &strategy, None), Err(Error::Limit(_))));
+    assert!(matches!(slot_search(&context, tight, &p, &strategy), Err(Error::Limit(_))));
     Ok(())
 }
 
 #[test]
-fn bounded_search_refuses_incomplete_contexts_and_counts_normalized_candidates() -> Result<()> {
+fn a_context_must_be_finite_and_give_every_parameter() -> Result<()> {
     let p: Problem = TOKENS.parse()?;
     let strategy = SharedOptions { max_offset: 2, ..SharedOptions::default() };
-
     for context in
         ["{[]}", "{[i]:i=1}", "[N]->{[]:N>0}", "[N]->{[]:N<0 and N>0}", "[N]->{[]:1<=N<=9}"]
     {
-        assert!(serial(&context.parse()?, 8, Layout::None).best(&p, &strategy, None).is_err());
+        assert!(search(serial(&context.parse()?, 8, None), &p, &strategy).is_err());
     }
-    let request = Request::default();
-    let context = "[N]->{[]:N=1}".parse()?;
-    request.run(|| serial(&context, 8, Layout::None).best(&p, &strategy, None))?;
-    assert_eq!(request.count(Work::Feasibility), (27 - 8) * 6);
-    Ok(())
-}
-
-#[test]
-fn best_keeps_one_incumbent_as_the_family_grows() -> Result<()> {
-    let problem: Problem = "domain={A[i]:0<=i<8}".parse()?;
-    let model = serial(&"{[]}".parse()?, 8, Layout::None);
-    let run = |n| {
-        let request = Request::default();
-        let family = SharedOptions { coefficients: vec![vec![1]; n], ..Default::default() };
-        let result = request.run(|| model.best(&problem, &family, None))?;
-        Ok::<_, Error>((result.schedule.map()?, request.peak_workspace_bytes(), request.total()))
-    };
-    let (clock, space, work) = run(1)?;
-    let (again, peak, more) = run(64)?;
-    assert_eq!(again, clock);
-    assert_eq!(peak, space);
-    assert!(space > 0 && more > work);
+    search(serial(&"[N]->{[]:N=1}".parse()?, 8, None), &p, &strategy)?;
     Ok(())
 }

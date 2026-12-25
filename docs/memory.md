@@ -4,7 +4,7 @@
 |---|---|
 | How many bytes does a finite plan need? | `Memory::measure` |
 | Can reordering the same events reduce the pool? | `Memory::schedule` |
-| Which clock works across several input sizes? | `Objectives::best with Layout::Slots` |
+| Which clock works across several input sizes? | [`Objectives::rank`](objectives.md) with `slots` |
 | What stays live with a fixed layout? | [`Retention`](retention.md) |
 | Can two writes safely share a cell? | [Storage proofs](storage-proofs.md) |
 
@@ -49,36 +49,96 @@ Both analysis and scheduling return `Error::MemoryBudget` if no candidate fits.
 Among the orders it tries, the scheduler prefers a lower peak and then
 a smaller pool. It can trade parallelism for memory. A failed search
 does not prove that the budget is infeasible. See the
-[finite memory model](design.md#finite-memory-plans) and run
+[finite memory model](#finite-memory-plans) and run
 `cargo run --locked --example memory` for a comparison with affine schedules.
+
+## Finite memory plans
+
+`Memory` models one output per instance of a declared statement.
+`buffer` takes a constant size. `buffer_expr` evaluates an integer expression
+once per producer for each parameter assignment. Arithmetic is exact, with
+floor division and Euclidean remainder. The result must be in `1..=u64::MAX`.
+All instances of that producer have the same size in the resulting plan.
+The caller names required rules that use it. Multiple reads by one consumer
+count once. Additional ordering edges do not extend the lifetime. Supply a
+final read or release event for storage retained through the end of a plan.
+Unmodeled outputs contribute zero. This is one storage pool without
+alignment, aliasing, in-place donation or allocator overhead.
+
+`CheckedPlan` retains the parameter assignment and the verified pairs
+of each required rule, grouped by source statement. Each pair takes two
+event indices. Empty groups preserve valid declarations on empty inputs.
+Indices identify events in plan traversal order. Events in an unordered
+step remain incomparable. Clones share the immutable plan.
+
+`Memory::measure` uses these pairs directly. `Memory::analyze` first
+checks a supplied plan against the domain and scoped rules. Both count
+each output from allocation through its last reader, inclusive. A producer with no readers uses scratch space during its own
+execution. Sequence points run one by one. An unordered step allocates
+every output before freeing anything, allowing all siblings to overlap.
+The peak is exact under those assumptions. For each output choose the
+smallest adequate free slot. If none fits, grow the largest free slot in
+the plan or create a slot when all are occupied. Allocate those final
+capacities before execution. The pool can exceed peak live bytes.
+
+`Memory::schedule` starts with the ordinary finite linearization. It tries
+building a topological order forward and backward. Each search minimizes
+the immediate change in retained bytes among ready events. Forward, the
+last reader releases its input. Backward, the first reader encountered
+adds that input to the set needed by the suffix. Break ties by smaller
+allocation, then baseline order. Recheck each new order against the
+original problem.
+
+`with_budget` limits total reserved bytes for every entry point. A candidate
+within budget always wins over one outside it. Among fitting plans prefer
+lower peak, then lower reserved bytes, keeping the baseline on equal cost.
+If none fits, `Error::MemoryBudget` reports the cap and the smallest pool
+tried. A lower peak can require a larger pool. Stop early when reserved bytes
+reach the largest sum of input and output bytes required by any one event.
+Both ordering and slot selection are heuristics. The scheduler does not
+optimize soft goals or prove that a memory cap is infeasible.
+
+The enumeration limit applies independently to domain size and total rule
+pairs. A request charges one `Work::MemoryEvent` per greedy selection and
+per event in each allocation pass. Building the allocation graph charges
+traversal work for nodes and selected read pairs. A new measurement of a
+checked plan skips enumeration and validation.
 
 ## Optimize intervening work and live bytes
 
 ```rust
-use icosa::schedule::{objectives::{Layout, Machine, Objectives}, memory::Memory};
+use icosa::schedule::memory::Memory;
+use icosa::schedule::objectives::{Candidate, Cost, Machine, Metric, Objectives, Source, Tier};
 use icosa::{Problem, SharedOptions};
 
 let problem: Problem = "domain=[N]->{P[i]:0<=i<N; R[i]:0<=i<N}
     read={P[i]->R[i]}
     near={P[i]~R[i]}".parse()?;
-let context = "[N]->{[]:1<=N<=8}".parse()?;
+let family = SharedOptions::default();
 let memory = Memory::new().buffer("P", 128, ["read"]).with_budget(128);
+let mut tiers = vec![Tier::Worst(Cost::Metric(Metric::SlotPeak))];
+tiers.extend(Tier::goals(&problem, &family, Metric::Work)?);
 let model = Objectives {
-    context, limit: 32, machine: Machine::Serial, layout: Layout::Slots(memory),
-    costs: [("P".into(), 3)].into(), tiers: vec![],
+    context: "[N]->{[]:1<=N<=8}".parse()?,
+    machine: Machine::Serial { limit: 32, costs: [("P".into(), 3)].into(), slots: Some(memory) },
+    storage: None,
+    tiers,
 };
-let result = model.best(&problem, &SharedOptions::default(), None)?;
-assert_eq!(result.summary.slots.unwrap().peak_bytes, 128);
-assert_eq!(result.summary.gaps[&"near".into()].cost, 0);
+let candidates = [Candidate { name: "all".into(), source: Source::Family(family) }];
+let ranking = model.rank(&problem, &candidates)?;
+assert!(ranking.winner.is_some());
+let best = ranking.best().unwrap();
+assert_eq!(best.worst(&Metric::SlotPeak), Some(&128.into()));
+assert_eq!(best.worst(&Metric::Work("near".into())), Some(&0.into()));
 # Ok::<(), icosa::Error>(())
 ```
 
 For small problems, search for one shared clock across a bounded parameter
 context. Every hard order holds globally. The measurements and memory cap
-apply to the context only. Each instance costs one unit by default. Near
-counts the work strictly between the endpoints, including within one tick.
-With a memory model, minimize worst peak live bytes and reserved capacity
-before the named goal tiers. The search tries statement permutations and
+apply to the context only. Each instance costs one unit by default.
+`Metric::Work` counts the work strictly between the endpoints, including
+within one tick. The budget always applies. Live and reserved bytes rank
+only where a tier names them. The search tries statement permutations and
 offsets under `SharedOptions::budget`. The
 [tests](../tests/schedule/execution/mod.rs) cover both cases below.
 
@@ -107,8 +167,8 @@ late   = { P[3] ~! R[0] }
 
 `late` prefers to delay every `R` by three ticks, which keeps four buffers
 alive. With 128 bytes per buffer and a budget of 128 bytes, the search
-alternates `P` and `R` and reuses one buffer. With 127 bytes it returns
-`MemoryBudget`. That error concerns storage and says nothing about the order.
+alternates `P` and `R` and reuses one buffer. With 127 bytes there is no
+winner, and `Ranking::best` gives the closest schedule with its violation.
 
 ## Count live bytes under a clock
 

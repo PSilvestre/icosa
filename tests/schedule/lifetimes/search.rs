@@ -1,12 +1,14 @@
-//! Storage-aware clock search through `Objectives::best`.
+//! Storage-aware clock search through a ranked family.
 //!
-//! Every result is replayed independently: the clock is rechecked against the
-//! original rules, instantiated per binding, and its serial order is swept with
+//! Every result is replayed independently: the map is rechecked against the
+//! original rules, enumerated per binding, and its serial order is swept with
 //! the storage relations. Storage sweeps sequence events by serial ordinal,
 //! even within one outer tick.
 use crate::nm;
-use icosa::schedule::objectives::{Layout, Machine, Measured, Objectives};
-use icosa::schedule::retention::{Pool, Retained, Storage, Violation};
+use icosa::schedule::objectives::{
+    Assessment, Candidate, Cost, Machine, Metric, Objectives, Source, Tier,
+};
+use icosa::schedule::retention::{Cut, Peak, Pool, Storage};
 use icosa::schedule::{Plan, Step};
 use icosa::{
     Error, Goals, Int, Point, Problem, Relation, Request, Result, Schedule, Set, SharedOptions,
@@ -89,14 +91,15 @@ fn stream(holds: &str) -> Result<Case> {
 }
 
 impl Case {
+    /// The best schedule of the family, whether or not it fits.
     fn solve(
         &self,
-        memory_time: Option<(u32, u32)>,
+        tiers: Vec<Tier>,
         problem: &Problem,
         strategy: &SharedOptions,
         capacity: Option<u128>,
         limit: usize,
-    ) -> Result<Measured> {
+    ) -> Result<Assessment> {
         let pools =
             vec![Pool { name: "hbm".into(), allocations: self.allocations.clone(), capacity }];
         let storage = Storage {
@@ -108,50 +111,54 @@ impl Case {
             pools,
         };
         let costs = self.costs.iter().map(|&(name, units)| (name.into(), units)).collect();
-        Objectives {
+        let model = Objectives {
             context: self.context.clone(),
-            limit,
-            costs,
-            tiers: vec![],
-            machine: Machine::Serial,
-            layout: Layout::Pools(storage.prepare()?),
-        }
-        .best(problem, strategy, memory_time)
+            machine: Machine::Serial { limit, costs, slots: None },
+            storage: Some(storage.prepare()?),
+            tiers,
+        };
+        let source = Source::Family(strategy.clone());
+        let ranking = model.rank(problem, &[Candidate { name: "all".into(), source }])?;
+        let best = ranking.best().unwrap().name.clone();
+        assert!(ranking.winner.is_none_or(|winner| winner == best));
+        Ok(ranking.candidates.into_iter().find(|c| c.name == best).unwrap())
     }
 
-    fn replay(&self, problem: &Problem, found: &Measured, params: &Values) -> Result<Occupancy> {
-        let order = serial(problem, &found.schedule, params)?;
+    fn replay(&self, problem: &Problem, found: &Assessment, params: &Values) -> Result<Occupancy> {
+        let order = serial(problem, &found.schedule_map, params)?;
         occupancy(self, &slots(&order, self.costs), params)
     }
 
     /// Memory-time and the peak are the worst over all bindings. The cut is
     /// the earliest serial ordinal of the peak at its binding. Every case
     /// backs one value per allocation, so logical and physical bytes agree.
-    fn assert_measured(&self, problem: &Problem, found: &Measured) -> Result<()> {
-        assert!(found.summary.slots.is_none());
+    fn assert_measured(&self, problem: &Problem, found: &Assessment) -> Result<()> {
         let mut worst = (0, 0);
         for params in &self.bindings {
             let replay = self.replay(problem, found, params)?;
             worst = (worst.0.max(replay.memory_time), worst.1.max(replay.peak()));
         }
-        let [peak] = found.summary.peaks.as_slice() else { panic!("expected one pool") };
-        assert_eq!(
-            (found.summary.memory_time, peak.physical, peak.logical),
-            (worst.0, worst.1, worst.1)
-        );
+        let [peak] = peaks(found) else { panic!("expected one pool") };
+        assert_eq!((peak.physical, peak.logical), (worst.1, worst.1));
+        assert_eq!(found.worst(&Metric::MemoryTime), Some(&Int::from(worst.0)));
         let live = self.replay(problem, found, &peak.parameters)?.live;
-        let first = live.iter().position(|&bytes| bytes == peak.physical).map(Int::from);
+        let first = live.iter().position(|&bytes| bytes == peak.physical);
         assert_eq!(peak.pool, nm("hbm"));
-        assert_eq!(peak.cut, first.into_iter().collect::<Vec<_>>());
+        assert_eq!(peak.cut, first.map(Cut::Ordinal));
         Ok(())
     }
 }
 
-/// Recheck the clock against the original rules and return its serial order.
-fn serial(problem: &Problem, schedule: &Schedule, params: &Values) -> Result<Vec<Point>> {
-    problem.check_clock(schedule.clock().unwrap())?;
-    let checked = schedule.instantiate(params, LIMIT)?;
-    Ok(checked.plan().0.iter().flat_map(|step| step.points().iter().cloned()).collect())
+fn peaks(found: &Assessment) -> &[Peak] {
+    &found.serial.as_ref().unwrap().peaks
+}
+
+/// Recheck the map against the original rules and return its order.
+fn serial(problem: &Problem, map: &Relation, params: &Values) -> Result<Vec<Point>> {
+    Schedule::from_map(problem.clone(), map)?;
+    let mut order = map.pairs(params, LIMIT)?;
+    order.sort_by(|(_, a), (_, b)| a.coordinates.cmp(&b.coordinates));
+    Ok(order.into_iter().map(|(point, _)| point).collect())
 }
 
 fn slots(order: &[Point], costs: &[(&str, u64)]) -> Slots {
@@ -226,17 +233,26 @@ fn legal(problem: &Problem, order: &[Point]) -> Result<bool> {
     }
 }
 
-fn fits(search: Measured) -> Measured {
-    assert!(search.summary.first_over.is_none());
-    search
+fn fits(found: Assessment) -> Assessment {
+    assert!(found.violations.is_empty());
+    found
 }
 
-fn assert_witness(closest: &Measured, violation: &Violation) {
-    let peak = &violation.peak;
-    assert_eq!(closest.summary.peaks.first(), Some(peak));
-    assert_eq!(violation.excess, peak.physical - violation.capacity);
-    assert!(violation.retained.windows(2).all(|w| w[0].bytes >= w[1].bytes));
-    assert_eq!(violation.retained.iter().map(|r| r.bytes).sum::<u128>(), peak.physical);
+/// The violation of the single pool, checked against its peak.
+fn overrun(found: &Assessment) -> (u128, u128) {
+    let [violation] = found.violations.as_slice() else { panic!("expected one violation") };
+    let peak = &peaks(found)[0];
+    assert_eq!(violation.pool, Some(peak.pool));
+    assert_eq!(violation.bytes, Int::from(peak.physical));
+    assert_eq!(violation.parameters, peak.parameters);
+    assert_eq!(Some(&violation.cut), peak.cut.as_ref());
+    assert_eq!(found.excess, Int::from(peak.physical - violation.capacity));
+    (violation.capacity, peak.physical)
+}
+
+/// Only the capacities rank.
+fn flat() -> Vec<Tier> {
+    vec![Tier::Worst(Cost::Constant(0))]
 }
 
 #[test]
@@ -253,20 +269,23 @@ fn memory_time_matches_exhaustive_serial_orders_in_its_tier() -> Result<()> {
     }
     assert_eq!(reference.len(), 20);
     // With an empty slope every clock is one tick, and only serial order differs.
-    for (near, memory, expected) in [(0, 1, (0, 58)), (1, 0, (1, 48))] {
+    for (memory_first, expected) in [(false, (0, 58)), (true, (1, 48))] {
         let rank =
-            |&(gap, time): &(u128, u128)| if near < memory { (gap, time) } else { (time, gap) };
+            |&(gap, time): &(u128, u128)| if memory_first { (time, gap) } else { (gap, time) };
         assert_eq!(reference.iter().copied().min_by_key(rank), Some(expected));
         let strategy = SharedOptions {
             coefficients: vec![vec![]],
             max_offset: 0,
-            goals: Goals::new().weigh("near", near, 1),
+            goals: Goals::new().weigh("near", 0, 1),
             ..SharedOptions::default()
         };
-        let found = fits(case.solve(Some((memory, 1)), &problem, &strategy, None, LIMIT)?);
-        assert_eq!((found.summary.gaps[&nm("near")].cost, found.summary.memory_time), expected);
-        let plan = found.schedule.instantiate(&Values::new(), LIMIT)?;
-        assert_eq!(plan.plan().0.len(), 1);
+        let mut tiers = Tier::goals(&problem, &strategy, Metric::Work)?;
+        let time = Tier::Worst(Cost::Metric(Metric::MemoryTime));
+        tiers.insert(if memory_first { 0 } else { tiers.len() }, time);
+        let found = fits(case.solve(tiers, &problem, &strategy, None, LIMIT)?);
+        assert_eq!(found.scores.len(), 2);
+        assert_eq!(found.worst(&Metric::Work("near".into())), Some(&Int::from(expected.0)));
+        assert_eq!(found.worst(&Metric::MemoryTime), Some(&Int::from(expected.1)));
         case.assert_measured(&problem, &found)?;
     }
     Ok(())
@@ -278,31 +297,15 @@ fn capacity_must_hold_at_the_worst_binding() -> Result<()> {
     let case = stream("[N]->{F[]->V[i]:0<=i<N}")?;
     let strategy =
         SharedOptions { coefficients: vec![vec![0]], max_offset: 1, ..SharedOptions::default() };
-    let fitted = fits(case.solve(None, &problem, &strategy, Some(24), LIMIT)?);
+    let fitted = fits(case.solve(flat(), &problem, &strategy, Some(24), LIMIT)?);
     case.assert_measured(&problem, &fitted)?;
     let worst = Values::from([(nm("N"), Int::from(3))]);
-    assert_eq!(
-        (&fitted.summary.peaks[0].parameters, fitted.summary.peaks[0].physical),
-        (&worst, 24)
-    );
+    assert_eq!((&peaks(&fitted)[0].parameters, peaks(&fitted)[0].physical), (&worst, 24));
 
     // N = 1 and N = 2 fit in 16 bytes. N = 3 does not under any clock.
-    let search = case.solve(None, &problem, &strategy, Some(16), LIMIT)?;
-    let closest = search;
-    let violation = closest.summary.first_over.as_deref().unwrap();
-    assert_eq!((violation.capacity, violation.excess), (16, 8));
-    assert_witness(&closest, violation);
+    let closest = case.solve(flat(), &problem, &strategy, Some(16), LIMIT)?;
+    assert_eq!(overrun(&closest), (16, 24));
     case.assert_measured(&problem, &closest)?;
-    let mut retained = violation.retained.clone();
-    retained.sort_by(|a, b| a.allocation.cmp(&b.allocation));
-    let expected: Vec<_> = (0..3)
-        .map(|i| Retained {
-            allocation: Point::new("M", [i]),
-            bytes: 8,
-            holders: vec![scalar("F")],
-        })
-        .collect();
-    assert_eq!(retained, expected);
     Ok(())
 }
 
@@ -312,15 +315,12 @@ fn an_unreachable_capacity_returns_the_closest_legal_clock() -> Result<()> {
     let case = stream("[N]->{R[i]->V[i]:0<=i<N}")?;
     let strategy = SharedOptions { max_offset: 3, ..SharedOptions::default() };
     // `late` keeps V[0] and V[1] live together. Wider offsets retain more.
-    let search = case.solve(None, &problem, &strategy, Some(8), LIMIT)?;
-    let closest = search;
-    let violation = closest.summary.first_over.as_deref().unwrap();
-    assert_eq!((violation.capacity, violation.excess, violation.peak.physical), (8, 8, 16));
-    assert_witness(&closest, violation);
+    let closest = case.solve(flat(), &problem, &strategy, Some(8), LIMIT)?;
+    assert_eq!(overrun(&closest), (8, 16));
     case.assert_measured(&problem, &closest)?;
 
-    let fitted = fits(case.solve(None, &problem, &strategy, Some(16), LIMIT)?);
-    assert_eq!(fitted.summary.peaks[0].physical, 16);
+    let fitted = fits(case.solve(flat(), &problem, &strategy, Some(16), LIMIT)?);
+    assert_eq!(peaks(&fitted)[0].physical, 16);
     case.assert_measured(&problem, &fitted)
 }
 
@@ -331,7 +331,7 @@ fn exhausted_limits_never_report_a_fit() -> Result<()> {
     let strategy =
         SharedOptions { coefficients: vec![vec![0]], max_offset: 1, ..SharedOptions::default() };
     let run = |strategy: &SharedOptions, limit| {
-        case.solve(None, &problem, strategy, Some(24), limit).map(|_| ())
+        case.solve(flat(), &problem, strategy, Some(24), limit).map(|_| ())
     };
     assert!(matches!(run(&strategy, 2), Err(Error::Limit(_))));
     let single = SharedOptions { budget: 1, ..strategy.clone() };
@@ -346,14 +346,10 @@ fn exhausted_limits_never_report_a_fit() -> Result<()> {
 }
 
 #[test]
-fn storage_search_rejects_zero_weight_and_malformed_storage() -> Result<()> {
+fn storage_search_rejects_malformed_storage() -> Result<()> {
     let problem: Problem = SCALAR.parse()?;
     let strategy =
         SharedOptions { coefficients: vec![vec![]], max_offset: 0, ..SharedOptions::default() };
-    let case = scalar_case()?;
-    let zero = case.solve(Some((0, 0)), &problem, &strategy, None, LIMIT);
-    assert!(matches!(zero, Err(Error::Invalid(_))));
-
     let malformed = [
         // A pool must cover every allocation.
         Case { allocations: "{Ma[];Mb[]}".parse()?, ..scalar_case()? },
@@ -363,7 +359,7 @@ fn storage_search_rejects_zero_weight_and_malformed_storage() -> Result<()> {
         Case { acquires: "{A[]->Va[];B[]->Vb[];X[]->Vd[]}".parse()?, ..scalar_case()? },
     ];
     for case in &malformed {
-        let result = case.solve(None, &problem, &strategy, None, LIMIT);
+        let result = case.solve(flat(), &problem, &strategy, None, LIMIT);
         assert!(matches!(result, Err(Error::Invalid(_))));
     }
     Ok(())

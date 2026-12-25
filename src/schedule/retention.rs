@@ -6,15 +6,12 @@
 //! parameters and a projection. An allocation is live iff some value backed
 //! by it was acquired by the cut and some value backed by it is kept from
 //! the cut, so gaps between aliased values stay live.
-mod optimize;
 mod profile;
 pub(super) mod replay;
-pub(super) mod score;
-pub use optimize::{Choice, Frontier};
 pub(super) use profile::Endpoints;
 pub use profile::{StorageProfile, SymbolicPeak};
 
-use crate::algebra::{Side, Sign, Space, aligned, lex_less, lex_positive};
+use crate::algebra::{Side, Sign, Space, aligned, lex_positive};
 use crate::runtime::Traversal;
 use crate::schedule::Times;
 use crate::solver::Formula;
@@ -26,7 +23,7 @@ use std::sync::Arc;
 
 /// A storage model for one program. Composition follows data left to right.
 ///
-/// [`Storage::prepare`] returns [`Error::Invalid`](crate::Error::Invalid)
+/// [`Storage::prepare`] returns [`Error::Invalid`]
 /// unless `acquires` maps exactly one event to each value, `holds` targets
 /// only values, `backing` gives each value exactly one allocation, `bytes`
 /// gives each value and allocation exactly one nonnegative size in an
@@ -58,7 +55,7 @@ pub struct Storage {
 pub struct Pool {
     pub name: Name,
     pub allocations: Set,
-    #[serde(deserialize_with = "crate::schedule::solve::capacity")]
+    #[serde(deserialize_with = "crate::schedule::text::capacity")]
     pub capacity: Option<u128>,
 }
 
@@ -68,6 +65,19 @@ pub struct Pool {
 pub struct Live {
     pub values: Set,
     pub allocations: Set,
+    model: Arc<Model>,
+}
+
+impl Live {
+    /// Exact live bytes of one pool as a function of the parameters and the
+    /// cut. Maximize `physical` over a parameter context to bound the pool there.
+    pub fn usage(&self, pool: impl Into<Name>) -> Result<Usage> {
+        let Storage { backing, bytes, .. } = &self.model.storage;
+        let allocations = self.model.allocations(pool.into())?;
+        let values = self.values.intersection(&backing.preimage(allocations)?)?;
+        let allocations = self.allocations.intersection(allocations)?;
+        Ok(Usage { logical: values.weighted(bytes)?, physical: allocations.weighted(bytes)? })
+    }
 }
 
 /// Live bytes of one pool as functions of the parameters and the cut.
@@ -79,21 +89,31 @@ pub struct Usage {
     pub physical: PiecewisePolynomial,
 }
 
+/// One step of an execution.
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Cut {
+    /// A time tuple of the clock, or its prefix for a shorter depth.
+    Time(Vec<Int>),
+    /// The number of earlier instances in a serial order.
+    Ordinal(usize),
+    /// Elapsed ticks since the start.
+    Tick(#[serde(serialize_with = "crate::schedule::text::decimal")] u128),
+}
+
 /// The largest physical usage of one pool at fixed parameters.
 ///
-/// `logical` is measured at the same cut. Ties select the earliest cut. From
-/// [`Retention::check`], `cut` is the clock time tuple, or its prefix for a
-/// shorter depth. From a storage search it holds one serial step ordinal.
-/// A pool without allocations at these parameters reports zero with an
-/// empty `cut`. Live zero-byte allocations still give a cut.
+/// `logical` is measured at the same cut. Ties select the earliest cut. A pool
+/// without allocations at these parameters reports zero and no cut. Live
+/// zero-byte allocations still give a cut.
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Peak {
     pub pool: Name,
     pub parameters: Values,
-    pub cut: Vec<Int>,
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
+    pub cut: Option<Cut>,
+    #[serde(serialize_with = "crate::schedule::text::decimal")]
     pub logical: u128,
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
+    #[serde(serialize_with = "crate::schedule::text::decimal")]
     pub physical: u128,
 }
 
@@ -101,7 +121,7 @@ pub struct Peak {
 #[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Retained {
     pub allocation: Point,
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
+    #[serde(serialize_with = "crate::schedule::text::decimal")]
     pub bytes: u128,
     pub holders: Vec<Point>,
 }
@@ -109,12 +129,10 @@ pub struct Retained {
 /// The first pool, in caller order, whose peak exceeds its capacity.
 /// `excess` is the physical peak minus the capacity. `retained` lists the
 /// live allocations at the peak, largest first.
-#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
-pub struct Violation {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Overrun {
     pub peak: Peak,
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
     pub capacity: u128,
-    #[serde(serialize_with = "crate::schedule::solve::decimal")]
     pub excess: u128,
     pub retained: Vec<Retained>,
 }
@@ -124,7 +142,7 @@ pub struct Violation {
 pub enum RetentionCheck {
     /// Peaks per pool in caller order.
     Fits(Vec<Peak>),
-    Exceeds(Box<Violation>),
+    Exceeds(Box<Overrun>),
     /// An acquire or hold event at these parameters has no clock.
     MissingClock(Point),
 }
@@ -153,10 +171,10 @@ impl crate::Problem {
     }
 }
 
-/// `lifetimes` are the [`crate::Problem::storage_orders`] of the layout.
-pub(super) fn check_lifetimes(times: &Times, lifetimes: &Relation) -> Result<()> {
-    if !times.guarantees(lifetimes)? {
-        return Err(invalid("rules must order each acquire before the holds of its value"));
+/// `orders` are the [`crate::Problem::storage_orders`] of the layout.
+pub(super) fn check_lifetimes(times: &Times, orders: &Relation) -> Result<()> {
+    if !times.guarantees(orders)? {
+        return Err(invalid("each acquire must precede the holds of its value"));
     }
     Ok(())
 }
@@ -182,6 +200,11 @@ impl Model {
         }
         let scratch = self.values.difference(&self.holds.range()?)?;
         Ok(self.holds.union(&self.acquires.restrict_range(&scratch)?))
+    }
+
+    fn allocations(&self, pool: Name) -> Result<&Set> {
+        let pool = self.pools.iter().find(|p| p.name == pool).ok_or_else(|| unknown_pool(pool))?;
+        Ok(&pool.allocations)
     }
 
     pub(super) fn parameters(&self) -> impl Iterator<Item = &Name> {
@@ -253,7 +276,7 @@ fn check_pools(pools: &[Pool], allocations: &Set) -> Result<()> {
     Ok(())
 }
 
-fn unknown_pool(name: Name) -> Error {
+pub(super) fn unknown_pool(name: Name) -> Error {
     invalid(format!("unknown pool '{name}'"))
 }
 
@@ -291,12 +314,32 @@ fn select(stamps: &Relation, condition: &Formula, cuts: &[Name]) -> Result<Set> 
     Ok(Set::derived(out, &aligned(stamps.parameters(), cuts)))
 }
 
-// Inputs acquired by the cut and kept from it, on a prefix of `depth`.
-fn between(acquired: &Relation, kept: &Relation, depth: usize) -> Result<Set> {
-    charge_order(depth)?;
-    let cuts = cut_names(depth);
-    let born = select(acquired, &side(depth, false), &cuts)?;
-    born.intersection(&select(kept, &side(depth, true), &cuts)?)
+/// The first and last events of each value or allocation. They depend on the
+/// layout only, so a family of clocks shares them.
+struct Lifetimes {
+    starts: Relation,
+    ends: Relation,
+}
+
+impl Lifetimes {
+    fn of_values(model: &Model) -> Result<Self> {
+        Ok(Self { starts: model.acquires.reverse(), ends: model.keeps()?.reverse() })
+    }
+
+    fn of_allocations(model: &Model) -> Result<Self> {
+        let Self { starts, ends } = Self::of_values(model)?;
+        let owners = model.backing.reverse();
+        Ok(Self { starts: owners.then(&starts)?, ends: owners.then(&ends)? })
+    }
+
+    /// Acquired by the cut and kept from it, on the first `depth` time coordinates.
+    fn live(&self, clock: &Relation, depth: usize) -> Result<Set> {
+        charge_order(depth)?;
+        let cuts = cut_names(depth);
+        let (acquired, kept) = (self.starts.then(clock)?, self.ends.then(clock)?);
+        let born = select(&acquired, &side(depth, false), &cuts)?;
+        born.intersection(&select(&kept, &side(depth, true), &cuts)?)
+    }
 }
 
 /// Clock-independent validation shared by all orders of the same layout.
@@ -341,17 +384,19 @@ impl PreparedStorage {
 
     /// Attach a new event clock without validating the layout again.
     pub fn at(&self, clock: &Relation) -> Result<Retention> {
-        // One common time space and a single time per instance.
-        Times::from_maps([clock])?;
+        let times = Times::from_maps([clock])?;
         let model = self.0.clone();
         let cuts = cut_names(clock_depth(clock));
         if model.parameters().chain(clock.parameters()).any(|p| cuts.contains(p)) {
             return Err(invalid("inputs use a reserved cut parameter"));
         }
         let missing = model.events.difference(&clock.domain()?)?.sample()?.map(|(point, _)| point);
-        let retention = Retention { model, clock: clock.clone(), missing };
-        retention.check_lifetimes()?;
-        Ok(retention)
+        // Tied events are simultaneous, so only an earlier hold is wrong.
+        let reversed = model.holds.then(&model.acquires.reverse())?;
+        if !times.ordered(&reversed, None)?.is_empty()? {
+            return Err(invalid("a hold precedes the acquire of its value"));
+        }
+        Ok(Retention { model, clock: clock.clone(), missing })
     }
 }
 
@@ -370,7 +415,7 @@ impl Retention {
     }
 
     /// One acquire or hold event without a clock. Symbolic live sets and
-    /// usage are [`Error::Invalid`](crate::Error::Invalid) while this is set.
+    /// usage are [`Error::Invalid`] while this is set.
     pub fn missing(&self) -> Option<&Point> {
         self.missing.as_ref()
     }
@@ -386,37 +431,14 @@ impl Retention {
     /// simultaneous. Depth zero is valid only for a zero-dimensional clock.
     pub fn live(&self, depth: usize) -> Result<Live> {
         self.check_symbolic(depth)?;
-        let acquired = self.stamps(&self.model.acquires)?;
-        let kept = self.stamps(&self.model.keeps()?)?;
-        let values = between(&acquired, &kept, depth)?;
-        // Reuse the value times instead of composing the clock again.
-        let owners = self.model.backing.reverse();
-        let allocations = between(&owners.then(&acquired)?, &owners.then(&kept)?, depth)?;
-        Ok(Live { values, allocations })
-    }
-
-    /// Exact live bytes of one pool as a function of the parameters and the
-    /// cut. Maximize `physical` over a parameter context to bound the pool there.
-    pub fn usage(&self, pool: impl Into<Name>, depth: usize) -> Result<Usage> {
-        let pool = pool.into();
-        let allocations = self.pool(pool)?;
-        let live = self.live(depth)?;
-        let backed = self.model.backing.preimage(allocations)?;
-        let values = live.values.intersection(&backed)?;
-        let allocations = live.allocations.intersection(allocations)?;
-        let bytes = &self.model.bytes;
-        Ok(Usage { logical: values.weighted(bytes)?, physical: allocations.weighted(bytes)? })
+        let values = Lifetimes::of_values(&self.model)?.live(&self.clock, depth)?;
+        let allocations = Lifetimes::of_allocations(&self.model)?.live(&self.clock, depth)?;
+        Ok(Live { values, allocations, model: Arc::clone(&self.model) })
     }
 
     /// Bytes of every allocation in the pool, independent of the clock.
     pub fn reserved(&self, pool: impl Into<Name>) -> Result<PiecewisePolynomial> {
-        let pool = pool.into();
-        self.pool(pool)?.weighted(&self.model.bytes)
-    }
-
-    fn pool(&self, name: Name) -> Result<&Set> {
-        let pool = self.model.pools.iter().find(|pool| pool.name == name);
-        pool.map(|pool| &pool.allocations).ok_or_else(|| unknown_pool(name))
+        self.model.allocations(pool.into())?.weighted(&self.model.bytes)
     }
 
     fn check_symbolic(&self, depth: usize) -> Result<()> {
@@ -429,26 +451,6 @@ impl Retention {
     fn check_depth(&self, depth: usize) -> Result<()> {
         if depth > self.depth() || (depth == 0 && self.depth() > 0) {
             return Err(invalid("cut depth must be between one and the clock depth"));
-        }
-        Ok(())
-    }
-
-    // Each input of `events` with the time of its events.
-    fn stamps(&self, events: &Relation) -> Result<Relation> {
-        events.reverse().then(&self.clock)
-    }
-
-    // A hold strictly before the acquire of its value. Events without a
-    // clock contribute no pairs.
-    fn check_lifetimes(&self) -> Result<()> {
-        let Some(time) = self.clock.pair_views().next().map(|p| p.target) else { return Ok(()) };
-        charge_order(time.arity())?;
-        let order = lex_less(Side::Input, Side::Output, time.arity());
-        let earlier =
-            Relation::derived(BTreeMap::from([((time.clone(), time.clone()), order)]), &[]);
-        let acquired = self.stamps(&self.model.acquires)?;
-        if self.model.holds.image_intersects(&self.clock, &acquired, &earlier)? {
-            return Err(invalid("a hold precedes the acquire of its value"));
         }
         Ok(())
     }

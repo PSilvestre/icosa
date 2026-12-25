@@ -4,7 +4,7 @@
 //! `Exceeds` result is evidence for that execution only.
 use crate::lifetimes::layout::Layout;
 use crate::{controlled, nm, rel};
-use icosa::schedule::retention::{Peak, Retention, RetentionCheck, Violation};
+use icosa::schedule::retention::{Cut, Overrun, Peak, Retention, RetentionCheck};
 use icosa::{
     Error, Int, LimitReason, Name, Point, Problem, Relation, Request, Result, Reuse, ReuseCheck,
     Set, Times, Values, Work, last_reader_orders,
@@ -51,12 +51,14 @@ fn at(name: &str, index: i64) -> Point {
     Point::new(name, [index])
 }
 
+/// An empty cut stands for a pool without allocations.
 fn peak(pool: &str, cut: &[i64], logical: u128, physical: u128) -> Peak {
-    let cut = cut.iter().copied().map(Int::from).collect();
+    let cut = cut.iter().copied().map(Int::from).collect::<Vec<_>>();
+    let cut = (!cut.is_empty()).then_some(Cut::Time(cut));
     Peak { pool: pool.into(), parameters: Values::new(), cut, logical, physical }
 }
 
-fn exceeds(check: RetentionCheck) -> Violation {
+fn exceeds(check: RetentionCheck) -> Overrun {
     match check {
         RetentionCheck::Exceeds(violation) => *violation,
         other => panic!("expected a violation, got {other:?}"),
@@ -64,7 +66,7 @@ fn exceeds(check: RetentionCheck) -> Violation {
 }
 
 /// Retained allocations with their sizes, in reported order.
-fn retained(violation: &Violation) -> Vec<(Point, u128)> {
+fn retained(violation: &Overrun) -> Vec<(Point, u128)> {
     violation.retained.iter().map(|r| (r.allocation.clone(), r.bytes)).collect()
 }
 
@@ -417,7 +419,8 @@ fn a_zero_arity_clock_is_one_step() -> Result<()> {
     let retention = retention(&case, "{ P[] -> []; Q[] -> [] }")?;
     assert_eq!(retention.depth(), 0);
     let check = retention.check(&Values::new(), 0, 64)?;
-    let peaks = vec![peak("hbm", &[], 7, 7), peak("spare", &[], 0, 0)];
+    let hbm = Peak { cut: Some(Cut::Time(vec![])), ..peak("hbm", &[], 7, 7) };
+    let peaks = vec![hbm, peak("spare", &[], 0, 0)];
     assert_eq!(check, RetentionCheck::Fits(peaks));
     assert!(matches!(retention.check(&Values::new(), 1, 64), Err(Error::Invalid(_))));
     Ok(())

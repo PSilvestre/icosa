@@ -1,4 +1,5 @@
 {
+  "format": 1,
   "icosa": "0.20.0",
   "problem": {
     "domain": "{PrepareA[];SendA[];WaitA[];FinishA[];PrepareB[];SendB[];WaitB[];FinishB[]}",
@@ -9,34 +10,33 @@
     ]
   },
   "context": "{[]}",
-  "limit": 1000,
   "machine": {
     "timed": {
-      "capacities": {"gpu": 1, "link": 1, "host": 1},
-      "tasks": {
-        "PrepareA": {"duration": 2, "demands": {"gpu": 1}},
-        "SendA": {"duration": 4, "demands": {"link": 1}},
-        "WaitA": {"duration": 1, "demands": {"host": 1}},
-        "FinishA": {"duration": 1, "demands": {"gpu": 1}},
-        "PrepareB": {"duration": 2, "demands": {"gpu": 1}},
-        "SendB": {"duration": 2, "demands": {"link": 1}},
-        "WaitB": {"duration": 1, "demands": {"host": 1}},
-        "FinishB": {"duration": 4, "demands": {"gpu": 1}}
-      },
-      "overrides": []
+      "limit": 1000,
+      "resources": {
+        "capacities": {"gpu": 1, "link": 1, "host": 1},
+        "tasks": {
+          "PrepareA": {"duration": 2, "demands": {"gpu": 1}},
+          "SendA": {"duration": 4, "demands": {"link": 1}},
+          "WaitA": {"duration": 1, "demands": {"host": 1}},
+          "FinishA": {"duration": 1, "demands": {"gpu": 1}},
+          "PrepareB": {"duration": 2, "demands": {"gpu": 1}},
+          "SendB": {"duration": 2, "demands": {"link": 1}},
+          "WaitB": {"duration": 1, "demands": {"host": 1}},
+          "FinishB": {"duration": 4, "demands": {"gpu": 1}}
+        },
+        "overrides": []
+      }
     }
   },
-  "layout": {
-    "pools": {
-      "values": "{A[];Alias[];B[];Scratch[]}",
-      "acquires": "{PrepareA[]->A[];PrepareA[]->Alias[];PrepareB[]->B[];FinishB[]->Scratch[]}",
-      "holds": "{SendA[]->A[];WaitA[]->Alias[];WaitB[]->B[]}",
-      "backing": "{A[]->X[];Alias[]->X[];B[]->Y[];Scratch[]->Z[]}",
-      "bytes": "{A[]->[8];Alias[]->[4];B[]->[1];Scratch[]->[6];X[]->[8];Y[]->[1];Z[]->[6]}",
-      "pools": [{"name": "hbm", "allocations": "{X[];Y[];Z[]}", "capacity": "15"}]
-    }
+  "storage": {
+    "values": "{A[];Alias[];B[];Scratch[]}",
+    "acquires": "{PrepareA[]->A[];PrepareA[]->Alias[];PrepareB[]->B[];FinishB[]->Scratch[]}",
+    "holds": "{SendA[]->A[];WaitA[]->Alias[];WaitB[]->B[]}",
+    "backing": "{A[]->X[];Alias[]->X[];B[]->Y[];Scratch[]->Z[]}",
+    "bytes": "{A[]->[8];Alias[]->[4];B[]->[1];Scratch[]->[6];X[]->[8];Y[]->[1];Z[]->[6]}",
+    "pools": [{"name": "hbm", "allocations": "{X[];Y[];Z[]}", "capacity": "15"}]
   },
-  "costs": {},
   "tiers": [{"worst": "makespan"}, {"worst": "memory_time"}, {"worst": {"wait": "send"}}],
   "request_limit": null,
   "workspace_limit": null,

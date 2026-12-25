@@ -1,6 +1,7 @@
 use super::{PIPELINE, problem, rank};
 use icosa::schedule::objectives::{
-    Candidate, Cost, Metric, Objectives, Search, Source, Stop, Tier, Transformation, Verdict,
+    Candidate, Cost, Machine, Metric, Objectives, Search, Source, Stop, Tier, Transformation,
+    Verdict,
 };
 use icosa::{Error, LimitReason, Problem, Relation, Request, Result, Schedule};
 use serde_json::{Value, json};
@@ -9,7 +10,7 @@ const FUSION: &str = include_str!("../../data/objectives/fusion.json");
 
 fn pipeline(seed: usize, capacity: usize, attempts: usize) -> Value {
     let mut x: Value = serde_json::from_str(PIPELINE).unwrap();
-    x["layout"]["pools"]["pools"][0]["capacity"] = json!(capacity.to_string());
+    x["storage"]["pools"][0]["capacity"] = json!(capacity.to_string());
     x["call"] = json!({"improve":{"seed":x["call"]["rank"]["candidates"][seed],"search":{"attempts":attempts}}});
     x
 }
@@ -48,8 +49,8 @@ fn one_seed_discovers_both_pipeline_tradeoffs() -> Result<()> {
 fn the_peak_counts_physical_backing_once() -> Result<()> {
     let pressure = rank(&pipeline(1, 9, 1))?;
     let peak = &pressure["focus"]["0"];
-    assert_eq!(peak["kind"], "timed_peak");
-    assert_eq!(peak["tick"], "5");
+    assert_eq!(peak["kind"], "peak");
+    assert_eq!(peak["cut"]["tick"], "5");
     assert_eq!(peak["allocations"].as_array().unwrap().len(), 3);
     assert_eq!(
         peak["allocations"][0],
@@ -67,8 +68,7 @@ fn tied_peaks_report_the_first_binding_and_guide_from_the_last() -> Result<()> {
     let mut input = pipeline(1, 9, 1);
     input["context"] = json!("[N] -> {[] : 0 <= N <= 1}");
     input["tiers"] = json!([{"worst":{"peak":"hbm"}}]);
-    input["layout"]["pools"]["holds"] =
-        json!("[N] -> {SendA[]->A[];WaitA[]->Alias[]:N=0;WaitB[]->B[]}");
+    input["storage"]["holds"] = json!("[N] -> {SendA[]->A[];WaitA[]->Alias[]:N=0;WaitB[]->B[]}");
 
     let guided = rank(&input)?;
     assert_eq!(guided["focus"]["0"]["parameters"]["N"], "1");
@@ -88,9 +88,9 @@ fn zero_byte_peak_guidance_skips_bindings_without_allocations() -> Result<()> {
     let mut input = pipeline(1, 15, 1);
     input["context"] = json!("[N] -> {[] : 0 <= N <= 1}");
     input["tiers"] = json!([{"worst":{"peak":"scratch"}}]);
-    input["layout"]["pools"]["bytes"] =
+    input["storage"]["bytes"] =
         json!("{A[]->[8];Alias[]->[4];B[]->[1];Scratch[]->[0];X[]->[8];Y[]->[1];Z[]->[0]}");
-    input["layout"]["pools"]["pools"] = json!([
+    input["storage"]["pools"] = json!([
         {"name":"scratch","capacity":null,"allocations":"[N] -> {Z[] : N = 0}"},
         {"name":"hbm","capacity":null,"allocations":"[N] -> {X[];Y[];Z[] : N != 0}"}
     ]);
@@ -131,6 +131,21 @@ fn fusion_reduces_the_symbolic_peak_across_the_whole_domain() -> Result<()> {
     );
     verify(&input, &result)?;
     Ok(())
+}
+
+#[test]
+fn a_serial_search_starts_from_its_peak() -> Result<()> {
+    let mut input: Value = serde_json::from_str(FUSION).unwrap();
+    input["machine"] = json!({"serial":{"limit":1000,"costs":{},"slots":null}});
+    let result = rank(&input)?;
+    let focus = &result["focus"]["0"];
+    assert_eq!(focus["kind"], "peak");
+    assert_eq!(focus["cut"], json!({"ordinal":7}));
+    assert_eq!(focus["allocations"].as_array().unwrap().len(), 8);
+    assert_eq!(result["initial"]["scores"], json!(["128"]));
+    assert_eq!(result["initial"]["excess"], "112");
+    assert_eq!(result["best"]["scores"], json!(["16"]));
+    verify(&input, &result)
 }
 
 #[test]
@@ -180,10 +195,8 @@ fn the_full_parameter_space_constrains_a_local_cost_model() -> Result<()> {
     let seed = Candidate { name: "row".into(), source: Source::ScheduleMap(map) };
     let model = Objectives {
         context: "[N]->{[]:N=1}".parse()?,
-        limit: 1000,
-        layout: icosa::schedule::objectives::Layout::None,
-        machine: icosa::schedule::objectives::Machine::Symbolic,
-        costs: [].into(),
+        machine: Machine::Symbolic,
+        storage: None,
         tiers: vec![Tier::Worst(Cost::Metric(Metric::Gap("flow".into())))],
     };
     let config = Search { attempts: 20, lookahead: true, work_budget: None, tile_sizes: vec![2] };
@@ -214,14 +227,16 @@ fn malformed_or_ambiguous_search_inputs_do_not_become_partial_results() {
     x["call"]["improve"]["search"]["tile_sizes"] = json!([0]);
     assert!(matches!(rank(&x), Err(Error::Invalid(_))));
     x = pipeline(0, 15, 1);
-    x["format"] = json!("objectives-1");
-    assert!(matches!(rank(&x), Err(Error::Invalid(_))));
+    for format in [json!(0), json!(2), json!("1")] {
+        x["format"] = format;
+        assert!(matches!(rank(&x), Err(Error::Invalid(_))));
+    }
 }
 
 #[test]
 fn an_uncapped_peak_still_identifies_live_allocations() -> Result<()> {
     let mut x = pipeline(1, 15, 1);
-    x["layout"]["pools"]["pools"][0]["capacity"] = Value::Null;
+    x["storage"]["pools"][0]["capacity"] = Value::Null;
     x["tiers"] = json!([{"worst":{"peak":"hbm"}}]);
     let report = rank(&x)?;
     assert_eq!(report["focus"]["0"]["allocations"][0]["bytes"], "8");
@@ -233,8 +248,8 @@ fn an_uncapped_peak_still_identifies_live_allocations() -> Result<()> {
 #[test]
 fn unsolved_seeds_preserve_the_solver_error_or_a_proven_cycle() {
     let mut input = json!({
-        "machine":"symbolic","layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem(include_str!("../../data/affine_retry.poly")),
-        "context":"{[]}","limit":1000,
+        "machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(include_str!("../../data/affine_retry.poly")),
+        "context":"{[]}",
         "tiers":[{"worst":{"gap":"order"}}],
         "call":{"improve":{"search":{"attempts":0},"seed":{"name":"base","source":super::solver("pluto",&["B","A"])}}}
     });
@@ -243,17 +258,17 @@ fn unsolved_seeds_preserve_the_solver_error_or_a_proven_cycle() {
     input["call"]["improve"]["seed"]["source"] = super::solver("shared", &["B", "A"]);
     assert!(matches!(rank(&input), Err(Error::Exhausted)));
     input["machine"] = json!({});
-    input["machine"]["timed"] = json!({"capacities":{},"tasks":{
+    input["machine"]["timed"] = json!({"limit":1000,"resources":{"capacities":{},"tasks":{
         "A":{"duration":1,"demands":{}},"B":{"duration":1,"demands":{}}
-    }});
+    }}});
     assert!(matches!(rank(&input), Err(Error::Cycle(_))));
 }
 
 #[test]
 fn solver_seeds_share_the_same_check_and_tie_order() -> Result<()> {
     for solver in ["shared", "pluto", "feautrier", "auto"] {
-        let x = json!({"machine":"symbolic","layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem("# tie_break = B A\ndomain={A[i]:0<=i<4; B[i]:0<=i<4}\nread={A[i]->B[i]}"),
-            "context":"{[]}","limit":1000,
+        let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[i]:0<=i<4; B[i]:0<=i<4}\nread={A[i]->B[i]}"),
+            "context":"{[]}",
             "tiers":[{"worst":{"gap":"read"}}],"call":{"improve":{"search":{"attempts":6,"tile_sizes":[2]},"seed":{"name":"base","source":super::solver(solver,&["B","A"])}}}});
         let report = rank(&x)?;
         assert_eq!(report["focus"]["0"]["kind"], "rule");
@@ -263,7 +278,7 @@ fn solver_seeds_share_the_same_check_and_tie_order() -> Result<()> {
 }
 
 fn improve_gap(problem: &str, map: &str, edit: &str) -> Result<()> {
-    let x = json!({"machine":"symbolic","layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem(problem),"context":"{[]}","limit":1000,
+    let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(problem),"context":"{[]}",
         "tiers":[{"worst":{"gap":"flow"}}],
         "call":{"improve":{"search":{"attempts":24,"tile_sizes":[4]},"seed":{"name":"base","source":{"schedule_map":map}}}}});
     let r = rank(&x)?;
@@ -378,9 +393,9 @@ fn distance_measures_dispatch_including_simultaneous_starts() -> Result<()> {
     // A, C and D launch at zero. B has higher priority but must wait for A.
     let task = json!({"duration":1,"demands":{}});
     let mut x = json!({
-        "layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"context":"{[]}","limit":1000,
+        "format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"context":"{[]}",
         "problem":super::problem("domain={A[];B[];C[];D[]}\nflow={A[]->B[]}\nnear={C[]~D[]}"),
-        "machine":{"timed":{"capacities":{},"tasks":{"A":task,"B":task,"C":task,"D":task}}},
+        "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"A":task,"B":task,"C":task,"D":task}}}},
         "tiers":[{"worst":{"distance":"flow"}},{"worst":{"distance":"near"}},{"worst":{"gap":"flow"}}],
         "call":{"rank":{"candidates":[{"name":"base","source":{"schedule_map":"{A[]->[0];B[]->[1];C[]->[2];D[]->[3]}"}}]}}
     });
@@ -394,9 +409,9 @@ fn distance_measures_dispatch_including_simultaneous_starts() -> Result<()> {
 #[test]
 fn changing_coordinates_alone_cannot_shorten_launch_distance() -> Result<()> {
     let x = json!({
-        "layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem("domain={S[i]:0<=i<4}\nflow={S[i]->S[i+1]}"),
-        "context":"{[]}","limit":1000,
-        "machine":{"timed":{"capacities":{},"tasks":{"S":{"duration":1,"demands":{}}}}},
+        "format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={S[i]:0<=i<4}\nflow={S[i]->S[i+1]}"),
+        "context":"{[]}",
+        "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"S":{"duration":1,"demands":{}}}}}},
         "tiers":[{"worst":{"distance":"flow"}},{"worst":{"gap":"flow"}},{"worst":"makespan"}],
 
         "call":{"improve":{"search":{"attempts":1,"tile_sizes":[4]},"seed":{"name":"base","source":{"schedule_map":"{S[i]->[i]:0<=i<4}"}}}}

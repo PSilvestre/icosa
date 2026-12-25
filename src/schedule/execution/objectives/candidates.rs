@@ -1,12 +1,12 @@
-use super::{Assessment, Prepared, Ranking};
-use crate::schedule::{OrderWitness, Schedule, Times, search};
-use crate::{Error, Int, Problem, Relation, Result, SharedOptions, Solver, invalid};
+use super::{Assessment, Machine, Prepared, Ranking};
+use crate::schedule::{OrderWitness, Schedule, Times, retention::check_lifetimes, search};
+use crate::{Error, Int, Relation, Result, SharedOptions, Solver, invalid};
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::BuildHasher;
 
-/// A named alternative. Use a single checked map or solve as the baseline.
+/// A named alternative.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
@@ -56,10 +56,7 @@ pub enum Verdict {
 
 impl Candidate {
     fn validate(candidates: &[Self]) -> Result<&Self> {
-        let first = candidates.first().ok_or_else(|| invalid("missing baseline"))?;
-        if matches!(first.source, Source::Family(_)) {
-            return Err(invalid("baseline must be a single candidate"));
-        }
+        let first = candidates.first().ok_or_else(|| invalid("expected a candidate"))?;
         let mut names = BTreeSet::new();
         for c in candidates {
             if c.name.is_empty() || c.name.contains('#') || !names.insert(&c.name) {
@@ -68,48 +65,53 @@ impl Candidate {
         }
         Ok(first)
     }
-
-    /// The map, and whether a solver already proved the original rules.
-    fn resolve(&self, problem: &Problem) -> Result<(Cow<'_, Relation>, bool)> {
-        match &self.source {
-            Source::ScheduleMap(map) => Ok((Cow::Borrowed(map), false)),
-            Source::Solve(solver) => Ok((Cow::Owned(problem.solve(solver)?.map()?), true)),
-            Source::Family(_) => Err(invalid("baseline must be a single candidate")),
-        }
-    }
 }
 
 impl Prepared<'_> {
-    pub(super) fn seed(&self, seed: &Candidate) -> Result<Assessment> {
+    /// Check and measure a single candidate.
+    pub(super) fn seed(&self, seed: &Candidate) -> Result<(Schedule, Assessment)> {
         Candidate::validate(std::slice::from_ref(seed))?;
         crate::runtime::charge(crate::Work::Region)?;
-        let (times, solved) = match seed.resolve(self.problem) {
-            Err(e @ (Error::Stalled | Error::Exhausted)) => {
-                self.check_cycles()?;
-                return Err(e);
-            }
-            result => result?,
+        let map = match &seed.source {
+            Source::ScheduleMap(map) => Cow::Borrowed(map),
+            Source::Solve(solver) => Cow::Owned(self.solve(solver)?.map()?),
+            Source::Family(_) => return Err(invalid("the seed must be a single candidate")),
         };
-        self.accept(seed.name.clone(), times, solved)
+        let schedule = self.supplied(&map)?;
+        let assessment = self.accept(seed.name.clone(), map, schedule.times())?;
+        Ok((schedule, assessment))
+    }
+
+    /// A failed search reports a cycle of the rules instead, if a binding has one.
+    fn solve(&self, solver: &Solver) -> Result<Schedule> {
+        let result = self.problem.solve(solver);
+        if matches!(result, Err(Error::Stalled | Error::Exhausted)) {
+            self.check_cycles()?;
+        }
+        result
     }
 
     pub(super) fn compare(&self, candidates: &[Candidate]) -> Result<Ranking> {
         let first = Candidate::validate(candidates)?;
-        let mut batch =
-            Batch { space: crate::runtime::Workspace::for_model(0)?, ..Batch::default() };
+        let mut batch = Batch::default();
         for c in candidates {
             crate::runtime::charge(crate::Work::Region)?;
-            if let Source::Family(s) = &c.source {
-                batch.families.push(c.name.clone());
-                self.family(&mut batch, &c.name, s)?;
-                continue;
-            }
             let name = c.name.clone();
-            match c.resolve(self.problem) {
-                Ok((times, solved)) => self.add(&mut batch, name, times, solved)?,
-                Err(Error::Exhausted) => batch.rejected.push((name, Rejection::Exhausted)),
-                Err(Error::Stalled) => batch.rejected.push((name, Rejection::Stalled)),
-                Err(e) => return Err(e),
+            match &c.source {
+                Source::ScheduleMap(map) => {
+                    let schedule = self.supplied(map)?;
+                    self.add(&mut batch, name, Cow::Borrowed(map), schedule.times())?;
+                }
+                Source::Solve(solver) => match self.problem.solve(solver) {
+                    Ok(schedule) => {
+                        let map = Cow::Owned(schedule.map()?);
+                        self.add(&mut batch, name, map, schedule.serial().times())?;
+                    }
+                    Err(Error::Exhausted) => batch.rejected.push((name, Rejection::Exhausted)),
+                    Err(Error::Stalled) => batch.rejected.push((name, Rejection::Stalled)),
+                    Err(e) => return Err(e),
+                },
+                Source::Family(family) => self.family(&mut batch, name, family)?,
             }
         }
         if batch.results.is_empty() {
@@ -119,46 +121,67 @@ impl Prepared<'_> {
     }
 
     fn check_cycles(&self) -> Result<()> {
+        let limit = match self.model.machine {
+            Machine::Symbolic => return Ok(()),
+            Machine::Serial { limit, .. } | Machine::Timed { limit, .. } => limit,
+        };
         for case in &self.cases {
-            self.problem.serialization(&case.parameters, self.model.limit)?;
+            self.problem.linearize(&case.parameters, limit)?;
         }
         Ok(())
     }
 
-    fn family(&self, batch: &mut Batch, name: &str, s: &SharedOptions) -> Result<()> {
-        let (required, _) = self.problem.shared_goals(s)?.split();
+    /// Prove the original rules for a map from the caller.
+    fn supplied(&self, map: &Relation) -> Result<Schedule> {
+        let context = self.model.context.parameters();
+        let mut names = map.parameters().iter();
+        if names.any(|p| !self.parameters.contains(p) && !context.contains(p)) {
+            return Err(invalid("unknown timestamp parameter"));
+        }
+        Schedule::from_map(self.problem.clone(), map)
+    }
+
+    fn family(&self, batch: &mut Batch, name: String, family: &SharedOptions) -> Result<()> {
+        let (required, _) = self.problem.shared_goals(family)?.split();
         let mut n = 0usize;
-        search::visit(self.problem, s, &required, |_, times, _| {
+        let mut best = None::<Assessment>;
+        search::visit(self.problem, family, &required, |_, times, _| {
             n += 1;
-            let map = times.map(self.problem.domain())?;
-            self.add(batch, format!("{name}#{n}"), Cow::Owned(map), true)
+            let map = Cow::Owned(times.map(self.problem.domain())?);
+            let next = self.accept(format!("{name}#{n}"), map, times)?;
+            if best.as_ref().is_none_or(|current| next.key() < current.key()) {
+                best = Some(next);
+            }
+            Ok(())
         })?;
-        if n == 0 {
-            batch.rejected.push((name.to_owned(), Rejection::Exhausted));
+        match best {
+            Some(best) => match batch.find(&best.schedule_map) {
+                None => batch.add(best),
+                Some(original) => {
+                    let reason = Rejection::Duplicate(original.name.clone());
+                    batch.rejected.push((best.name, reason));
+                }
+            },
+            None => batch.rejected.push((name.clone(), Rejection::Exhausted)),
         }
+        batch.families.push(name);
         Ok(())
     }
 
+    /// Measure `map`, the serial order of `times`, unless an earlier candidate has it.
     fn add(
         &self,
         batch: &mut Batch,
         name: String,
-        times: Cow<'_, Relation>,
-        solved: bool,
+        map: Cow<'_, Relation>,
+        times: &Times,
     ) -> Result<()> {
-        let hash = batch.seen.hasher().hash_one(times.as_ref());
-        let bucket = batch.seen.entry(hash).or_default();
-        if let Some(original) =
-            bucket.iter().map(|&i| &batch.results[i]).find(|r| r.schedule_map == *times)
-        {
-            batch.rejected.push((name, Rejection::Duplicate(original.name.clone())));
-            return Ok(());
+        if let Some(original) = batch.find(&map) {
+            let reason = Rejection::Duplicate(original.name.clone());
+            batch.rejected.push((name, reason));
+        } else {
+            batch.add(self.accept(name, map, times)?);
         }
-        batch.space.include::<Assessment>(1)?;
-        batch.space.include::<super::Observation>(self.bindings())?;
-        let result = self.accept(name, times, solved)?;
-        bucket.push(batch.results.len());
-        batch.results.push(result);
         Ok(())
     }
 
@@ -176,8 +199,10 @@ impl Prepared<'_> {
         if map == current.schedule_map {
             return Ok((Verdict::Unchanged, None));
         }
-        if let Some(w) = self.misplaced(next.times())? {
-            return Ok((Verdict::Storage(w), None));
+        if let Some(holds) = &self.holds
+            && let Some(witness) = next.times().counterexample(holds)?
+        {
+            return Ok((Verdict::Storage(witness), None));
         }
         let candidate = self.measure(String::new(), map)?;
         let progress = Progress::from(&candidate);
@@ -188,38 +213,16 @@ impl Prepared<'_> {
         }
     }
 
-    fn accept(&self, name: String, times: Cow<'_, Relation>, solved: bool) -> Result<Assessment> {
-        if self.check(&times, solved)?.is_some() {
-            return Err(invalid("each acquire must precede the holds of its value"));
+    fn accept(&self, name: String, map: Cow<'_, Relation>, times: &Times) -> Result<Assessment> {
+        if let Some(holds) = &self.holds {
+            check_lifetimes(times, holds)?;
         }
-        self.measure(name, times.into_owned())
-    }
-
-    /// Prove the original rules, unless a solver did, and then the lifetimes.
-    fn check(&self, map: &Relation, solved: bool) -> Result<Option<OrderWitness>> {
-        if solved {
-            return match &self.holds {
-                None => Ok(None),
-                Some(holds) => Times::from_maps([map])?.counterexample(holds),
-            };
-        }
-        let context = self.model.context.parameters();
-        let mut names = map.parameters().iter();
-        if names.any(|p| !self.parameters.contains(p) && !context.contains(p)) {
-            return Err(invalid("unknown timestamp parameter"));
-        }
-        self.misplaced(Schedule::from_map(self.problem.clone(), map)?.times())
-    }
-
-    /// A hold that `times` does not place after its acquire.
-    fn misplaced(&self, times: &Times) -> Result<Option<OrderWitness>> {
-        self.holds.as_ref().map_or(Ok(None), |holds| times.counterexample(holds))
+        self.measure(name, map.into_owned())
     }
 }
 
 #[derive(Default)]
 struct Batch {
-    space: crate::runtime::Workspace,
     results: Vec<Assessment>,
     families: Vec<String>,
     rejected: Vec<(String, Rejection)>,
@@ -228,14 +231,22 @@ struct Batch {
 }
 
 impl Batch {
+    fn find(&self, map: &Relation) -> Option<&Assessment> {
+        let bucket = self.seen.get(&self.seen.hasher().hash_one(map))?;
+        bucket.iter().map(|&i| &self.results[i]).find(|r| r.schedule_map == *map)
+    }
+
+    fn add(&mut self, result: Assessment) {
+        let hash = self.seen.hasher().hash_one(&result.schedule_map);
+        self.seen.entry(hash).or_default().push(self.results.len());
+        self.results.push(result);
+    }
+
     fn finish(self, baseline: String) -> Ranking {
         let best = self.results.iter().filter(|c| c.is_feasible()).min_by_key(|c| c.key());
         let winner = best.map(|c| c.name.clone());
         let first_difference = best.and_then(|b| {
             let base = self.results.first().filter(|a| a.name == baseline && a.is_feasible())?;
-            if base.key().1 != b.key().1 {
-                return None;
-            }
             base.scores.iter().zip(&b.scores).position(|(x, y)| x != y)
         });
         Ranking {

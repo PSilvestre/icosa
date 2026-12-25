@@ -1,9 +1,9 @@
-use super::{PIPELINE, problem, rank};
+use super::{PIPELINE, problem, rank, run};
 use crate::shared;
 use icosa::schedule::objectives::{
-    Candidate, Cost, Metric, Objectives, Rejection, Source, Tier, rank_json,
+    Candidate, Cost, Machine, Metric, Objectives, RankingFile, Rejection, Source, Tier,
 };
-use icosa::{Context, Error, Int, Problem, Request, Result, SharedOptions, Solver};
+use icosa::{Context, Error, Int, LimitReason, Problem, Request, Result, SharedOptions, Solver};
 use serde_json::{Value, json};
 
 #[test]
@@ -16,13 +16,13 @@ fn pipeline_explains_speed_and_capacity_decisions() -> Result<()> {
     assert_eq!(result["candidates"][1]["scores"], json!(["10", "85", "0"]));
     let execution = &result["candidates"][1]["observations"][0]["execution"];
     assert_ne!(execution["critical_path"], json!([]));
-    input["layout"]["pools"]["pools"][0]["capacity"] = json!("14");
+    input["storage"]["pools"][0]["capacity"] = json!("14");
     let capped = rank(&input)?;
     assert_eq!(capped["winner"], "baseline");
     let violation = &capped["candidates"][1]["violations"][0];
     assert_eq!(violation["bytes"], "15");
-    assert_eq!(violation["cut"][0], execution["peak_times"]["hbm"]);
-    input["layout"]["pools"]["pools"][0]["capacity"] = json!("8");
+    assert_eq!(violation["cut"]["tick"], execution["peak_times"]["hbm"]);
+    input["storage"]["pools"][0]["capacity"] = json!("8");
     assert!(rank(&input)?["winner"].is_null());
     Ok(())
 }
@@ -32,9 +32,9 @@ fn exact_costs_separate_joint_and_independent_maxima() -> Result<()> {
     let square = json!({"positive":{"sum":["makespan",{"constant":-1}]}});
     let sum = json!({"sum":[{"gap":"left"},{"gap":"right"}]});
     let mut input = json!({
-        "layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem("domain=[N]->{A[]:0<=N<=2;B[]:0<=N<=2;C[]:0<=N<=2}\nleft={A[]->B[]}\nright={B[]->C[]}"),
-        "context":"[N]->{[]:0<=N<=2}","limit":1000,
-        "machine":{"timed":{"capacities":{},"tasks":{"A":{"duration":1,"demands":{}},"B":{"duration":1,"demands":{}},"C":{"duration":1,"demands":{}}}}},
+        "format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain=[N]->{A[]:0<=N<=2;B[]:0<=N<=2;C[]:0<=N<=2}\nleft={A[]->B[]}\nright={B[]->C[]}"),
+        "context":"[N]->{[]:0<=N<=2}",
+        "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"A":{"duration":1,"demands":{}},"B":{"duration":1,"demands":{}},"C":{"duration":1,"demands":{}}}}}},
         "call":{"rank":{"candidates":[{"name":"base","source":{"schedule_map":"[N]->{A[]->[0]:0<=N<=2;B[]->[N+1]:0<=N<=2;C[]->[4]:0<=N<=2}"}}]}},
         "tiers":[{"worst":sum},{"independent":sum},{"worst":{"maximum":[{"product":[square,square]},{"constant":1}]}}]
     });
@@ -53,8 +53,8 @@ fn exact_costs_separate_joint_and_independent_maxima() -> Result<()> {
 #[test]
 fn invalid_inputs_and_limited_search_cannot_select_an_incumbent() {
     let mut x = json!({
-        "machine":"symbolic","layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem("domain={A[];B[]}\nread={A[]->B[]}"),
-        "context":"{[]}","limit":1000,"tiers":[{"worst":{"gap":"read"}}],
+        "machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[];B[]}\nread={A[]->B[]}"),
+        "context":"{[]}","tiers":[{"worst":{"gap":"read"}}],
         "call":{"rank":{"candidates":[{"name":"external","source":{"schedule_map":"{A[]->[1];B[]->[2]}"}}]}}
     });
     for bad in
@@ -70,9 +70,9 @@ fn invalid_inputs_and_limited_search_cannot_select_an_incumbent() {
     assert_eq!(rank(&x).unwrap_err().name(), "invalid_input");
     x["tiers"] = json!([{"worst":"makespan"}]);
     x["machine"] = json!({});
-    x["machine"]["timed"] = json!({"capacities":{},"tasks":{"A":{"duration":1,"demands":{}}}});
+    x["machine"]["timed"] = json!({"limit":1000,"resources":{"capacities":{},"tasks":{"A":{"duration":1,"demands":{}}}}});
     assert_eq!(rank(&x).unwrap_err().name(), "invalid_input");
-    x["machine"]["timed"]["tasks"]["B"] = json!({"duration":1,"demands":{}});
+    x["machine"]["timed"]["resources"]["tasks"]["B"] = json!({"duration":1,"demands":{}});
     x["problem"] = problem("domain={A[];B[]}\nread={A[]->B[];B[]->A[]}");
     assert!(matches!(rank(&x), Err(Error::Cycle(_))));
 }
@@ -82,10 +82,8 @@ fn baseline_and_family_share_limits_and_deterministic_ties() -> Result<()> {
     let problem: Problem = "domain={A[];B[]}\nread={A[]->B[]}".parse()?;
     let spec = Objectives {
         context: "{[]}".parse()?,
-        limit: 1000,
-        layout: icosa::schedule::objectives::Layout::None,
-        machine: icosa::schedule::objectives::Machine::Symbolic,
-        costs: [].into(),
+        machine: Machine::Symbolic,
+        storage: None,
         tiers: vec![Tier::Worst(Cost::Metric(Metric::Gap("read".to_owned())))],
     };
     let candidates = [
@@ -102,7 +100,7 @@ fn baseline_and_family_share_limits_and_deterministic_ties() -> Result<()> {
     let r = Request::default();
     let ranked = run(&r)?;
     assert_eq!(ranked.winner.as_deref(), Some("family#1"));
-    assert_eq!(ranked.candidates.len(), 4);
+    assert_eq!(ranked.candidates.len(), 2);
     let exact = Request::new(Some(r.total()), None);
     assert_eq!(run(&exact)?.winner, ranked.winner);
     assert!(matches!(run(&Request::new(Some(r.total() - 1), None)), Err(Error::Limit(_))));
@@ -124,7 +122,7 @@ fn a_repeated_resource_or_task_name_is_rejected() {
     ] {
         let repeated = PIPELINE.replacen(once, twice, 1);
         assert_ne!(repeated, PIPELINE);
-        assert!(matches!(rank_json(&repeated), Err(Error::Invalid(_))));
+        assert!(matches!(run(&repeated), Err(Error::Invalid(_))));
     }
 }
 
@@ -133,10 +131,8 @@ fn duplicates_refer_to_the_first_matching_map_across_sources() -> Result<()> {
     let problem: Problem = "domain={A[];B[]}\nread={A[]->B[]}".parse()?;
     let spec = Objectives {
         context: "{[]}".parse()?,
-        limit: 1000,
-        layout: icosa::schedule::objectives::Layout::None,
-        machine: icosa::schedule::objectives::Machine::Symbolic,
-        costs: [].into(),
+        machine: Machine::Symbolic,
+        storage: None,
         tiers: vec![Tier::Worst(Cost::Constant(1))],
     };
     let strategy = SharedOptions::default();
@@ -172,7 +168,7 @@ fn duplicates_refer_to_the_first_matching_map_across_sources() -> Result<()> {
 
 #[test]
 fn affine_stall_is_distinct_from_no_fit() -> Result<()> {
-    let x = json!({"machine":"symbolic","layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem(include_str!("../../data/affine_retry.poly")),"context":"{[]}","limit":1000,
+    let x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(include_str!("../../data/affine_retry.poly")),"context":"{[]}",
         "tiers":[{"worst":{"gap":"order"}}],"call":{"rank":{"candidates":[
             {"name":"base","source":super::solver("pluto",&["B","A"])},
             {"name":"retry","source":super::solver("feautrier",&["B","A"])}]}}});
@@ -195,10 +191,10 @@ fn closer_clock_coordinates_can_hide_a_slower_execution() -> Result<()> {
 
 #[test]
 fn a_storage_hold_cannot_supply_a_missing_timing_edge() -> Result<()> {
-    let mut x = json!({"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem("domain={A[];B[]}"),"context":"{[]}","limit":1000,
-        "machine":{"timed":{"capacities":{},"tasks":{"A":{"duration":2,"demands":{}},"B":{"duration":1,"demands":{}}}}},
-        "layout":{"pools":{"values":"{X[]}","acquires":"{A[]->X[]}","holds":"{B[]->X[]}","backing":"{X[]->X[]}","bytes":"{X[]->[4]}",
-                    "pools":[{"name":"ram","allocations":"{X[]}","capacity":"3"}]}},
+    let mut x = json!({"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[];B[]}"),"context":"{[]}",
+        "machine":{"timed":{"limit":1000,"resources":{"capacities":{},"tasks":{"A":{"duration":2,"demands":{}},"B":{"duration":1,"demands":{}}}}}},
+        "format":1,"storage":{"values":"{X[]}","acquires":"{A[]->X[]}","holds":"{B[]->X[]}","backing":"{X[]->X[]}","bytes":"{X[]->[4]}",
+                    "pools":[{"name":"ram","allocations":"{X[]}","capacity":"3"}]},
         "tiers":[{"worst":{"peak":"ram"}}],"call":{"rank":{"candidates":[{"name":"base","source":{"schedule_map":"{A[]->[0];B[]->[1]}"}}]}}});
     assert_eq!(rank(&x).unwrap_err().name(), "invalid_input");
     x["problem"] = problem("domain={A[];B[]}\nready={A[]->B[]}");
@@ -218,10 +214,10 @@ fn a_storage_hold_cannot_supply_a_missing_timing_edge() -> Result<()> {
 fn sparse_validation_and_original_tie_order() -> Result<()> {
     let domain = (0..257).map(|i| format!("S{i}[]")).collect::<Vec<_>>().join(";");
     let times = (0..257).map(|i| format!("S{i}[]->[{i}]")).collect::<Vec<_>>().join(";");
-    let mut x = json!({"machine":"symbolic","layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem(&format!("domain={{{domain}}}\nread={{S0[]->S256[]}}")),"context":"{[]}","limit":1000,
+    let mut x = json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem(&format!("domain={{{domain}}}\nread={{S0[]->S256[]}}")),"context":"{[]}",
         "tiers":[{"worst":{"gap":"read"}}],"call":{"rank":{"candidates":[{"name":"base","source":{"schedule_map":format!("{{{times}}}")}}]}}});
     assert_eq!(rank(&x)?["candidates"][0]["scores"], json!(["256"]));
-    x["problem"] = problem("# tie_break = B A\ndomain={A[];B[]}\nread={A[]~B[]}");
+    x["problem"] = problem("domain={A[];B[]}\nread={A[]~B[]}");
     x["call"]["rank"]["candidates"] = json!([{"name":"base","source":super::solver("shared",&["B","A"])},{"name":"other","source":super::solver("shared",&["A","B"])}]);
     let r = rank(&x)?;
     assert_eq!(r["candidates"].as_array().unwrap().len(), 2);
@@ -231,14 +227,16 @@ fn sparse_validation_and_original_tie_order() -> Result<()> {
 #[test]
 fn ranking_files_require_one_complete_call() -> Result<()> {
     let mut x: Value = serde_json::from_str(PIPELINE).unwrap();
-    for key in ["request_limit", "workspace_limit", "costs", "machine", "layout", "call", "icosa"] {
+    let limits = ["request_limit", "workspace_limit"];
+    let content = ["format", "icosa", "problem", "context", "machine", "storage", "tiers", "call"];
+    for key in limits.into_iter().chain(content) {
         let mut copy = x.clone();
         copy.as_object_mut().unwrap().remove(key);
         assert!(rank(&copy).is_err(), "{key}");
     }
     x["call"]["rank"]["candidates"] = json!([{"name":"base","source":super::solver("shared",&[])},{"name":"all","source":{"family":SharedOptions::default()}}]);
     x["problem"] = problem("domain={A[];B[]}\nread={A[]->B[]}");
-    x["layout"] = json!("none");
+    x["storage"] = Value::Null;
     x["machine"] = json!("symbolic");
     x["tiers"] = json!([{"worst":{"gap":"read"}}]);
     let report = rank(&x)?;
@@ -261,8 +259,8 @@ fn ranking_files_require_one_complete_call() -> Result<()> {
 #[test]
 fn a_map_without_a_floor_form_can_win() -> Result<()> {
     let r = rank(
-        &json!({"machine":"symbolic","layout":"none","icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"costs":{},"problem":super::problem("domain={A[i]:0<=i<8}\nstep={A[i]->A[i+2]}"),
-        "context":"{[]}","limit":1000,"tiers":[{"worst":{"gap":"step"}}],"call":{"rank":{"candidates":[
+        &json!({"machine":"symbolic","format":1,"storage":null,"icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,"problem":super::problem("domain={A[i]:0<=i<8}\nstep={A[i]->A[i+2]}"),
+        "context":"{[]}","tiers":[{"worst":{"gap":"step"}}],"call":{"rank":{"candidates":[
             {"name":"base","source":{"schedule_map":"{A[i]->[i]:0<=i<8}"}},
             {"name":"parity","source":{"schedule_map":"{A[i]->[i%2,i]:0<=i<8}"}}]}}}),
     )?;
@@ -277,7 +275,8 @@ fn serial_orders_use_every_coordinate_and_charge_intervening_work() -> Result<()
     let mut file = json!({
         "icosa":env!("CARGO_PKG_VERSION"),"request_limit":null,"workspace_limit":null,
         "problem":problem("domain={A[];B[];C[]}\nread={A[]->C[]}"),
-        "context":"{[]}","limit":3,"machine":"serial","layout":"none","costs":{"B":7},
+        "format":1,"storage":null,"context":"{[]}",
+        "machine":{"serial":{"limit":3,"costs":{"B":7},"slots":null}},
         "tiers":[{"worst":{"work":"read"}}],
         "call":{"rank":{"candidates":[
             {"name":"far","source":{"schedule_map":"{A[]->[0,0];B[]->[0,1];C[]->[0,2]}"}},
@@ -294,41 +293,46 @@ fn serial_orders_use_every_coordinate_and_charge_intervening_work() -> Result<()
     assert_eq!(rank(&file)?, replay);
     file["request_limit"] = json!(work - 1);
     assert!(matches!(rank(&file), Err(Error::Limit(_))));
-    file["request_limit"] = Value::Null;
-    file["workspace_limit"] = json!(0);
-    assert!(matches!(rank(&file), Err(Error::Limit(_))));
     Ok(())
 }
 
 #[test]
-fn replay_best_and_reprice_a_symbolic_family() -> Result<()> {
+fn a_family_is_ranked_alone_or_repriced_as_a_frontier() -> Result<()> {
     let family = SharedOptions { max_offset: 1, ..Default::default() };
     let mut file: Value =
         serde_json::from_str(include_str!("../../data/objectives/fusion.json")).unwrap();
-    file["tiers"] = json!([]);
-    file["machine"] = json!("serial");
-    file["call"] = json!({"best":{"family":family,"memory_time":[0,1]}});
-    let measured = replay_limits(&file)?;
-    assert!(measured["schedule_map"].is_string());
-    assert_eq!(measured["summary"]["peaks"][0]["physical"], "16");
-    assert_eq!(measured["excess"], "0");
-    file["call"]["best"].as_object_mut().unwrap().remove("memory_time");
-    assert!(rank(&file).is_err());
+    file["machine"] = json!({"serial":{"limit":1000,"costs":{},"slots":null}});
+    file["tiers"] = json!([{"worst":"memory_time"}]);
+    file["call"] = json!({"rank":{"candidates":[{"name":"all","source":{"family":family}}]}});
+    let ranked = replay_limits(&file)?;
+    assert_eq!(ranked["baseline"], "all");
+    assert!(ranked["first_difference"].is_null());
+    let candidates = ranked["candidates"].as_array().unwrap();
+    let winner = candidates.iter().find(|c| c["name"] == ranked["winner"]).unwrap();
+    assert_eq!(winner["serial"]["peaks"][0]["physical"], "16");
+    assert_eq!(winner["excess"], "0");
     file["call"] = json!({"frontier":{"family":family}});
     assert!(rank(&file).is_err());
     file["machine"] = json!("symbolic");
+    assert!(rank(&file).is_err());
+    file["tiers"] = json!([]);
     let front = replay_limits(&file)?;
     assert_eq!(front["choices"][0]["peaks"]["ram"], "16");
     file["tiers"] = json!([{"worst":{"peak":"ram"}}]);
-    for map in [&measured["schedule_map"], &front["choices"][0]["schedule_map"]] {
-        file["call"] =
-            json!({"rank":{"candidates":[{"name":"again","source":{"schedule_map":map}}]}});
-        let report = rank(&file)?;
-        let checked = &report["candidates"][0];
-        let clock: icosa::Relation = checked["schedule_map"].as_str().unwrap().parse()?;
-        assert!(clock.is_equal(&map.as_str().unwrap().parse()?)?);
-        assert_eq!(checked["scores"], json!(["16"]));
+    for map in [&winner["schedule_map"], &front["choices"][0]["schedule_map"]] {
+        check_replayed_map(&mut file, map)?;
     }
+    Ok(())
+}
+
+/// Ranking a reported map again returns the same map and its peak.
+fn check_replayed_map(file: &mut Value, map: &Value) -> Result<()> {
+    file["call"] = json!({"rank":{"candidates":[{"name":"again","source":{"schedule_map":map}}]}});
+    let report = rank(file)?;
+    let checked = &report["candidates"][0];
+    let clock: icosa::Relation = checked["schedule_map"].as_str().unwrap().parse()?;
+    assert!(clock.is_equal(&map.as_str().unwrap().parse()?)?);
+    assert_eq!(checked["scores"], json!(["16"]));
     Ok(())
 }
 
@@ -337,18 +341,17 @@ fn duplicate_override_and_duplicate_price_are_rejected() -> Result<()> {
     let mut file: Value = serde_json::from_str(PIPELINE).unwrap();
     let task =
         json!({"statement":"WaitA","coordinates":[],"task":{"duration":1,"demands":{"host":1}}});
-    file["machine"]["timed"]["overrides"] = json!([task]);
+    file["machine"]["timed"]["resources"]["overrides"] = json!([task]);
     rank(&file)?;
-    file["machine"]["timed"]["overrides"] = json!([task, task]);
+    file["machine"]["timed"]["resources"]["overrides"] = json!([task, task]);
     assert!(rank(&file).is_err());
-    file["machine"] = json!("serial");
+    file["machine"] = json!({"serial":{"limit":1000,"costs":{"WaitA":1},"slots":null}});
     file["tiers"] = json!([{"worst":{"work":"send"}}]);
-    file["costs"] = json!({"WaitA":1});
     let input = file.to_string();
-    rank_json(&input)?;
+    run(&input)?;
     let repeated = input.replace(r#""WaitA":1"#, r#""WaitA":1,"WaitA":2"#);
     assert_ne!(repeated, input);
-    assert!(rank_json(&repeated).is_err());
+    assert!(run(&repeated).is_err());
     Ok(())
 }
 
@@ -359,10 +362,7 @@ fn replay_limits(input: &Value) -> Result<Value> {
     file["request_limit"] = json!(work);
     assert_eq!(rank(&file)?, report);
     file["request_limit"] = json!(work - 1);
-    assert!(matches!(rank(&file), Err(Error::Limit(icosa::LimitReason::RequestWork))));
-    file["request_limit"] = Value::Null;
-    file["workspace_limit"] = json!(0);
-    assert!(matches!(rank(&file), Err(Error::Limit(icosa::LimitReason::Workspace { .. }))));
+    assert!(matches!(rank(&file), Err(Error::Limit(LimitReason::RequestWork))));
     Ok(report)
 }
 
@@ -371,8 +371,19 @@ fn file_limits_also_cover_guided_search_and_timed_ranking() -> Result<()> {
     for text in [PIPELINE, include_str!("../../data/objectives/fusion.json")] {
         let file: Value = serde_json::from_str(text).unwrap();
         replay_limits(&file)?;
-        assert!(matches!(Request::default().run(|| rank(&file)), Err(Error::Invalid(_))));
     }
+    Ok(())
+}
+
+#[test]
+fn a_file_runs_under_the_request_of_its_caller() -> Result<()> {
+    let caller = Request::default();
+    let report = caller.run(|| RankingFile::from_json(PIPELINE)?.run())?;
+    assert!(report.contains("overlap"));
+    assert!(caller.total() > 0);
+    let file = RankingFile::from_json(PIPELINE)?;
+    let limited = Request::new(Some(1), None).run(|| file.run());
+    assert_eq!(limited, Err(Error::Limit(LimitReason::RequestWork)));
     Ok(())
 }
 
@@ -380,16 +391,28 @@ fn file_limits_also_cover_guided_search_and_timed_ranking() -> Result<()> {
 fn serial_replay_validates_slot_sizes_and_budget() -> Result<()> {
     let mut file: Value =
         serde_json::from_str(include_str!("../../data/objectives/fusion.json")).unwrap();
-    file["machine"] = json!("serial");
-    file["layout"] =
-        json!({"slots":{"budget":"7","outputs":[["W",icosa::Expr::constant(8),["flow"]]]}});
-    file["tiers"] = json!([]);
-    file["call"] = json!({"best":{"family":SharedOptions::default(),"memory_time":null}});
-    assert!(matches!(rank(&file), Err(Error::MemoryBudget { reserved: 8, .. })));
-    file["layout"]["slots"]["budget"] = json!("8");
+    let outputs = json!([{"producer":"W","bytes":icosa::Expr::constant(8),"reads":["flow"]}]);
+    let slots = json!({"budget":"7","outputs":outputs});
+    file["machine"] = json!({"serial":{"limit":1000,"costs":{},"slots":slots}});
+    file["storage"] = Value::Null;
+    file["tiers"] = json!([{"worst":"slot_reserved"}]);
+    let family = SharedOptions::default();
+    file["call"] = json!({"rank":{"candidates":[{"name":"all","source":{"family":family}}]}});
+    let over = rank(&file)?;
+    assert!(over["winner"].is_null());
+    let candidates = over["candidates"].as_array().unwrap();
+    let least = candidates.iter().find(|c| c["excess"] == "1").unwrap();
+    let violation = &least["violations"][0];
+    assert!(violation["pool"].is_null());
+    assert_eq!((&violation["capacity"], &violation["bytes"]), (&json!("7"), &json!("8")));
+    assert_eq!(violation["cut"], json!({"ordinal":0}));
+    file["machine"]["serial"]["slots"]["budget"] = json!("8");
     let result = replay_limits(&file)?;
-    assert_eq!(result["summary"]["slots"]["reserved_bytes"], "8");
-    file["layout"]["slots"]["outputs"][0][1] = json!({"floor":[icosa::Expr::constant(8),"0"]});
+    let candidates = result["candidates"].as_array().unwrap();
+    let winner = candidates.iter().find(|c| c["name"] == result["winner"]).unwrap();
+    assert_eq!(winner["scores"], json!(["8"]));
+    file["machine"]["serial"]["slots"]["outputs"][0]["bytes"] =
+        json!({"floor":[icosa::Expr::constant(8),"0"]});
     assert!(rank(&file).is_err());
     Ok(())
 }

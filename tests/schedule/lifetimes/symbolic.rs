@@ -4,7 +4,7 @@
 //! `i` and reader `R[i]` holds it at time `i + 1023`. A cut is inclusive on
 //! both sides, so `V[i]` is live at cut `t` iff `t - 1023 <= i <= t`.
 use crate::lifetimes::layout::Layout;
-use icosa::schedule::retention::{Retention, RetentionCheck};
+use icosa::schedule::retention::{Cut, Retention, RetentionCheck};
 use icosa::{
     Error, Int, LimitReason, Name, PiecewisePolynomial, Request, Result, Set, Values, Work,
 };
@@ -56,7 +56,7 @@ fn million_stream_peaks_at_eight_gib_without_replay() -> Result<()> {
     assert_eq!(retention.depth(), 1);
     let request = Request::default();
     let (usage, peak) = request.run(|| {
-        let usage = retention.usage("hbm", 1)?;
+        let usage = retention.live(1)?.usage("hbm")?;
         let peak = usage.physical.maximum()?;
         Ok((usage, peak))
     })?;
@@ -85,11 +85,11 @@ fn million_stream_peaks_at_eight_gib_without_replay() -> Result<()> {
 
 #[test]
 fn scoped_ranges_cover_full_and_short_windows() -> Result<()> {
-    let full = window("1024 <= N <= 4096")?.usage("hbm", 1)?;
+    let full = window("1024 <= N <= 4096")?.live(1)?.usage("hbm")?;
     assert_eq!(full.physical.maximum()?, Int::from(GIB8));
     assert_cuts(&full.physical, &[("N", 1024)], &[(1023, GIB8), (1024, 1023 * MIB8)]);
     assert_cuts(&full.physical, &[("N", 4096)], &[(2048, GIB8), (5118, MIB8)]);
-    let short = window("1 <= N <= 1023")?.usage("hbm", 1)?;
+    let short = window("1 <= N <= 1023")?.live(1)?.usage("hbm")?;
     assert_eq!(short.physical.maximum()?, Int::from(1023 * MIB8));
     let cuts = [(0, MIB8), (9, 10 * MIB8), (1023, 10 * MIB8), (1032, MIB8), (1033, 0)];
     assert_cuts(&short.physical, &[("N", 10)], &cuts);
@@ -118,10 +118,10 @@ fn a_shorter_prefix_is_a_conservative_overlap() -> Result<()> {
         timed_window(&["W[i] -> [i, 1]", "R[i] -> [i + 1023, 0]"], "1024 <= N <= 4096")?;
     assert_eq!(retention.depth(), 2);
     for (depth, live) in [(2, 1023), (1, 1024)] {
-        let usage = retention.usage("hbm", depth)?;
+        let usage = retention.live(depth)?.usage("hbm")?;
         assert_eq!(usage.physical.maximum()?, Int::from(live * MIB8), "{depth}");
     }
-    let usage = retention.usage("hbm", 2)?;
+    let usage = retention.live(2)?.usage("hbm")?;
     for (step, slot, live) in [(0, 0, 0), (0, 1, 1), (1023, 0, 1023), (1023, 1, 1023)] {
         let params = at(&[("N", 2048), ("cut0", step), ("cut1", slot)]);
         assert_eq!(usage.physical.evaluate(&params)?, Int::from(live * MIB8), "{params:?}");
@@ -146,14 +146,14 @@ fn parametric(bound: &str) -> Result<Retention> {
 #[test]
 fn parametric_sizes_follow_parameter_names() -> Result<()> {
     let retention = parametric(" <= 4096")?;
-    let usage = retention.usage("hbm", 1)?;
+    let usage = retention.live(1)?.usage("hbm")?;
     assert_eq!(usage.physical.maximum()?, Int::from(4_194_304));
     let fixed = [("S", 7), ("N", 2000)];
     assert_cuts(&usage.physical, &fixed, &[(10, 77), (1500, 7168), (3022, 7), (3023, 0)]);
     assert_eq!(retention.reserved("hbm")?.evaluate(&at(&fixed))?, Int::from(14_000));
     // Without an upper bound on S, no capacity can be proved.
     let open = parametric("")?;
-    let peak = open.usage("hbm", 1).and_then(|u| u.physical.maximum());
+    let peak = open.live(1)?.usage("hbm").and_then(|u| u.physical.maximum());
     assert_eq!(peak, Err(Error::Unbounded));
     Ok(())
 }
@@ -179,7 +179,7 @@ fn a_short_final_tile_counts_its_own_bytes() -> Result<()> {
         pools: vec![("tiles".into(), scoped("N", &["T[i]"], g)?, None)],
     }
     .at(&clock.parse()?)?;
-    let usage = retention.usage("tiles", 1)?;
+    let usage = retention.live(1)?.usage("tiles")?;
     assert_eq!(usage.physical.maximum()?, Int::from(20_000));
     // N = 2500 gives two full tiles and one of 1808 bytes.
     let cuts = [(-1, 0), (0, 4096), (1, 8192), (2, 10_000), (2500, 10_000), (2501, 0)];
@@ -218,7 +218,7 @@ fn layers() -> Result<Retention> {
 fn multiple_outputs_are_counted_per_pool() -> Result<()> {
     let retention = layers()?;
     for (pool, size) in [("stats", 1), ("act", 100)] {
-        let usage = retention.usage(pool, 1)?;
+        let usage = retention.live(1)?.usage(pool)?;
         assert_eq!(usage.physical.maximum()?, Int::from(64 * size), "{pool}");
         // With L = 4, layer l is live from l through 7 - l.
         let cuts = [(-1, 0), (3, 4 * size), (4, 4 * size), (5, 3 * size), (7, size), (8, 0)];
@@ -232,7 +232,7 @@ fn multiple_outputs_are_counted_per_pool() -> Result<()> {
 #[test]
 fn odd_holes_halve_the_window() -> Result<()> {
     let retention = window("i % 2 = 0 and N = 1000000")?;
-    let usage = retention.usage("hbm", 1)?;
+    let usage = retention.live(1)?.usage("hbm")?;
     assert_eq!(usage.physical.maximum()?, Int::from(512 * MIB8));
     let cuts = [(0, MIB8), (1, MIB8), (1023, 512 * MIB8), (1024, 512 * MIB8)];
     let n = [("N", 1_000_000)];
@@ -261,7 +261,7 @@ fn views() -> Result<Retention> {
 #[test]
 fn views_count_logically_but_share_physical_blocks() -> Result<()> {
     let retention = views()?;
-    let usage = retention.usage("blocks", 1)?;
+    let usage = retention.live(1)?.usage("blocks")?;
     // Coupled floors must not stall the maximum: both calls share one work budget.
     let request = Request::new(Some(20_000), None);
     let (logical, physical) =
@@ -310,7 +310,7 @@ fn finite_replay_agrees_on_short_streams() -> Result<()> {
         let bytes = live * MIB8;
         assert_eq!(
             (peak.pool, peak.cut.clone(), peak.logical, peak.physical),
-            (Name::from("hbm"), vec![Int::from(cut)], bytes, bytes)
+            (Name::from("hbm"), Some(Cut::Time(vec![Int::from(cut)])), bytes, bytes)
         );
         assert!(request.count(Work::MemoryEvent) >= usize::try_from(2 * n).unwrap());
     }
@@ -320,7 +320,7 @@ fn finite_replay_agrees_on_short_streams() -> Result<()> {
 #[test]
 fn budgets_limits_and_cancellation_never_mean_fits() -> Result<()> {
     let retention = window("1024 <= N <= 4096")?;
-    let query = || retention.usage("hbm", 1)?.physical.maximum();
+    let query = || retention.live(1)?.usage("hbm")?.physical.maximum();
     let full = Request::default();
     assert_eq!(full.run(query)?, Int::from(GIB8));
     for limit in [1, full.total() / 2] {

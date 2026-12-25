@@ -1,8 +1,7 @@
-use super::{DependenceWitness, Kind, Problem, order, required};
+use super::{DependenceWitness, Kind, Problem, Rule, order};
 use crate::{Error, Int, Name, Point, Relation, Result, Values, invalid};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,10 +110,6 @@ impl CheckedPlan {
         self.plan().0.iter().flat_map(Step::points)
     }
 
-    pub(super) fn event(&self, point: &Point) -> usize {
-        self.0.positions[point].event
-    }
-
     pub(super) fn parameters(&self) -> &Values {
         &self.0.parameters
     }
@@ -137,47 +132,29 @@ impl CheckedPlan {
         }
         Ok(ordered)
     }
-
-    /// Emit a self-contained Rust program for this fixed input. Choose one
-    /// serialization of unordered work without changing the plan's guarantees.
-    pub fn rust(&self) -> String {
-        let mut program =
-            String::from("pub fn run(mut emit: impl FnMut(usize, &str, &[&str])) {\n");
-        for (i, step) in self.plan().0.iter().enumerate() {
-            for point in step.points() {
-                let coordinates: Vec<_> =
-                    point.coordinates.iter().map(ToString::to_string).collect();
-                let name = point.space.name().to_string();
-                writeln!(program, "    emit({i}, {name:?}, &{coordinates:?});").unwrap();
-            }
-        }
-        program.push_str(
-            r#"}
-fn main() {
-    run(|i, name, axes| println!("{i} {name}[{}]", axes.join(",")));
-}
-"#,
-        );
-        program
-    }
 }
 
 impl Problem {
     /// Validate exactly-once coverage and all required orders for fixed parameters.
     /// The same limit caps domain size and total rule pairs, independently.
     pub fn check_plan(&self, plan: Plan, parameters: &Values, limit: usize) -> Result<CheckedPlan> {
-        check(self.domain(), self.rules(), plan, parameters, limit)
+        Finite::new(self, parameters, limit)?.with_preferences()?.check(plan)
     }
 
     /// Find a legal serialization of a finite problem, or return a named cycle.
     pub fn linearize(&self, parameters: &Values, limit: usize) -> Result<CheckedPlan> {
-        self.check_plan(self.serialization(parameters, limit)?, parameters, limit)
+        let finite = Finite::new(self, parameters, limit)?;
+        let plan = finite.serialize()?;
+        finite.with_preferences()?.check(plan)
     }
 
     /// Place each event in the earliest group allowed by its predecessors.
     /// Events in one group are unordered. Preferences do not constrain these groups.
     pub fn wavefronts(&self, parameters: &Values, limit: usize) -> Result<CheckedPlan> {
-        let serial = self.linearize(parameters, limit)?;
+        let finite = Finite::new(self, parameters, limit)?;
+        let plan = finite.serialize()?;
+        let finite = finite.with_preferences()?;
+        let serial = finite.check(plan)?;
         // Edges point forward, so in this order each source has its final group.
         let mut edges: Vec<_> = serial.dependencies().collect();
         edges.sort_unstable();
@@ -189,81 +166,102 @@ impl Problem {
         for (point, &wave) in serial.events().zip(&group) {
             waves[wave].push(point.clone());
         }
-        let plan = Plan(waves.into_iter().map(Step::Unordered).collect());
-        self.check_plan(plan, parameters, limit)
+        finite.check(Plan(waves.into_iter().map(Step::Unordered).collect()))
     }
 
     pub(super) fn serialization(&self, parameters: &Values, limit: usize) -> Result<Plan> {
-        let nodes = self.domain().points(parameters, limit)?;
-        let mut remaining = limit;
-        let mut edges = Vec::new();
-        let mut names = BTreeMap::new();
-        for rule in required(self.rules()) {
-            for pair in rule.take_pairs(parameters, &mut remaining)? {
-                names.insert(pair.clone(), rule.name);
-                edges.push(pair);
-            }
-        }
-        let ordered = order(nodes, &edges).map_err(|cycle| {
-            let edges = cycle.windows(2).map(|pair| {
-                let key = (pair[0].clone(), pair[1].clone());
-                let rule = names[&key];
-                (key.0, rule, key.1)
-            });
-            Error::Cycle(edges.collect())
-        })?;
-        let steps = ordered.into_iter().map(|p| Step::Sequence(vec![p])).collect();
-        Ok(Plan(steps))
+        Finite::new(self, parameters, limit)?.serialize()
     }
 }
 
-pub(super) fn check(
-    instances: &crate::Set,
-    rules: &[super::Rule],
-    plan: Plan,
-    parameters: &Values,
+/// The required orders of a problem at one binding, and its preferences on request.
+struct Finite<'a> {
+    problem: &'a Problem,
+    /// All instances in point order.
+    points: Vec<Point>,
+    rules: Vec<(&'a Rule, Vec<(Point, Point)>)>,
+    parameters: &'a Values,
     limit: usize,
-) -> Result<CheckedPlan> {
-    let positions = plan.positions()?;
-    let domain = instances.points(parameters, limit)?;
-    if !positions.keys().eq(&domain) {
-        return Err(invalid("plan does not cover exactly the domain"));
+    /// The pairs that the other rules can still have.
+    remaining: usize,
+}
+
+impl<'a> Finite<'a> {
+    fn new(problem: &'a Problem, parameters: &'a Values, limit: usize) -> Result<Self> {
+        let points = problem.domain().points(parameters, limit)?;
+        let rules = Vec::with_capacity(problem.rules().len());
+        let finite = Self { problem, points, rules, parameters, limit, remaining: limit };
+        finite.with_rules(|kind| kind == Kind::Before)
     }
-    let mut observations: BTreeMap<Name, Observation> = BTreeMap::new();
-    let mut orders: Orders =
-        instances.spaces().map(|space| (space.name(), BTreeMap::new())).collect();
-    let mut remaining = limit;
-    for rule in rules {
-        if rule.kind == Kind::Before {
-            for pair in rule.pairs.pair_views() {
-                orders.entry(pair.source.name()).or_default().entry(rule.name).or_default();
-            }
+
+    fn with_preferences(self) -> Result<Self> {
+        self.with_rules(|kind| kind != Kind::Before)
+    }
+
+    fn with_rules(mut self, selected: impl Fn(Kind) -> bool) -> Result<Self> {
+        for rule in self.problem.rules().iter().filter(|rule| selected(rule.kind)) {
+            let pairs = rule.take_pairs(self.parameters, &mut self.remaining)?;
+            self.rules.push((rule, pairs));
         }
-        for (a, b) in rule.take_pairs(parameters, &mut remaining)? {
-            let (x, y) = (positions[&a], positions[&b]);
+        Ok(self)
+    }
+
+    fn serialize(&self) -> Result<Plan> {
+        let edges: Vec<_> = self.rules.iter().flat_map(|(_, pairs)| pairs).cloned().collect();
+        let ordered = order(self.points.iter().cloned(), &edges).map_err(|cycle| {
+            let edges = cycle.windows(2).map(|pair| {
+                let holds = |(a, b): &(Point, Point)| *a == pair[0] && *b == pair[1];
+                let mut rules = self.rules.iter();
+                let found = rules.rfind(|(_, pairs)| pairs.iter().any(holds));
+                let (rule, _) = found.expect("a cycle follows required pairs");
+                (pair[0].clone(), rule.name, pair[1].clone())
+            });
+            Error::Cycle(edges.collect())
+        })?;
+        Ok(Plan(ordered.into_iter().map(|p| Step::Sequence(vec![p])).collect()))
+    }
+
+    fn check(&self, plan: Plan) -> Result<CheckedPlan> {
+        let positions = plan.positions()?;
+        if !positions.keys().eq(&self.points) {
+            return Err(invalid("plan does not cover exactly the domain"));
+        }
+        let mut observations: BTreeMap<Name, Observation> = BTreeMap::new();
+        let spaces = self.problem.domain().spaces();
+        let mut orders: Orders = spaces.map(|space| (space.name(), BTreeMap::new())).collect();
+        for &(rule, ref pairs) in &self.rules {
             if rule.kind == Kind::Before {
-                let order = plan.compare(x, y);
-                if !order.is_lt() {
-                    let unordered = order.is_eq() && a != b;
-                    let pair = (a, b, parameters.clone());
-                    return Err(DependenceWitness::new(rule.name, pair).violation(unordered));
+                for pair in rule.pairs.pair_views() {
+                    orders.entry(pair.source.name()).or_default().entry(rule.name).or_default();
                 }
-                let produced = orders.entry(a.space.name()).or_default();
-                produced.entry(rule.name).or_default().push((x.event, y.event));
-            } else {
-                let gap = x.step.abs_diff(y.step);
-                if observations.get(&rule.name).is_none_or(|v| v.gap < gap) {
-                    observations.insert(rule.name, Observation { gap, pair: (a, b) });
+            }
+            for (a, b) in pairs {
+                let (x, y) = (positions[a], positions[b]);
+                if rule.kind == Kind::Before {
+                    let order = plan.compare(x, y);
+                    if !order.is_lt() {
+                        let unordered = order.is_eq() && a != b;
+                        let pair = (a.clone(), b.clone(), self.parameters.clone());
+                        return Err(DependenceWitness::new(rule.name, pair).violation(unordered));
+                    }
+                    let produced = orders.entry(a.space.name()).or_default();
+                    produced.entry(rule.name).or_default().push((x.event, y.event));
+                } else {
+                    let gap = x.step.abs_diff(y.step);
+                    if observations.get(&rule.name).is_none_or(|v| v.gap < gap) {
+                        let pair = (a.clone(), b.clone());
+                        observations.insert(rule.name, Observation { gap, pair });
+                    }
                 }
             }
         }
+        Ok(CheckedPlan(Arc::new(Checked {
+            plan,
+            orders,
+            positions,
+            observations,
+            parameters: self.parameters.clone(),
+            limit: self.limit,
+        })))
     }
-    Ok(CheckedPlan(Arc::new(Checked {
-        plan,
-        orders,
-        positions,
-        observations,
-        parameters: parameters.clone(),
-        limit,
-    })))
 }

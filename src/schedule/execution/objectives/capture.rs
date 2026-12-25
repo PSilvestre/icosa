@@ -1,28 +1,30 @@
-//! Strict file input for one measurement request.
-
-use super::{Candidate, Layout, Machine, Objectives, Resources, Search, Tier};
+//! A stored measurement and the text of its report.
+use super::{Candidate, Frontier, Machine, Objectives, Resources, Search, Tier};
 use super::{Rejection, TimedRun, Verdict};
 use crate::schedule::{
     retention::Storage,
-    solve::{ProblemFile, named, read},
+    solve::ProblemFile,
+    text::{named, read_format},
     timeline::Task,
 };
-use crate::{Name, Point, Request, Result, Set, SharedOptions, Space, invalid};
+use crate::{Name, Point, Problem, Request, Result, Set, SharedOptions, Space, invalid, runtime};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+const FORMAT: u32 = 1;
+
+/// One saved call on [`Objectives`], with the limits of its request.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
+pub struct RankingFile {
+    format: u32,
     icosa: String,
     problem: ProblemFile,
     context: Set,
-    limit: usize,
     machine: Machine,
-    layout: Placement,
-    #[serde(deserialize_with = "named")]
-    costs: BTreeMap<Name, u64>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    storage: Option<Storage>,
     tiers: Vec<Tier>,
     #[serde(deserialize_with = "Option::deserialize")]
     request_limit: Option<usize>,
@@ -30,17 +32,14 @@ struct File {
     workspace_limit: Option<usize>,
     call: Call,
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
     Rank {
         candidates: Vec<Candidate>,
     },
-    Best {
-        family: SharedOptions,
-        #[serde(deserialize_with = "Option::deserialize")]
-        memory_time: Option<(u32, u32)>,
-    },
+    /// Reads no machine and no tiers.
     Frontier {
         family: SharedOptions,
     },
@@ -49,16 +48,10 @@ enum Call {
         search: Search,
     },
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Placement {
-    None,
-    Pools(Storage),
-    Slots(crate::schedule::memory::Memory),
-}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Model {
+struct TimedFile {
     #[serde(deserialize_with = "named")]
     capacities: BTreeMap<Name, u64>,
     #[serde(deserialize_with = "named")]
@@ -74,11 +67,11 @@ struct Override {
     task: Task,
 }
 
-pub(super) fn timed<'de, D: serde::Deserializer<'de>>(
+pub(super) fn resources<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<Resources, D::Error> {
     use serde::de::Error as _;
-    let Model { capacities, tasks, overrides: rows } = Model::deserialize(input)?;
+    let TimedFile { capacities, tasks, overrides: rows } = TimedFile::deserialize(input)?;
     let mut overrides = BTreeMap::new();
     for Override { statement, coordinates, task } in rows {
         let space =
@@ -90,41 +83,44 @@ pub(super) fn timed<'de, D: serde::Deserializer<'de>>(
     Ok(Resources { capacities, tasks, overrides })
 }
 
-/// Evaluate one ranking file under its own request.
-pub fn rank_json(input: &str) -> Result<String> {
-    let file: File = read(input)?;
-    if file.icosa.is_empty() {
-        return Err(invalid("missing Icosa version"));
+impl RankingFile {
+    pub fn from_json(text: &str) -> Result<Self> {
+        let file: Self = read_format(text, FORMAT)?;
+        if file.icosa.is_empty() {
+            return Err(invalid("missing Icosa version"));
+        }
+        Ok(file)
     }
-    let request = Request::new(file.request_limit, None).with_workspace_limit(file.workspace_limit);
-    request.run(|| {
-        let problem = file.problem.problem()?;
-        let layout = match file.layout {
-            Placement::None => Layout::None,
-            Placement::Slots(m) => Layout::Slots(m),
-            Placement::Pools(s) => Layout::Pools(s.prepare()?),
+
+    /// A fresh request with the saved limits.
+    pub fn request(&self) -> Request {
+        Request::new(self.request_limit, None).with_workspace_limit(self.workspace_limit)
+    }
+
+    /// Run the call under the active request and report it as JSON.
+    pub fn run(self) -> Result<String> {
+        let problem = self.problem.problem()?;
+        let model = Objectives {
+            context: self.context,
+            machine: self.machine,
+            storage: self.storage.map(Storage::prepare).transpose()?,
+            tiers: self.tiers,
         };
-        let spec = Objectives {
-            context: file.context,
-            limit: file.limit,
-            machine: file.machine,
-            layout,
-            costs: file.costs,
-            tiers: file.tiers,
-        };
-        let mut report = file.call.run(&spec, &problem)?;
+        let mut report = self.call.run(&model, &problem)?;
+        let (work, workspace) = runtime::snapshot();
+        report["format"] = self.format.into();
         report["icosa"] = env!("CARGO_PKG_VERSION").into();
-        report["machine"] = match spec.machine {
-            Machine::Serial => "serial",
+        report["machine"] = match model.machine {
             Machine::Symbolic => "symbolic",
-            Machine::Timed(_) => "timed",
+            Machine::Serial { .. } => "serial",
+            Machine::Timed { .. } => "timed",
         }
         .into();
-        report["tiers"] = json!(spec.tiers);
-        report["work"] = request.total().into();
-        report["workspace"] = request.peak_workspace_bytes().into();
+        report["tiers"] = json!(model.tiers);
+        report["work"] = work.into();
+        report["workspace"] = workspace.into();
         serde_json::to_string(&report).map_err(|e| invalid(e.to_string()))
-    })
+    }
 }
 
 impl Serialize for TimedRun {
@@ -177,7 +173,7 @@ fn verdict(result: &Verdict) -> Value {
 }
 
 impl Call {
-    fn run(self, spec: &Objectives, problem: &crate::Problem) -> Result<Value> {
+    fn run(self, spec: &Objectives, problem: &Problem) -> Result<Value> {
         Ok(match self {
             Call::Rank { candidates } => {
                 let r = spec.rank(problem, &candidates)?;
@@ -195,12 +191,22 @@ impl Call {
                 json!({"baseline":r.baseline,"winner":r.winner,"first_difference":r.first_difference,
                 "candidates":r.candidates,"rejected":rejected,"exhaustive_families":r.exhaustive_families})
             }
-            Call::Best { family, memory_time } => {
-                let m = spec.best(problem, &family, memory_time)?;
-                json!({"schedule_map":m.schedule.map()?,"scores":m.scores,"excess":m.excess,"summary":m.summary})
-            }
             Call::Frontier { family } => {
-                let f = spec.frontier(problem, &family)?;
+                let Objectives {
+                    context,
+                    machine: Machine::Symbolic,
+                    storage: Some(storage),
+                    tiers,
+                } = spec
+                else {
+                    return Err(invalid("a frontier needs storage and symbolic execution"));
+                };
+                if !tiers.is_empty() {
+                    return Err(invalid(
+                        "a frontier takes its costs from the family, not from tiers",
+                    ));
+                }
+                let f = Frontier::new(problem, storage, &family, context)?;
                 let mut choices = Vec::new();
                 for c in f.choices() {
                     choices.push(json!({"schedule_map":c.schedule.map()?,"peaks":c.peaks,"penalties":c.penalties}));

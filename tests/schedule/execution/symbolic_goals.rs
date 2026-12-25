@@ -1,6 +1,6 @@
 use crate::lifetimes::layout::Layout;
 use crate::nm;
-use icosa::schedule::objectives::{Layout as Placement, Machine, Objectives};
+use icosa::schedule::objectives::Frontier;
 use icosa::schedule::retention::PreparedStorage;
 use icosa::{Error, Goals, Int, Problem, Request, Result, Set, SharedOptions, Work};
 
@@ -29,15 +29,7 @@ fn retaining_individual_penalties_allows_repricing_after_search() -> Result<()> 
         max_offset: 2,
         ..Default::default()
     };
-    let mut front = Objectives {
-        machine: Machine::Symbolic,
-        layout: Placement::Pools(storage()?),
-        context: "{[]}".parse()?,
-        limit: 0,
-        costs: [].into(),
-        tiers: vec![],
-    }
-    .frontier(&p, &strategy)?;
+    let mut front = Frontier::new(&p, &storage()?, &strategy, &"{[]}".parse()?)?;
     let warm = Request::default();
     warm.run(|| {
         let (late, excess) = front.best(&[])?;
@@ -88,45 +80,17 @@ fn context_scopes_distances_and_alignment_without_materializing_events() -> Resu
     ] {
         let request = Request::default();
         let ctx: icosa::Set = context.parse()?;
-        let front = request.run(|| {
-            Objectives {
-                machine: Machine::Symbolic,
-                layout: Placement::Pools(storage.clone()),
-                context: ctx.clone(),
-                limit: 0,
-                costs: [].into(),
-                tiers: vec![],
-            }
-            .frontier(&p, &strategy)
-        })?;
+        let front = request.run(|| Frontier::new(&p, &storage, &strategy, &ctx))?;
         let (choice, _) = front.best(&[])?;
         assert_eq!(choice.penalties[&nm("reverse")], distance.into());
         assert_eq!(choice.penalties[&nm("aligned")], miss.into());
         assert_eq!(request.count(Work::MemoryEvent), 0);
     }
     let all: icosa::Set = "[N]->{[]}".parse()?;
-    assert!(matches!(
-        Objectives {
-            machine: Machine::Symbolic,
-            layout: Placement::Pools(storage.clone()),
-            context: all.clone(),
-            limit: 0,
-            costs: [].into(),
-            tiers: vec![]
-        }
-        .frontier(&p, &strategy),
-        Err(Error::Unbounded)
-    ));
+    let unbounded = Frontier::new(&p, &storage, &strategy, &all);
+    assert!(matches!(unbounded, Err(Error::Unbounded)));
     let align = SharedOptions { goals: Goals::new().tier([("aligned", 1)]), ..strategy };
-    let front = Objectives {
-        machine: Machine::Symbolic,
-        layout: Placement::Pools(storage.clone()),
-        context: all.clone(),
-        limit: 0,
-        costs: [].into(),
-        tiers: vec![],
-    }
-    .frontier(&p, &align)?;
+    let front = Frontier::new(&p, &storage, &align, &all)?;
     assert_eq!(front.best(&[])?.0.penalties[&nm("aligned")], 1.into());
     Ok(())
 }
