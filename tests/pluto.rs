@@ -41,9 +41,6 @@ fn solve(problem: &Problem, options: &AffineOptions) -> Result<Schedule> {
     Ok(schedule)
 }
 
-/// A runaway search spends far more. No solve under this limit needs a tenth of it.
-const WORK: usize = 100_000;
-
 /// Join one copy of `template` per index. `#` is the index and `@` its successor.
 fn copies(indices: Range<usize>, template: &str) -> String {
     let copy = |i: usize| template.replace('#', &i.to_string()).replace('@', &(i + 1).to_string());
@@ -114,11 +111,11 @@ fn streaming_blocks_keep_the_optimal_gap_with_bounded_work() -> Result<()> {
         )
         .parse()?;
         let limited = AffineOptions { budget: 2, ..AffineOptions::default() };
-        let short = Request::new(Some(WORK), None);
+        let short = Request::new(Some(1_000), None);
         assert!(matches!(short.run(|| pluto(&problem, &limited)), Err(Error::Limit(_))));
         assert!(short.count(Work::AffineNode) <= limited.budget);
 
-        let request = Request::new(Some(WORK), None);
+        let request = Request::new(Some(1_000), None);
         let schedule = request.run(|| pluto(&problem, &AffineOptions::default()))?;
         assert_eq!(rows_of(&schedule).len(), 1);
         let required = problem.channel(Kind::Before);
@@ -141,7 +138,7 @@ fn disconnected_strides_share_one_budget_and_global_ties() -> Result<()> {
             format!("domain=[N]->{{{domain}}}\norder={{{order}}}\nnear={{{near}}}").parse()?;
         let goals = Goals::new().tie_break(["A1", "A0"]);
         let opts = AffineOptions { goals, ..AffineOptions::default() };
-        let request = Request::new(Some(WORK), None);
+        let request = Request::new(Some(100 * pairs), None);
         let s = request.run(|| pluto(&p, &opts))?;
         assert!(s.guarantees(&p.channel(Kind::Before))?);
         let rank = |name| s.notes().order.iter().position(|&x| x == nm(name)).unwrap();
@@ -196,7 +193,7 @@ fn bounded_window_fits_the_inner_row_under_a_work_limit() -> Result<()> {
         near={D[5]~B[j]:3<=j<=5; D[i]~B[i-2]; E[i]~D[i]; \
         F[2,i]~C[i]; E[i]~A[i-1]; E[i]~E[i+1]}"
         .parse()?;
-    let request = Request::new(Some(WORK), None).with_workspace_limit(1 << 20);
+    let request = Request::new(Some(2_000), None).with_workspace_limit(1 << 20);
     let s = request.run(|| pluto(&p, &AffineOptions::default()))?;
     assert!(s.guarantees(&p.channel(Kind::Before))?);
     assert_eq!(rows_of(&s).len(), 2);
@@ -214,7 +211,7 @@ fn varying_loop_bounds_keep_the_recurrence_in_the_search() -> Result<()> {
         near={A[t]~H[t-3]}"
         .parse()?;
     // At T = 1 both the recurrence and the proximity rule disappear.
-    let s = Request::new(Some(WORK), None).run(|| pluto(&p, &AffineOptions::default()))?;
+    let s = Request::new(Some(400), None).run(|| pluto(&p, &AffineOptions::default()))?;
     assert!(s.guarantees(&p.channel(Kind::Before))?);
     Ok(())
 }
@@ -287,7 +284,7 @@ fn overlapping_windows_fit_offsets_with_bounded_work() -> Result<()> {
         let problem: Problem = text.replace("Project", name).parse()?;
         let goals = Goals::new().tie_break(["Input", name, "Window", "Reduce", "Output"]);
         let opts = AffineOptions { goals, ..AffineOptions::default() };
-        let request = Request::new(Some(WORK), None).with_workspace_limit(1 << 20);
+        let request = Request::new(Some(1_600), None).with_workspace_limit(1 << 20);
         let schedule = request.run(|| pluto(&problem, &opts))?;
         assert_eq!(rows_of(&schedule).len(), 2);
         let required = problem.channel(Kind::Before);
@@ -308,7 +305,7 @@ fn parametric_windows_pay_for_every_required_direction() -> Result<()> {
         .parse()?;
     let goals = Goals::new().tie_break(["A", "E", "D", "F"]);
     let opts = AffineOptions { goals, ..AffineOptions::default() };
-    let schedule = Request::new(Some(WORK), None).run(|| pluto(&problem, &opts))?;
+    let schedule = Request::new(Some(2_000), None).run(|| pluto(&problem, &opts))?;
     assert_eq!(rows_of(&schedule).len(), 2);
     let required = problem.channel(Kind::Before);
     assert!(schedule.guarantees(&required)?);
@@ -1595,13 +1592,13 @@ fn the_budget_bounds_the_integer_search_of_the_model() -> Result<()> {
         .parse()?;
     let goals = Goals::new().tier([("r1", 1), ("r2", 1)]);
     let options = AffineOptions { goals, ..AffineOptions::default() };
-    let schedule = Request::new(Some(WORK), None).run(|| pluto(&p, &options))?;
+    let schedule = Request::new(Some(40_000), None).run(|| pluto(&p, &options))?;
     assert!(schedule.guarantees(&p.channel(Kind::Before))?);
     // Without another search to turn to, a small budget still ends the model.
     let joint = AffineOptions { fusion: Fusion::Joint, budget: 4, ..options };
-    let request = Request::new(Some(WORK), None);
+    let request = Request::new(Some(40_000), None);
     assert!(request.run(|| pluto(&p, &joint)).is_err_and(|e| e.name() == "limit"));
-    assert!(request.total() < WORK);
+    assert!(request.total() < 40_000);
     Ok(())
 }
 
@@ -1672,23 +1669,24 @@ fn generated_problems_get_a_legal_schedule_or_no_answer() -> Result<()> {
         Solver::Feautrier(named),
         Solver::Feautrier(AffineOptions::default()),
     ];
-    let mut solved = 0;
+    let mut solved = [0; 5];
     for seed in 0..100 {
         let text = generated(seed);
         let p: Problem = text.parse()?;
-        for solver in &solvers {
+        for (solver, solved) in solvers.iter().zip(&mut solved) {
             let request = Request::new(Some(5_000), None);
             match request.run(|| p.solve(solver)) {
                 Ok(schedule) => {
                     let plan = schedule.instantiate(&params, 256)?;
                     assert!(plan.guarantees(&p.channel(Kind::Before))?, "{solver:?}\n{text}");
-                    solved += 1;
+                    *solved += 1;
                 }
                 Err(Error::Stalled | Error::Exhausted | Error::Limit(_)) => {}
                 Err(error) => panic!("{error}\n{solver:?}\n{text}"),
             }
         }
     }
-    assert!(solved > 0);
+    // Some seeds have a cycle.
+    assert!(solved.iter().all(|&n| n >= 50), "{solved:?}");
     Ok(())
 }

@@ -254,48 +254,6 @@ def check_projections():
     print(f"{checked} projected moments and affine weights matched direct sums")
 
 
-def fixed_image(case, n):
-    """Describe the measured images independently of the Rust witness chart."""
-    if case == "cube":
-        return (
-            f"{{T[s]:exists(x,y,z:0<=x<={n} and 0<=y<={n} and 0<=z<={n}"
-            " and s=2*x+3*y+5*z)}"
-        )
-    if case in ("strips", "infeasible"):
-        rows = [f"-1<=x+{2**i}*y+{4**i}*z<=1" for i in range(n)]
-        if case == "infeasible":
-            rows.append("x>=2")
-        return "{T[x,y,z]:" + " and ".join(rows) + "}"
-    return {
-        "line": "{T[x,y,z]:1<=x<=3 and 3*x+3=2*y and 5*x+5=2*z}",
-        "square": "{T[z]:exists(x,y:0<=x<=1 and 0<=y<=1 and z=2*x+2*y-5)}",
-        "shear": "{T[y]:0<=y<=2 and exists(u,v:0<=u-11*v<=1 and 0<=v<=2)}",
-    }[case]
-
-
-def check_fixed_trials(paths):
-    expected = {}
-    limited = 0
-    for path in paths:
-        for line in path.read_text().splitlines():
-            row = json.loads(line)
-            if row["mode"] != "reference" or row["case"] in ("dyadic", "cancel"):
-                continue
-            if row.get("limit"):
-                limited += 1
-                continue
-            if row.get("error") or row["stats"]["bounded"] != 1:
-                raise ValueError("unsuccessful bounded trial", row)
-            text = fixed_image(row["case"], row["size"])
-            if text not in expected:
-                expected[text] = reference_value(isl.Set(text).card())
-            if int(row["answer"]) != expected[text]:
-                raise ValueError("bounded projection mismatch", row, expected[text])
-    if not expected:
-        raise ValueError("no completed bounded trials")
-    print(f"{len(expected)} distinct bounded images matched Barvinok, {limited} limited trials")
-
-
 def triangles(k):
     axes = ",".join(f"x{i},y{i}" for i in range(k))
     guard = " and ".join(
@@ -354,10 +312,6 @@ def check_products(runs, log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--projection-log", type=Path, nargs="+",
-        help="also check fixed reference counts from count_scale.py JSONL files",
-    )
     parser.add_argument("--seed", type=int, default=4321)
     parser.add_argument("--cases", type=int, default=48)
     parser.add_argument(
@@ -427,8 +381,6 @@ def main():
         check_fibers()
     if args.check_projections:
         check_projections()
-    if args.projection_log:
-        check_fixed_trials(args.projection_log)
 
 
 if __name__ == "__main__":

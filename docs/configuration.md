@@ -37,7 +37,7 @@ For an optional query inside a larger request use
 when only the local allowance ran out.
 
 Some algorithms also have fixed internal limits. They return `Error::Limit`
-with a reason other than `RequestWork`. No limit ever turns into an answer.
+with a reason other than `Limit::Work`. No limit ever turns into an answer.
 
 ## Error names
 
@@ -68,8 +68,7 @@ Measure process memory separately.
 
 `Fusion::Auto` splits a problem that does not fit. `Fusion::Joint` reports
 `Limit::Workspace` with the bytes requested and available. Neither
-outcome proves that no schedule exists. `Error::MemoryBudget` is unrelated.
-It concerns the storage of the scheduled program.
+outcome proves that no schedule exists.
 
 ## Coming from ISL
 

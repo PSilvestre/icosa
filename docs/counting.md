@@ -27,8 +27,8 @@ Without a limit, a hard query can run for a very long time, so set a
 [`Request`](configuration.md#work-and-time-limits) for inputs you do not
 control. Request work includes the terms of the polynomials.
 
-An error says whether the request ran out (`RequestWork`) or a fixed internal
-limit was reached, such as `PresburgerExpansion`. Neither gives a partial count.
+An error says whether the request ran out (`Limit::Work`) or a fixed internal
+limit was reached (`Limit::Cap`). Neither gives a partial count.
 
 ## How it works
 
