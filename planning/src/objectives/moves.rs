@@ -1,8 +1,7 @@
 //! Moves of a guided search. Each one keeps an injective timestamp injective.
-use crate::variables;
 use icosa::algebra::Index;
-use icosa::schedule::Entry;
-use icosa::{Expr, Name, Relation, Result, Schedule, tuple};
+use icosa::schedule::{Entry, Level};
+use icosa::{Affine, Name, Result, Schedule};
 use std::collections::BTreeSet;
 
 /// Axis indices refer to the levels of the current [`Schedule::serial`], starting at zero.
@@ -65,37 +64,31 @@ impl Transformation {
         if matches!(self, Self::Sequence { .. }) && first.len() == problem.domain().spaces().len() {
             return Ok(schedule.clone());
         }
-        let map = schedule.map()?;
-        let moved = map.by_space().map(|(source, target, times)| {
-            let old = variables(target.arity());
-            let new = self.levels(old.clone(), source.name(), first);
-            times.then(&tuple("", old).to(tuple("", new), [])?)
-        });
-        Schedule::from_map(problem.clone(), &moved.collect::<Result<Relation>>()?)
-    }
-
-    /// The new levels of `statement` in terms of its old ones.
-    fn levels(&self, mut levels: Vec<Expr>, statement: Name, first: &BTreeSet<Name>) -> Vec<Expr> {
-        match *self {
+        schedule.relevel(|space, levels| match *self {
             Self::Fuse { phase, axis } => levels[phase..=axis].rotate_right(1),
             Self::Distribute { phase, axis } => levels[axis..=phase].rotate_right(1),
             Self::Sequence { .. } => {
-                levels.insert(0, Expr::constant(i32::from(!first.contains(&statement))));
+                let phase = i32::from(!first.contains(&space.name()));
+                let value = Affine::constant(phase);
+                levels.insert(0, Level { value, divisor: 1.into(), unordered: false });
             }
-            Self::Shift { statement: shifted, axis, by } => {
+            Self::Shift { statement, axis, by } => {
                 let original = levels[axis].clone();
-                if statement == shifted {
-                    levels[axis] = original.clone() + by;
+                if space.name() == statement {
+                    let distance = Affine::constant(&original.divisor * by);
+                    levels[axis].value = original.value.clone() + distance;
                 }
                 levels.push(original);
             }
             Self::Interchange { a, b } => levels.swap(a, b),
             Self::Tile { axis, size, width } => {
                 let band = levels[axis..axis + width].iter();
-                let tiles: Vec<_> = band.map(|level| level.clone().floor_div(size)).collect();
+                // The divisors of nested floors multiply.
+                let tile =
+                    |level: &Level| Level { divisor: &level.divisor * size, ..level.clone() };
+                let tiles: Vec<_> = band.map(tile).collect();
                 levels.splice(axis..axis, tiles);
             }
-        }
-        levels
+        })
     }
 }

@@ -384,6 +384,12 @@ fn a_file_runs_under_the_request_of_its_caller() -> Result<()> {
     let file = RankingFile::from_json(PIPELINE)?;
     let limited = file.run(&Request::new(Some(1), None));
     assert_eq!(limited, Err(Error::Limit(LimitReason::RequestWork)));
+    // The rules also meet the domain under this request.
+    let mut file: Value = serde_json::from_str(PIPELINE).unwrap();
+    file["problem"]["rules"][0]["pairs"] = json!("{ Unknown[] -> Unknown[] }");
+    let file = RankingFile::from_json(&file.to_string())?;
+    let caller = Request::default();
+    assert!(matches!(file.run(&caller), Err(Error::Invalid(_))));
     Ok(())
 }
 

@@ -8,7 +8,7 @@ mod transform;
 pub(in crate::schedule) use band::functions;
 pub use edit::{Edit, Rewrite};
 
-use super::{Entry, Level, Times};
+use super::{Entry, Level, Times, check_levels};
 use crate::algebra::Space;
 use crate::schedule::{CheckedPlan, Clock, DependenceWitness, Plan, Problem, explain, inside};
 use crate::solver::Formula;
@@ -386,6 +386,38 @@ impl Schedule {
     fn permutable(&self, Band { path, levels, .. }: &Band) -> Result<bool> {
         let rules = self.problem.rules();
         Ok(levels.len() < 2 || self.times.permutable(rules, path, levels.clone())?)
+    }
+
+    /// Change the levels of each statement in [`Self::serial`] and check the result, which has no
+    /// tail. All statements need the same number of levels.
+    ///
+    /// ```
+    /// use icosa::{Problem, Solver};
+    /// let problem: Problem = "domain = { A[i,j] : 0 <= i,j < 4 }".parse()?;
+    /// let schedule = problem.solve(&Solver::default())?;
+    /// let swapped = schedule.relevel(|_, levels| levels.swap(0, 1))?;
+    /// assert!(swapped.guarantees(&"{ A[1,0] -> A[0,1] }".parse()?)?);
+    /// # Ok::<(), icosa::Error>(())
+    /// ```
+    pub fn relevel(&self, change: impl Fn(&Space, &mut Vec<Level>)) -> Result<Self> {
+        let Self { problem, mut times, notes, .. } = self.serial();
+        for entry in &mut times.entries {
+            change(&entry.space, &mut entry.levels);
+            check_levels(&entry.space, &entry.levels, entry.covered.is_some())?;
+            entry.tail = entry.levels.len();
+        }
+        let width = times.width();
+        if times.entries().any(|entry| entry.levels.len() != width) {
+            return Err(invalid("statements need the same number of levels"));
+        }
+        let bands = vec![Band::new(Vec::new(), 0..width)];
+        let total = times.is_total(problem.domain())?;
+        Self::checked(
+            problem,
+            times,
+            Notes { order: notes.order, bands, ..Notes::default() },
+            total,
+        )
     }
 
     /// Every band with the strongest flags that hold.

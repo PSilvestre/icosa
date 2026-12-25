@@ -6,7 +6,8 @@ use crate::retention::Storage;
 use crate::text::{named, read_format};
 use crate::timeline::Task;
 use icosa::{
-    Error, Int, Name, OrderFailure, Point, Problem, Request, Result, Set, SharedOptions, Space,
+    Error, Int, Name, OrderFailure, Point, Problem, Request, Result, Rule, Set, SharedOptions,
+    Space,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
@@ -20,7 +21,7 @@ const FORMAT: u32 = 1;
 pub struct RankingFile {
     format: u32,
     icosa: String,
-    problem: Problem,
+    problem: ProblemFile,
     context: Set,
     machine: Machine,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -31,6 +32,14 @@ pub struct RankingFile {
     #[serde(deserialize_with = "Option::deserialize")]
     workspace_limit: Option<usize>,
     call: Call,
+}
+
+/// The rules meet the domain inside the request, not while the text is read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProblemFile {
+    domain: Set,
+    rules: Vec<Rule>,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +93,7 @@ pub(super) fn resources<'de, D: serde::Deserializer<'de>>(
 }
 
 impl RankingFile {
-    /// Checks the rules against the domain. The call checks everything else.
+    /// Checks the form of the text. The call checks its algebra.
     pub fn from_json(text: &str) -> Result<Self> {
         let file: Self = read_format(text, FORMAT)?;
         if file.icosa.is_empty() {
@@ -107,13 +116,14 @@ impl RankingFile {
             Machine::Timed { .. } => "timed",
         };
         let mut report = request.run(|| {
+            let problem = Problem::new(self.problem.domain, self.problem.rules)?;
             let model = Objectives {
                 context: self.context,
                 machine: self.machine,
                 storage: self.storage.map(Storage::prepare).transpose()?,
                 tiers: self.tiers,
             };
-            let mut report = self.call.run(&model, &self.problem)?;
+            let mut report = self.call.run(&model, &problem)?;
             report["tiers"] = json!(model.tiers);
             Ok(report)
         })?;

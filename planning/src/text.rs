@@ -1,6 +1,7 @@
 //! JSON rules of the files. Names and integers are text, and a repeated name is an error.
-use crate::{invalid, traverse};
-use icosa::{Name, Result};
+use crate::invalid;
+use icosa::runtime::charge;
+use icosa::{Name, Result, Work};
 use serde::de::{DeserializeOwned, Deserializer, Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Serializer};
 use std::collections::BTreeMap;
@@ -9,7 +10,7 @@ use std::marker::PhantomData;
 /// Read a file. A stopped request returns its own error, also from inside the algebra text.
 fn read<T: DeserializeOwned>(text: &str) -> Result<T> {
     serde_json::from_str(text).or_else(|error| {
-        traverse(0)?;
+        charge(Work::Traversal, 0)?;
         Err(invalid(format!("invalid file: {error}")))
     })
 }

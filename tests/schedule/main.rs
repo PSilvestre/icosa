@@ -4,6 +4,8 @@ mod incremental;
 mod lowering;
 mod nested;
 mod prepared;
+#[path = "../support/problems.rs"]
+mod problems;
 mod progress;
 mod replay;
 mod stability;
@@ -12,41 +14,14 @@ mod workspace;
 
 use icosa::schedule::{Clock, Plan, Step};
 use icosa::{
-    AffineOptions, Error, Goals, Kind, LimitReason, Name, OrderFailure, OrderWitness, Point,
-    Problem, Relation, Request, Result, Schedule, SharedOptions, Solver, Values,
+    AffineOptions, Error, Goals, Kind, OrderFailure, OrderWitness, Point, Problem, Relation,
+    Result, Schedule, SharedOptions, Solver, Values,
 };
+use problems::{controlled, nm, rel, shared};
 use std::fmt::Write;
-
-fn nm(name: &str) -> Name {
-    Name::from(name)
-}
-
-fn shared(problem: &Problem, options: &SharedOptions) -> Result<Schedule> {
-    problem.solve(&Solver::Shared(options.clone()))
-}
 
 fn pluto(problem: &Problem, options: &AffineOptions) -> Result<Schedule> {
     problem.solve(&Solver::Pluto(options.clone()))
-}
-
-/// Parse a relation. A dash is the empty relation.
-fn rel(text: &str) -> Result<Relation> {
-    if text == "-" { Ok(Relation::default()) } else { text.parse() }
-}
-
-/// Return the answer and the request that produced it. Every smaller work limit
-/// and a cancelled request must fail.
-fn controlled<T: std::fmt::Debug>(operation: impl Fn() -> Result<T>) -> Result<(T, Request)> {
-    let full = Request::default();
-    let answer = full.run(&operation)?;
-    for limit in (0..full.total()).rev().step_by(full.total().div_ceil(8).max(1)) {
-        let short = Request::new(Some(limit), None).run(&operation);
-        assert!(matches!(short, Err(Error::Limit(LimitReason::RequestWork))), "{limit} {short:?}");
-    }
-    let stopped = Request::default();
-    stopped.cancel();
-    assert!(matches!(stopped.run(&operation), Err(Error::Cancelled)));
-    Ok((answer, full))
 }
 
 const PIPELINE: &str = include_str!("../../examples/pipeline.poly");

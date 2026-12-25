@@ -396,19 +396,19 @@ impl Drop for Workspace {
     }
 }
 
-/// Share across nested loops. Carry partial blocks locally so short walks
-/// stay free and a long walk checks the request at least every 32 visits.
-#[derive(Default)]
-pub(crate) struct Traversal(usize);
+/// A counter that nested loops share. It charges one unit of [`Work::Traversal`] for 32 visits
+/// and carries the rest, so a short walk is free and a long walk checks the request.
+#[derive(Debug, Default)]
+pub struct Traversal(usize);
 
 impl Traversal {
     #[inline]
-    pub(crate) fn step(&mut self) -> Result<()> {
+    pub fn step(&mut self) -> Result<()> {
         self.add(1)
     }
 
     #[inline]
-    pub(crate) fn add(&mut self, visits: usize) -> Result<()> {
+    pub fn add(&mut self, visits: usize) -> Result<()> {
         const BLOCK: usize = 32;
         // Split before adding so even a saturated product is representable.
         let pending = self.0 + visits % BLOCK;
@@ -491,8 +491,13 @@ pub struct Context {
     pool: rayon::ThreadPool,
 }
 
+/// The usual stack of a main thread. A search must not depend on where it runs.
+#[cfg(feature = "parallel")]
+const STACK: usize = 8 << 20;
+
 impl Context {
-    /// Reserve exactly `workers` threads. One selects serial execution.
+    /// Reserve exactly `workers` threads, each with a stack of 8 MiB. One selects serial
+    /// execution.
     pub fn new(workers: usize) -> Result<Self> {
         if workers == 0 {
             return Err(invalid("worker count must be positive"));
@@ -504,6 +509,7 @@ impl Context {
             }
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(workers)
+                .stack_size(STACK)
                 .build()
                 .map_err(|e| invalid(format!("could not create worker pool: {e}")))?;
             Ok(Self { pool })

@@ -1,19 +1,11 @@
 //! The command line tool.
+use crate::problems::{SPLIT, save, value};
 use icosa::{
     AffineOptions, Case, Fusion, Goals, Problem, Request, Schedule, SharedOptions, Solver, Values,
 };
 use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Stdio};
-
-/// A saved solve without limits.
-fn save(problem: &Problem, solver: Solver) -> icosa::Result<String> {
-    Case::new(problem.clone(), solver, &Request::default()).to_json()
-}
-
-fn value(text: &str) -> Value {
-    serde_json::from_str(text).unwrap()
-}
 
 #[test]
 fn a_saved_solve_accepts_no_override() -> icosa::Result<()> {
@@ -57,29 +49,6 @@ fn a_saved_failure_names_its_outcome() -> icosa::Result<()> {
     }
     Ok(())
 }
-
-/// Unordered even and odd instances of `A`.
-const SPLIT: &str = r#"{
-  "format": 1,
-  "icosa": "0.20.0",
-  "problem": {
-    "domain": "{ A[i] : 0 <= i < 8 }",
-    "rules": [{"name": "step", "kind": "before", "pairs": "{ A[i] -> A[i+2] : 0 <= i < 6 }"}]
-  },
-  "entries": [
-    {"map": "{ A[i] -> [0, floor(i/3), i, 0, i] : 0 <= i < 8 and i%2 = 0 }",
-     "unordered": [0], "branches": [0], "tail": 3},
-    {"map": "{ A[i] -> [1, i, 0, i] : 0 <= i < 8 and i%2 = 1 }",
-     "unordered": [0], "branches": [0], "tail": 2}
-  ],
-  "notes": {
-    "order": ["A"],
-    "bands": [{"path": [0], "levels": {"start": 1, "end": 3}},
-              {"path": [1], "levels": {"start": 1, "end": 2}}],
-    "marks": [],
-    "anchors": []
-  }
-}"#;
 
 fn replay(input: &str, args: &[&str], success: bool) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_icosa-replay"))

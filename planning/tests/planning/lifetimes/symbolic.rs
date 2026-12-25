@@ -336,3 +336,16 @@ fn budgets_limits_and_cancellation_never_mean_fits() -> Result<()> {
     assert!(matches!(check, Err(Error::Cancelled)), "{check:?}");
     Ok(())
 }
+
+#[test]
+fn a_nested_clock_gives_the_peak_of_its_flat_form() -> Result<()> {
+    let flat = timed_window(&["W[i] -> [i, 0]", "R[i] -> [i + 1023, 1]"], "true")?;
+    let nested = timed_window(&["W[i] -> [[i] -> [0]]", "R[i] -> [[i + 1023] -> [1]]"], "true")?;
+    let context = "[N] -> { [] : N = 2000 }".parse()?;
+    let peak = |retention: &Retention| {
+        let profile = retention.profile(&context, 2)?;
+        Ok::<_, Error>(profile.peak("hbm")?.map(|peak| peak.bytes))
+    };
+    assert_eq!(peak(&nested)?, peak(&flat)?);
+    Ok(())
+}

@@ -3,7 +3,8 @@
 //! prescribe order, so include barriers and queue ordering in the graph.
 use crate::replay::{Events, Occupancy, Span};
 use crate::retention::PreparedStorage;
-use crate::{BLOCK, invalid, traverse};
+use crate::{invalid, traverse};
+use icosa::runtime::Traversal;
 use icosa::runtime::charge;
 use icosa::{Name, Point, Result, Values, Work};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -217,8 +218,8 @@ struct Simulation<'a> {
     running: BTreeSet<(u128, usize)>,
     parent: Vec<Option<usize>>,
     result: Timeline,
-    /// Demands compared since the last charge.
-    visits: usize,
+    /// Demands compared.
+    visits: Traversal,
 }
 
 impl<'a> Simulation<'a> {
@@ -253,7 +254,7 @@ impl<'a> Simulation<'a> {
             running: BTreeSet::new(),
             parent: vec![None; n],
             result: Timeline { starts: vec![0; n], ends: vec![0; n], ..Timeline::default() },
-            visits: 0,
+            visits: Traversal::default(),
         })
     }
 
@@ -279,7 +280,7 @@ impl<'a> Simulation<'a> {
     fn next_ready(&mut self) -> Result<Option<usize>> {
         let mut best = None;
         for (&demand, group) in &self.ready {
-            self.visits += 1 + demand.len();
+            self.visits.add(1 + demand.len())?;
             let first = *group.first().unwrap();
             if best.is_none_or(|i| first < i)
                 && demand.iter().all(|(name, &n)| n <= self.capacity[name].free)
@@ -287,8 +288,6 @@ impl<'a> Simulation<'a> {
                 best = Some(first);
             }
         }
-        traverse(self.visits)?;
-        self.visits %= BLOCK;
         Ok(best)
     }
 

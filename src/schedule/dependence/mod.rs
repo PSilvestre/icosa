@@ -339,7 +339,8 @@ pub struct Bound {
 }
 
 impl Bound {
-    /// Check the schedule against the orders of `effects`, and add them to its problem.
+    /// Check the schedule against the orders of `effects`, and add them to its problem. The
+    /// caller vouches that `effects` describe what the instances do.
     pub fn new(schedule: Schedule, effects: Dependences) -> Result<Self> {
         let schedule = schedule.with_obligations(&effects.problem()?)?;
         Ok(Self { schedule, effects: Arc::new(effects) })

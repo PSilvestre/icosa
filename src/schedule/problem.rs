@@ -184,27 +184,6 @@ pub(super) fn inside(domain: &Set, pairs: &Relation, otherwise: &str) -> Result<
     Ok(scoped)
 }
 
-/// The stored form of a [`Problem`].
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename = "Problem", deny_unknown_fields)]
-struct Stored {
-    domain: Set,
-    rules: Vec<Rule>,
-}
-
-impl From<Problem> for Stored {
-    fn from(problem: Problem) -> Self {
-        Self { domain: problem.domain().clone(), rules: problem.rules().to_vec() }
-    }
-}
-
-impl TryFrom<Stored> for Problem {
-    type Error = Error;
-    fn try_from(stored: Stored) -> Result<Self> {
-        Self::new(stored.domain, stored.rules)
-    }
-}
-
 /// A declared domain and named rules restricted to that domain. A clone shares them.
 ///
 /// ```
@@ -215,8 +194,7 @@ impl TryFrom<Stored> for Problem {
 /// assert!(Schedule::from_map(problem, &times)?.guarantees(&"{ A[0] -> A[3] }".parse()?)?);
 /// # Ok::<(), icosa::Error>(())
 /// ```
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(into = "Stored", try_from = "Stored")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Problem(pub(super) Arc<Parts>);
 
 #[derive(Clone, Debug, PartialEq)]

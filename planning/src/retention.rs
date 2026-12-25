@@ -10,11 +10,11 @@ mod profile;
 pub(crate) use profile::Endpoints;
 pub use profile::{StorageProfile, SymbolicPeak};
 
-use crate::{invalid, traverse, variables};
+use crate::{invalid, traverse};
 use icosa::runtime::charge;
 use icosa::{
-    Builder, Error, Expr, Int, Name, PiecewisePolynomial, Point, Problem, Relation, Result, Set,
-    Space, Times, Values, Work, tuple,
+    BasicPiece, Builder, Dim, Error, Expr, Int, LinearForm, Name, PiecewisePolynomial, Point,
+    Problem, Relation, Result, Set, Space, Test, Times, Values, Work, tuple,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -282,19 +282,20 @@ fn side(clock: &Relation, depth: usize, after: bool) -> Result<Set> {
     // The lexicographic comparison has a quadratic number of tests.
     charge(Work::Expansion, depth.saturating_mul(depth) / 32)?;
     let Some((_, time)) = clock.keys().next() else { return Ok(Set::default()) };
-    if time.parts().is_some() {
-        return Err(Error::Unsupported("a clock needs a flat time tuple"));
-    }
-    let times = variables(time.arity());
-    let cuts: Vec<_> = cut_names(depth).into_iter().map(Expr::param).collect();
-    let (low, high) = if after { (&cuts, &times) } else { (&times, &cuts) };
-    let pairs: Vec<_> = low.iter().zip(high).collect();
-    let decided = pairs.iter().enumerate().map(|(i, &(a, b))| {
-        let last = if i + 1 == depth { a.le(b) } else { a.lt(b) };
-        pairs[..i].iter().fold(last, |all, &(a, b)| all & a.equal(b))
+    // `later - earlier - least >= 0` or `== 0` on one coordinate.
+    let compare = |axis: usize, test: Test, least: i32| {
+        let sign = if after { 1 } else { -1 };
+        let terms = vec![(Dim::Param(axis), (-sign).into()), (Dim::Input(axis), sign.into())];
+        (LinearForm { constant: (-least).into(), terms }, test)
+    };
+    let cases = (0..depth).map(|first| {
+        let tied = (0..first).map(|axis| compare(axis, Test::Equal, 0));
+        let decided = compare(first, Test::Nonnegative, i32::from(first + 1 < depth));
+        BasicPiece { locals: Vec::new(), constraints: tied.chain([decided]).collect() }
     });
-    let order = decided.reduce(|any, next| any | next);
-    Builder::default().set(tuple(time.name(), &times), order)
+    // Without a coordinate every time is at the cut.
+    let cases = cases.chain((depth == 0).then(BasicPiece::default));
+    Set::from_basic_spaces(&cut_names(depth), [(time, cases)])
 }
 
 /// The inputs of `stamps` with a time in `times`.

@@ -323,12 +323,16 @@ impl Prepared<'_> {
         profile: Option<&StorageProfile<'_>>,
     ) -> Result<Measurement> {
         let mut values = Readings::new();
-        let gaps = TickGaps::new(clock, &self.model.context)?;
+        let mut gaps = None;
         for metric in &self.metrics {
             let (kind, rule) = match metric {
                 Metric::Gap(rule) => (Kind::Near, rule),
                 Metric::Miss(rule) => (Kind::Align, rule),
                 _ => continue,
+            };
+            let gaps = match &mut gaps {
+                Some(gaps) => gaps,
+                None => gaps.insert(TickGaps::new(clock, &self.model.context)?),
             };
             let worst = gaps.worst(kind, self.rules[&Name::text(rule)])?;
             values.insert(metric.clone(), worst);

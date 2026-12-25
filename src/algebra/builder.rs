@@ -9,6 +9,7 @@ use num_integer::Integer;
 use num_traits::Signed;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use smallvec::{SmallVec, smallvec};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Display, Formatter};
 use std::ops::{Add, Index, Mul, Neg, Rem, Sub};
@@ -55,10 +56,13 @@ pub struct Predicate(Arc<Node<Condition>>);
 /// is long, so no function here recurses into them.
 struct Node<O> {
     op: O,
-    parts: Vec<Arc<Node<O>>>,
+    parts: Parts<O>,
     /// The nesting below this node. A chain of one associative operation is one level.
     depth: usize,
 }
+
+/// Most operations have at most two operands.
+type Parts<O> = SmallVec<[Arc<Node<O>>; 2]>;
 
 enum Term {
     Parameter(Name),
@@ -102,7 +106,7 @@ impl Operation for Condition {
 }
 
 impl<O: Operation> Node<O> {
-    fn new(op: O, parts: Vec<Arc<Self>>) -> Arc<Self> {
+    fn new(op: O, parts: Parts<O>) -> Arc<Self> {
         let level = |part: &Arc<Self>| part.depth + usize::from(op.nests(&part.op));
         let depth = parts.iter().map(level).max().unwrap_or(0);
         Arc::new(Self { op, parts, depth })
@@ -496,7 +500,7 @@ fn term_text(node: &Arc<Node<Term>>, done: &Done<Term, TermText>) -> TermText {
 
 impl Predicate {
     fn compare(x: Expr, test: Comparison, y: Expr) -> Self {
-        Self(Node::new(Condition::Compare(x, test, y), Vec::new()))
+        Self(Node::new(Condition::Compare(x, test, y), SmallVec::new()))
     }
 
     fn lower(&self, scope: &mut Scope) -> Result<Formula> {
@@ -532,19 +536,19 @@ impl Predicate {
 impl std::ops::BitAnd for Predicate {
     type Output = Self;
     fn bitand(self, rhs: Self) -> Self {
-        Self(Node::new(Condition::And, vec![self.0, rhs.0]))
+        Self(Node::new(Condition::And, smallvec![self.0, rhs.0]))
     }
 }
 impl std::ops::BitOr for Predicate {
     type Output = Self;
     fn bitor(self, rhs: Self) -> Self {
-        Self(Node::new(Condition::Or, vec![self.0, rhs.0]))
+        Self(Node::new(Condition::Or, smallvec![self.0, rhs.0]))
     }
 }
 impl std::ops::Not for Predicate {
     type Output = Self;
     fn not(self) -> Self {
-        Self(Node::new(Condition::Not, vec![self.0]))
+        Self(Node::new(Condition::Not, smallvec![self.0]))
     }
 }
 
@@ -813,7 +817,14 @@ impl Definitions {
         if terms.len() == 1 {
             return Ok(terms.remove(0));
         }
-        let mut result = Formula::all([]);
+        let mut result = None;
+        let mut join = |next: Formula| -> Result<()> {
+            result = Some(match result.take() {
+                Some(known) => Formula::conjoin(known, next)?,
+                None => next,
+            });
+            Ok(())
+        };
         let mut run = Vec::new();
         for term in terms {
             if let [row] = term.clauses()
@@ -821,10 +832,16 @@ impl Definitions {
             {
                 run.extend_from_slice(row);
             } else {
-                result = result.conjoin(Self::joined(&mut run)?)?.conjoin(term)?;
+                if !run.is_empty() {
+                    join(Self::joined(&mut run)?)?;
+                }
+                join(term)?;
             }
         }
-        result.conjoin(Self::joined(&mut run)?)
+        if !run.is_empty() {
+            join(Self::joined(&mut run)?)?;
+        }
+        Ok(result.unwrap_or_else(|| Formula::all([])))
     }
 
     fn joined(run: &mut Vec<Atom>) -> Result<Formula> {

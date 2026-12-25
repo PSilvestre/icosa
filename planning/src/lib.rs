@@ -23,18 +23,15 @@ mod guides {
     mod retention {}
 }
 
-use icosa::{Builder, Error, Expr, Name, Result, Set, Tuple, Work, runtime};
+use icosa::{Builder, Error, Expr, Name, Result, Set, Tuple, runtime::Traversal};
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
 
-/// The visits that cost one unit of work.
-const BLOCK: usize = 32;
-
-/// Charge a loop before it runs. A short one only checks that the request goes on.
+/// Charge one loop before it runs.
 fn traverse(visits: usize) -> Result<()> {
-    runtime::charge(Work::Traversal, visits / BLOCK)
+    Traversal::default().add(visits)
 }
 
 /// The parameter values of `context` as a set of `[]`.

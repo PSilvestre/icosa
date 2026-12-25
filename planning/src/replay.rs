@@ -12,7 +12,7 @@
 //! | timed | an elapsed tick | every tick from its start to its end |
 use crate::retention::{Cut, Model, Overrun, Peak, Retained, Retention, RetentionCheck};
 use crate::{invalid, traverse};
-use icosa::runtime::charge;
+use icosa::runtime::{Traversal, charge};
 use icosa::{Error, Name, Point, Relation, Result, Values, Work};
 use num_traits::ToPrimitive;
 use std::collections::BTreeMap;
@@ -301,11 +301,13 @@ impl<'e, T: Copy + Ord> Occupancy<'e, T> {
     /// The allocations of `pool` that are live at `step`, largest first, then by allocation.
     pub(crate) fn retained(&self, pool: Name, step: T) -> Result<Vec<Retained>> {
         let mut live = Vec::new();
+        let mut visits = Traversal::default();
         let pools = self.events.pools.iter().filter(|p| p.name == pool);
         for &a in pools.flat_map(|p| &p.members) {
+            visits.step()?;
             if self.allocations[a].contains(step) {
                 let Allocation { point, bytes, values } = &self.events.allocations[a];
-                let holders = self.holders(values, step)?;
+                let holders = self.holders(values, step, &mut visits)?;
                 live.push(Retained { allocation: point.clone(), bytes: *bytes, holders });
             }
         }
@@ -315,11 +317,11 @@ impl<'e, T: Copy + Ord> Occupancy<'e, T> {
 
     // Distinct hold events at or after `step`, in step order. Acquires are
     // not holders, so scratch has none.
-    fn holders(&self, values: &[usize], step: T) -> Result<Vec<Point>> {
+    fn holders(&self, values: &[usize], step: T, visits: &mut Traversal) -> Result<Vec<Point>> {
         let mut holders = Vec::new();
         for &v in values {
             let holds = &self.events.values[v].holds;
-            traverse(holds.len())?;
+            visits.add(holds.len())?;
             let holds = holds.iter().map(|&e| (self.steps[e].last, e));
             holders.extend(holds.filter(|&(last, _)| last >= step));
         }

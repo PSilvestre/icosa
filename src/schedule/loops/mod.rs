@@ -96,6 +96,24 @@ impl Level {
     }
 }
 
+/// Check that `levels` read only parameters, the coordinates of `space` and, if `pinned`,
+/// temporaries that the active points define.
+fn check_levels(space: &Space, levels: &[Level], pinned: bool) -> Result<()> {
+    let known = |x| match x {
+        Var::Input(i) => usize::from(i) < space.arity(),
+        Var::Parameter(_) => true,
+        Var::Temporary(_) => pinned,
+        Var::Output(_) | Var::Local(_) => false,
+    };
+    if !levels.iter().flat_map(|level| level.value.variables()).all(known) {
+        return Err(invalid("a level reads only the coordinates of its statement"));
+    }
+    if levels.iter().any(|level| level.divisor < Int::ONE) {
+        return Err(invalid("a level needs a positive divisor"));
+    }
+    Ok(())
+}
+
 const TEMPORARIES: Error = Error::Unsupported("schedule needs too many temporaries");
 
 /// The first index above every temporary of `vars`.
@@ -149,17 +167,7 @@ impl Entry {
         if space == Space::PARAMETERS {
             return Err(invalid("a parameter context has no instances"));
         }
-        let known = |x| match x {
-            Var::Input(i) => usize::from(i) < space.arity(),
-            Var::Parameter(_) => true,
-            Var::Output(_) | Var::Local(_) | Var::Temporary(_) => false,
-        };
-        if !levels.iter().flat_map(|level| level.value.variables()).all(known) {
-            return Err(invalid("a level reads only the coordinates of its statement"));
-        }
-        if levels.iter().any(|level| level.divisor < Int::ONE) {
-            return Err(invalid("a level needs a positive divisor"));
-        }
+        check_levels(&space, &levels, false)?;
         let active = active.points_in(&space).cloned().unwrap_or_default();
         Self { space, active, covered: None, levels, branches, tail }.positioned()
     }
