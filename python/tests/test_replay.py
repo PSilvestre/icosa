@@ -3,11 +3,11 @@ import unittest
 from pathlib import Path
 
 from icosa import (
-    BudgetExceeded,
     Case,
     Context,
     CycleAnalysis,
     Goals,
+    Limit,
     Problem,
     Relation,
     Request,
@@ -19,11 +19,12 @@ from icosa import (
 
 
 def repeat(request, case):
-    """Solve a case and read its band flags, which record the pairs that each level carries."""
+    """Solve a case and test every level, which records the pairs that each level carries."""
 
     def solve():
         schedule = case.problem.solve(case.solver)
-        return schedule, schedule.bands
+        levels = [level for band in schedule.bands() for level in band.levels]
+        return schedule, [schedule.is_parallel(level) for level in levels]
 
     return request.run(solve)
 
@@ -35,15 +36,15 @@ class Cases(unittest.TestCase):
         plain = Request()
         baseline, bands = repeat(plain, case)
         self.assertIsNone(plain.explanation)
-        saved = Case.parse(case.json())
+        saved = Case.from_json(case.to_json())
         first, second = case.request(explain=True), saved.request(explain=True, context=Context(2))
         self.assertIsNone(first.explanation)
         for request, source in [(first, case), (second, saved)]:
             schedule, flags = repeat(request, source)
-            self.assertEqual(schedule.schedule_map, baseline.schedule_map)
+            self.assertEqual(schedule.map(), baseline.map())
             self.assertEqual(flags, bands)
             self.assertEqual(request.stats, plain.stats)
-        self.assertEqual(saved.solve().schedule_map, baseline.schedule_map)
+        self.assertEqual(saved.solve().map(), baseline.map())
         report = first.explanation
         self.assertEqual(second.explanation, report)
         self.assertEqual(report["solver"], "pluto")
@@ -57,16 +58,16 @@ class Cases(unittest.TestCase):
         with self.assertRaises(Stalled):
             problem.solve()
         goals = Goals().tie_break(["B", "A"])
-        expected = problem.solve(Solver.feautrier(goals=goals)).schedule_map
+        expected = problem.solve(Solver.feautrier(goals=goals)).map()
         case = Case(problem, Solver.auto(goals=goals), workspace_limit=1 << 20)
-        text = case.json()
+        text = case.to_json()
         self.assertEqual(list(json.loads(text)["solver"]), ["auto"])
-        saved = Case.parse(text)
+        saved = Case.from_json(text)
         before, after = case.request(explain=True), saved.request(explain=True)
         for request, source in [(before, case), (after, saved)]:
             self.assertEqual(request.workspace_limit, 1 << 20)
             schedule, _ = repeat(request, source)
-            self.assertEqual(schedule.schedule_map, expected)
+            self.assertEqual(schedule.map(), expected)
         self.assertEqual(before.stats, after.stats)
         self.assertEqual(before.explanation, after.explanation)
         attempts = after.explanation["attempts"]
@@ -99,14 +100,14 @@ class Cases(unittest.TestCase):
         for name, solver in solvers.items():
             with self.subTest(solver=name):
                 case = Case(problem, solver)
-                text = case.json()
+                text = case.to_json()
                 self.assertEqual(json.loads(text)["solver"][name]["budget"], 12345)
-                saved = Case.parse(text)
+                saved = Case.from_json(text)
                 before, after = case.request(), saved.request()
                 expected, bands = repeat(before, case)
                 actual, flags = repeat(after, saved)
                 self.assertIsInstance(actual, Schedule)
-                self.assertEqual(expected.schedule_map, actual.schedule_map)
+                self.assertEqual(expected.map(), actual.map())
                 self.assertEqual(bands, flags)
                 steps = expected.instantiate({"N": 4}).steps
                 self.assertEqual(actual.instantiate({"N": 4}).steps, steps)
@@ -115,22 +116,22 @@ class Cases(unittest.TestCase):
     def test_work_limit_repeats_success_and_failure(self):
         problem = Problem.parse("domain={A[i]:0<=i<4}\nnext={A[i]->A[i+1]}")
         probe = Request()
-        expected = probe.run(problem.solve).schedule_map
+        expected = probe.run(problem.solve).map()
         total = probe.stats["total"]
-        enough = Case.parse(Case(problem, limit=total).json())
-        self.assertEqual(enough.solve().schedule_map, expected)
+        enough = Case.from_json(Case(problem, limit=total).to_json())
+        self.assertEqual(enough.solve().map(), expected)
         short = Case(problem, limit=total - 1)
-        saved = Case.parse(short.json())
-        self.assertEqual(json.loads(short.json())["limit"], total - 1)
-        self.assertIsNone(json.loads(short.json())["workspace_limit"])
-        with self.assertRaises(BudgetExceeded) as failed:
+        saved = Case.from_json(short.to_json())
+        self.assertEqual(json.loads(short.to_json())["limit"], total - 1)
+        self.assertIsNone(json.loads(short.to_json())["workspace_limit"])
+        with self.assertRaises(Limit) as failed:
             saved.solve()
         self.assertEqual(failed.exception.resource, "request work")
         self.assertIsNone(failed.exception.requested_bytes)
         self.assertIsNone(failed.exception.available_bytes)
         before, after = short.request(), saved.request()
         for request in (before, after):
-            with self.assertRaises(BudgetExceeded):
+            with self.assertRaises(Limit):
                 request.run(problem.solve)
         self.assertEqual(before.stats, after.stats)
         self.assertEqual(after.stats["total"], total - 1)
@@ -139,18 +140,18 @@ class Cases(unittest.TestCase):
         problem = Problem.parse("domain={A[i,j]:0<=i<4 and 0<=j<4}\nnext={A[i,j]->A[i+1,j]}")
         solver = Solver.pluto(fusion="joint")
         probe = Request()
-        expected = probe.run(lambda: problem.solve(solver)).schedule_map
+        expected = probe.run(lambda: problem.solve(solver)).map()
         peak = probe.peak_workspace_bytes
         self.assertGreater(peak, 0)
         self.assertIsNone(probe.workspace_limit)
-        enough = Case.parse(Case(problem, solver, workspace_limit=peak).json())
+        enough = Case.from_json(Case(problem, solver, workspace_limit=peak).to_json())
         self.assertEqual(enough.request().workspace_limit, peak)
-        self.assertEqual(enough.solve().schedule_map, expected)
+        self.assertEqual(enough.solve().map(), expected)
         small = Case(problem, solver, workspace_limit=0)
-        saved = Case.parse(small.json())
-        with self.assertRaises(BudgetExceeded) as first:
+        saved = Case.from_json(small.to_json())
+        with self.assertRaises(Limit) as first:
             small.solve()
-        with self.assertRaises(BudgetExceeded) as second:
+        with self.assertRaises(Limit) as second:
             saved.solve()
         self.assertEqual(second.exception.resource, "solver workspace")
         self.assertEqual(second.exception.available_bytes, 0)
@@ -159,24 +160,24 @@ class Cases(unittest.TestCase):
 
     def test_shared_weights_and_strict_fields(self):
         problem = Problem.parse("domain={A[0];B[0]}\nreuse={A[0]~B[0]}")
-        solver = Solver.shared(goals=Goals().weigh("reuse", 1, 7))
+        solver = Solver.shared(weights=[("reuse", 1, 7)])
         case = Case(problem, solver)
-        data = json.loads(case.json())
-        self.assertEqual(data["solver"]["shared"]["goals"]["weights"], [["reuse", 1, 7]])
+        data = json.loads(case.to_json())
+        self.assertEqual(data["solver"]["shared"]["weights"], [["reuse", 1, 7]])
         data["icosa"] = "0.0.1"
-        repeated = Case.parse(json.dumps(data)).solve()
-        self.assertEqual(repeated.schedule_map, case.solve().schedule_map)
+        repeated = Case.from_json(json.dumps(data)).solve()
+        self.assertEqual(repeated.map(), case.solve().map())
         for broken in (
             {**data, "format": 3},
             {name: value for name, value in data.items() if name != "limit"},
             {**data, "solver": {"unknown": {}}},
         ):
             with self.assertRaises(ValueError):
-                Case.parse(json.dumps(broken))
+                Case.from_json(json.dumps(broken))
         weights = [["reuse", 1, 7], ["reuse", 2, 7]]
-        data["solver"]["shared"]["goals"]["weights"] = weights
+        data["solver"]["shared"]["weights"] = weights
         with self.assertRaises(ValueError):
-            Case.parse(json.dumps(data))
+            Case.from_json(json.dumps(data))
 
 
 class StoredSchedules(unittest.TestCase):
@@ -184,21 +185,21 @@ class StoredSchedules(unittest.TestCase):
 
     def test_a_stored_schedule_keeps_its_times_and_bands(self):
         schedule = self.problem.solve()
-        saved = Schedule.parse(schedule.json())
-        self.assertEqual(saved.schedule_map, schedule.schedule_map)
-        self.assertEqual(saved.bands, schedule.bands)
+        saved = Schedule.from_json(schedule.to_json())
+        self.assertEqual(saved.map(), schedule.map())
+        self.assertEqual(saved.bands(), schedule.bands())
         self.assertEqual(saved.instantiate({"N": 3}).steps, schedule.instantiate({"N": 3}).steps)
         self.assertIn("pub fn run", saved.rust())
 
     def test_reading_checks_the_schedule_again(self):
-        data = json.loads(self.problem.solve().json())
+        data = json.loads(self.problem.solve().to_json())
         data["problem"]["rules"][0]["pairs"] = str(Relation("{B[i]->A[i]}"))
         with self.assertRaises(Violation) as failure:
-            Schedule.parse(json.dumps(data))
+            Schedule.from_json(json.dumps(data))
         self.assertEqual(failure.exception.rule, "read")
         data["unknown"] = None
         with self.assertRaises(ValueError):
-            Schedule.parse(json.dumps(data))
+            Schedule.from_json(json.dumps(data))
 
 
 class Evidence(unittest.TestCase):
@@ -213,7 +214,7 @@ class Evidence(unittest.TestCase):
             self.assertEqual(report["solver"], solver)
             self.assertTrue(report["attempts"][-1]["reason"])
             limited = Request(limit=0, explain=True)
-            with self.assertRaises(BudgetExceeded):
+            with self.assertRaises(Limit):
                 limited.run(lambda: problem.solve(solver))
             self.assertEqual(limited.explanation["outcome"], "limit")
 
@@ -231,7 +232,7 @@ class Evidence(unittest.TestCase):
 
     def test_a_saved_problem_answers_independent_queries(self):
         problem = Problem.parse("domain=[N]->{A[]:N>=0}\nback=[N]->{A[]->A[]:N=1}")
-        restored = Case.parse(Case(problem).json()).problem
+        restored = Case.from_json(Case(problem).to_json()).problem
         with self.assertRaises(Stalled):
             restored.solve()
         self.assertIsNone(restored.diagnose_cycle({"N": 0}))
@@ -258,7 +259,7 @@ class Evidence(unittest.TestCase):
             self.assertEqual(edge.before[1], [7])
         reduced = result.problem()
         assert reduced is not None
-        cycle = Case.parse(Case(reduced).json()).problem.diagnose_cycle(limit=2)
+        cycle = Case.from_json(Case(reduced).to_json()).problem.diagnose_cycle(limit=2)
         assert cycle is not None
         self.assertEqual({e.rule for e in cycle.witnesses}, {"forward", "back"})
         self.assertTrue(all(e.parameters == {} for e in cycle.witnesses))
@@ -286,5 +287,5 @@ class Evidence(unittest.TestCase):
             self.assertIsNone(result.parameters)
             self.assertEqual(result.witnesses, [])
             self.assertIsNone(result.problem())
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(problem.analyze_cycle)

@@ -1,17 +1,13 @@
 //! Guarded rational arithmetic, evaluated over the original space signatures.
 use crate::{
-    Int, Polynomial, Set, Values, detached,
+    Int, PiecewisePolynomial, Set, Values, bindings,
     inspection::{fraction, signature},
+    request::{detached, searching},
     values,
 };
 use engine as rs;
-use pyo3::{exceptions::PyValueError, prelude::*};
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 use std::collections::BTreeMap;
-
-#[pyclass(frozen, module = "icosa")]
-pub(crate) struct QuasiPolynomial(rs::QuasiPolynomial);
-#[pyclass(frozen, module = "icosa")]
-pub(crate) struct QuasiFold(rs::QuasiFold);
 
 fn point(
     py: Python<'_>,
@@ -40,51 +36,102 @@ fn point(
     })
 }
 
-fn params(domain: &rs::Set, params: Option<Values>) -> PyResult<rs::Values> {
-    let fixed = values(params);
-    if fixed.len() != domain.parameters().len()
-        || domain.parameters().iter().any(|p| !fixed.contains_key(p))
-    {
-        return Err(PyValueError::new_err("expected exactly the declared parameters"));
+/// The value of every declared parameter. Other entries of the mapping are ignored.
+fn fixed(
+    domain: &rs::Set,
+    params: Option<Values>,
+    named: Option<&Bound<'_, PyDict>>,
+) -> PyResult<rs::Values> {
+    let mut fixed = bindings(params, named, Some(domain.parameters()))?;
+    fixed.retain(|name, _| domain.parameters().contains(name));
+    if let Some(missing) = domain.parameters().iter().find(|name| !fixed.contains_key(name)) {
+        return Err(PyValueError::new_err(format!("missing parameter {missing}")));
     }
     Ok(fixed)
 }
 
-macro_rules! guarded{
-    ($name:ident, $($op:item),*)=>{
+macro_rules! guarded {
+    ($(#[$doc:meta])* $name:ident, $($op:item),*) => {
+        $(#[$doc])*
+        #[pyclass(frozen, module = "icosa")]
+        pub(crate) struct $name(rs::$name);
+
         #[pymethods]
-        impl $name{
+        impl $name {
+            fn __repr__(&self) -> String {
+                format!(concat!(stringify!($name), "({:#})"), self.0.domain())
+            }
+
+            /// The points with a value.
             #[getter]
-            fn domain(&self)->Set{Set(self.0.domain().clone())}
-            fn restrict(&self,py:Python<'_>,domain:&Set)->PyResult<Self>{
-                detached(py,||self.0.restrict(&domain.0)).map(Self)
+            fn domain(&self) -> Set {
+                Set(self.0.domain().clone())
             }
-            #[pyo3(signature=(coordinates, params=None, *, space=None))]
-            fn evaluate(&self,py:Python<'_>,coordinates:Vec<Int>,params:Option<Values>,space:Option<&Bound<'_,PyAny>>)->PyResult<Option<Py<PyAny>>>{
-                let fixed=crate::quasi::params(self.0.domain(),params)?;
-                if self.0.domain().spaces().len()==0 {return Ok(None)}
-                let pt=point(py,self.0.domain(),coordinates,space)?;
-                detached(py,||self.0.evaluate(&pt,&fixed))?.as_ref().map(|q|fraction(py,q)).transpose()
+
+            /// Keep the values on the points of `domain`.
+            fn restrict(&self, py: Python<'_>, domain: &Set) -> PyResult<Self> {
+                detached(py, || self.0.restrict(&domain.0)).map(Self)
             }
-            #[pyo3(signature=(params=None,*,limit=10_000))]
-            fn minimum(&self,py:Python<'_>,params:Option<Values>,limit:usize)->PyResult<Option<Py<PyAny>>>{
-                let fixed=crate::quasi::params(self.0.domain(),params)?;
-                detached(py,||self.0.minimum(&fixed,limit))?.as_ref().map(|q|fraction(py,q)).transpose()
+
+            /// The value at one point, or None outside the domain. `space` selects between
+            /// spaces of equal arity.
+            #[pyo3(signature=(coordinates, params=None, *, space=None, **named))]
+            fn evaluate(
+                &self,
+                py: Python<'_>,
+                coordinates: Vec<Int>,
+                params: Option<Values>,
+                space: Option<&Bound<'_, PyAny>>,
+                named: Option<&Bound<'_, PyDict>>,
+            ) -> PyResult<Option<Py<PyAny>>> {
+                let fixed = fixed(self.0.domain(), params, named)?;
+                if self.0.domain().spaces().len() == 0 {
+                    return Ok(None);
+                }
+                let at = point(py, self.0.domain(), coordinates, space)?;
+                let value = detached(py, || self.0.evaluate(&at, &fixed))?;
+                value.as_ref().map(|q| fraction(py, q)).transpose()
             }
-            #[pyo3(signature=(params=None,*,limit=10_000))]
-            fn maximum(&self,py:Python<'_>,params:Option<Values>,limit:usize)->PyResult<Option<Py<PyAny>>>{
-                let fixed=crate::quasi::params(self.0.domain(),params)?;
-                detached(py,||self.0.maximum(&fixed,limit))?.as_ref().map(|q|fraction(py,q)).transpose()
+
+            /// The least value at one binding, or None on an empty domain.
+            #[pyo3(signature=(params=None, *, limit=10_000, **named))]
+            fn minimum(
+                &self,
+                py: Python<'_>,
+                params: Option<Values>,
+                limit: usize,
+                named: Option<&Bound<'_, PyDict>>,
+            ) -> PyResult<Option<Py<PyAny>>> {
+                let fixed = fixed(self.0.domain(), params, named)?;
+                let value = searching(py, || self.0.minimum(&fixed, limit))?;
+                value.as_ref().map(|q| fraction(py, q)).transpose()
             }
+
+            /// The greatest value at one binding, or None on an empty domain.
+            #[pyo3(signature=(params=None, *, limit=10_000, **named))]
+            fn maximum(
+                &self,
+                py: Python<'_>,
+                params: Option<Values>,
+                limit: usize,
+                named: Option<&Bound<'_, PyDict>>,
+            ) -> PyResult<Option<Py<PyAny>>> {
+                let fixed = fixed(self.0.domain(), params, named)?;
+                let value = searching(py, || self.0.maximum(&fixed, limit))?;
+                value.as_ref().map(|q| fraction(py, q)).transpose()
+            }
+
             $($op)*
         }
     }
 }
 
 guarded!(
+    /// A polynomial of floors with rational coefficients on a set.
     QuasiPolynomial,
+    /// The value numerator / denominator on every point.
     #[staticmethod]
-    #[pyo3(signature=(domain,numerator,denominator=Int::from(1)))]
+    #[pyo3(signature=(domain, numerator, denominator=Int::from(1)), text_signature="(domain, numerator, denominator=1)")]
     fn constant(py: Python<'_>, domain: &Set, numerator: Int, denominator: Int) -> PyResult<Self> {
         if denominator == Int::from(0) {
             return Err(PyValueError::new_err("zero denominator"));
@@ -92,8 +139,9 @@ guarded!(
         let c = rs::Rational::new(numerator.into(), denominator.into());
         detached(py, || rs::QuasiPolynomial::constant(&domain.0, c)).map(Self)
     },
+    /// floor((axes · point + params · parameters + constant) / divisor).
     #[staticmethod]
-    #[pyo3(signature=(domain, *, axes=None, params=None, constant=Int::from(0), divisor=Int::from(1)))]
+    #[pyo3(signature=(domain, *, axes=None, params=None, constant=Int::from(0), divisor=Int::from(1)), text_signature="(domain, *, axes=None, params=None, constant=0, divisor=1)")]
     fn floor(
         py: Python<'_>,
         domain: &Set,
@@ -115,9 +163,10 @@ guarded!(
         f.terms.extend(axes.into_iter().flatten().map(|(i, k)| (rs::Dim::Input(i), k.into())));
         detached(py, || rs::QuasiPolynomial::floor(&domain.0, &f, divisor.into())).map(Self)
     },
+    /// The same function of the parameters, on the point `[]`.
     #[staticmethod]
-    fn from_count(py: Python<'_>, count: &Polynomial) -> PyResult<Self> {
-        detached(py, || rs::QuasiPolynomial::from_count(&count.0)).map(Self)
+    fn from_count(py: Python<'_>, count: &PiecewisePolynomial) -> PyResult<Self> {
+        detached(py, || rs::QuasiPolynomial::from_count(&count.inner)).map(Self)
     },
     fn __add__(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         detached(py, || self.0.add(&other.0)).map(Self)
@@ -139,16 +188,20 @@ guarded!(
         }
         detached(py, || self.0.pow(exponent)).map(Self)
     },
+    /// Join two functions with disjoint domains.
     fn union(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         detached(py, || self.0.union(&other.0)).map(Self)
     },
+    /// Give the other points of `domain` the value zero.
     fn extend_zero(&self, py: Python<'_>, domain: &Set) -> PyResult<Self> {
         detached(py, || self.0.extend_zero(&domain.0)).map(Self)
     }
 );
 
 guarded!(
+    /// The least or greatest of several quasipolynomials on a set.
     QuasiFold,
+    /// The least value at each point.
     #[staticmethod]
     fn min(py: Python<'_>, items: Vec<Py<QuasiPolynomial>>) -> PyResult<Self> {
         detached(py, || {
@@ -156,6 +209,7 @@ guarded!(
         })
         .map(Self)
     },
+    /// The greatest value at each point.
     #[staticmethod]
     fn max(py: Python<'_>, items: Vec<Py<QuasiPolynomial>>) -> PyResult<Self> {
         detached(py, || {
@@ -163,6 +217,7 @@ guarded!(
         })
         .map(Self)
     },
+    /// Fold in the values of `other`.
     fn combine(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
         detached(py, || self.0.combine(&other.0)).map(Self)
     }

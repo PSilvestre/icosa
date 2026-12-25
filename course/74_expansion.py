@@ -50,7 +50,7 @@ def _(control, ic, mo):
     read = ic.Relation("{A[]->M[]}")
     memory = ic.Set("{M[]}")
     effects = ic.Accesses(reads=read, entry=memory)
-    bound = old.bind_effects(effects.analyze(work, old.times))
+    bound = ic.Bound(old, effects.analyze(work, old.times))
     back = ic.Relation("{X[i]->A[]:0<=i<2; B[]->B[]}")
     new_reads = ic.Accesses(reads=back.then(read), entry=memory)
     clock = ic.Relation(
@@ -61,12 +61,12 @@ def _(control, ic, mo):
     needed = back.then(order).then(back.T)
     missing = needed - candidate.order()
     try:
-        expanded = bound.rewrite([ic.Rewrite.expand(candidate, back, facts)])
+        expanded = bound.expand(candidate, back, facts)
     except ic.Violation as error:
         assert (error.before, error.after) in missing.pairs()
     else:
         assert missing.is_empty()
-        assert expanded.has_effects and expanded.guarantees(needed)
+        assert expanded.schedule.guarantees(needed)
     assert missing.is_empty() == (not control.value)
     mo.show_code()
     return clock, missing

@@ -67,7 +67,7 @@ def _(control, ic, mo):
     result = facts.problem([wave]).solve()
     facts.check(result)
     table = {}
-    pairs = result.schedule_map.pairs({"N": n})
+    pairs = result.map().pairs({"N": n})
     for (_, (i, j)), (_, stamp) in sorted(pairs, key=lambda p: p[1][1]):
         assert stamp[0] == j - i
         table[i, j] = values[i] if i == j else max(table[i + 1, j], table[i, j - 1])

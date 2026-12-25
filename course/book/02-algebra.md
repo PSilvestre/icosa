@@ -109,7 +109,7 @@ Ask for all path lengths with a zero budget. Compare its four-step slice with th
 r = ic.Relation("{A[]->B[]; B[]->A[]}")
 paths = r.powers(budget=0)
 four = paths.relation.image(ic.Set("{[4]}")).unwrap()
-print("Exact family", paths.exact)
+print("Exact family", paths.is_exact)
 print("Extra pairs at length four", (four-r.power(4)).pairs())
 assert r.power(4) <= four
 show(r.power(4).plot())

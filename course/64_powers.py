@@ -49,11 +49,11 @@ def _(control, ic, mo):
     k = control.value
     step = ic.Relation("{A[]->B[]; B[]->A[]}")
     paths = step.powers()
-    assert paths.exact
+    assert paths.is_exact
     pairs = paths.relation.image(ic.Set(f"{{[{k}]}}")).unwrap()
     assert pairs == step.power(k)
     closure = step.closure()
-    assert closure.exact and paths.relation.range().unwrap() == closure.relation
+    assert closure.is_exact and paths.relation.range().unwrap() == closure.relation
     assert pairs == (step if k % 2 else step.domain().identity())
     mo.show_code()
     return k, step, pairs
@@ -84,7 +84,7 @@ def _(mo):
     until zero or one remains. This proves the parity rule for arbitrarily large
     k. A closure alone would show all four pairs, including A to A via two steps.
 
-    The flag `exact` matters. If the symbolic search runs out of its frontier
+    The flag `is_exact` matters. If the symbolic search runs out of its frontier
     budget, the relation may be a **cover**. A missing pair still rules out a
     path, while a present pair may be spurious. For a specific length we can check
     the corresponding power directly. A zero frontier budget differs from a

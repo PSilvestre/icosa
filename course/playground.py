@@ -31,7 +31,7 @@ def execute(source):
     def show_tree(schedule):
         entries = [entry for group in schedule.groups() for entry in group.entries]
         events = sorted(
-            schedule.schedule_map.pairs(limit=128), key=lambda pair: pair[1][1]
+            schedule.map().pairs(limit=128), key=lambda pair: pair[1][1]
         )
         result["tree"] = {
             "events": [[_name(p), list(map(str, time))] for p, (_, time) in events],
@@ -54,14 +54,15 @@ def execute(source):
         for solver in solvers:
             schedule = problem.solve(solver)
             problem.check(schedule)
-            pairs = schedule.schedule_map.pairs(limit=128)
+            pairs = schedule.map().pairs(limit=128)
+            flags = [flag for band in schedule.bands() for flag in band.coincident]
             comparisons.append(
                 {
                     "name": str(solver),
                     "times": [
                         [_name(p), list(map(str, time))] for p, (_, time) in pairs
                     ],
-                    "parallel": schedule.parallel,
+                    "parallel": flags or None,
                 }
             )
         result["comparison"] = comparisons

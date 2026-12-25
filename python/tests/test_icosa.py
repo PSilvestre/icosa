@@ -2,7 +2,6 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 from icosa import (
-    BudgetExceeded,
     Builder,
     Cancelled,
     Context,
@@ -11,7 +10,8 @@ from icosa import (
     Exhausted,
     Expr,
     Goals,
-    MemoryBudgetExceeded,
+    Limit,
+    MemoryBudget,
     Problem,
     RationalSet,
     Relation,
@@ -60,7 +60,7 @@ class Api(unittest.TestCase):
             self.assertEqual(outputs.sum(0, params), moment(params))
         with self.assertRaises(ValueError):
             edges.fibers(["N"])
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             outputs.weighted(costs, budget=0)
         unbounded = Relation("{A[i]->B[j]:0<=i<=3 and j>=i}")
         self.assertEqual(unbounded.infinite_fibers(), Set("{A[i]:0<=i<=3}"))
@@ -71,17 +71,21 @@ class Api(unittest.TestCase):
         data = Relation("{A[i]->B[i]}")
         scoped = data.restrict(domain, domain)
         rules = [Rule.before("data", data), Rule.near("reuse", data)]
-        goals = Goals().align(data).tie_break(["B", "A"])
+        order = Goals().tie_break(["B", "A"])
+        aligned = Goals().align(data).tie_break(["B", "A"])
+        with self.assertRaisesRegex(ValueError, "needs a tier"):
+            Problem(domain, rules).solve(Solver.feautrier(goals=aligned))
         for solver in SOLVERS.values():
+            goals = order if solver is Solver.feautrier else aligned
             result = Problem(domain, rules).solve(solver(goals=goals))
             self.assertTrue(result.guarantees(scoped))
             self.assertFalse(result.guarantees(scoped.reverse()))
             with self.assertRaisesRegex(ValueError, "outside domain"):
                 result.guarantees(data)
-            with self.assertRaises(BudgetExceeded) as failure:
+            with self.assertRaises(Limit) as failure:
                 result.instantiate({"N": 3}, limit=5)
             self.assertTrue(failure.exception.resource)
-            with self.assertRaises(BudgetExceeded):
+            with self.assertRaises(Limit):
                 Request(limit=0).run(lambda: result.instantiate({"N": 3}))
             req = Request(context=Context(1))
             plan = req.run(lambda: result.instantiate({"N": 3}))
@@ -90,7 +94,7 @@ class Api(unittest.TestCase):
             self.assertFalse(plan.guarantees(scoped.reverse()))
             steps = plan.steps
             trace = [p for step in steps for p in step]
-            ordered = sorted(result.schedule_map.pairs({"N": 3}), key=lambda pair: pair[1][1])
+            ordered = sorted(result.map().pairs({"N": 3}), key=lambda pair: pair[1][1])
             self.assertEqual(trace, [p for p, _ in ordered])
             self.assertEqual(list(plan.observations), ["reuse"])
             obs = plan.observations["reuse"]
@@ -117,9 +121,9 @@ class Api(unittest.TestCase):
         with self.assertRaises(Stalled):
             p.solve()
         self.assertIsNone(p.diagnose_cycle({"N": 0}))
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             p.diagnose_cycle({"N": 1}, limit=2)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(lambda: p.diagnose_cycle({"N": 1}))
         cycle = p.diagnose_cycle({"N": 1})
         assert cycle is not None
@@ -138,9 +142,9 @@ class Api(unittest.TestCase):
     def test_family_conflict_is_independent_of_finite_cycles(self):
         p = Problem.parse("domain={A[i]:0<=i<3}\nprev={A[i]->A[i-1]}")
         self.assertIsNone(p.diagnose_cycle())
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(p.diagnose_family)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             p.diagnose_family(Solver.shared(budget=0))
         with self.assertRaises(ValueError):
             p.diagnose_family("pluto")
@@ -161,18 +165,18 @@ class Api(unittest.TestCase):
         domain = Set("[N]->{A[N];B[]}")
         p = Problem(domain, [Rule.before("publish", edge)])
         p.check_order(edge)
-        for order, unordered in [(edge - edge, True), (edge.reverse(), False)]:
+        for order, reason in [(edge - edge, "unordered"), (edge.reverse(), "reversed")]:
             with self.assertRaises(Violation) as failure:
                 p.check_order(order)
             err = failure.exception
             self.assertEqual(err.rule, "publish")
-            self.assertEqual(err.unordered, unordered)
+            self.assertEqual(err.reason, reason)
             self.assertEqual((err.before, err.after, err.parameters), edge.sample())
 
     def test_symbolic_order_and_endpoint_queries(self):
         domain = Set("{A[i]:0<=i<4}")
         edges = Relation("{A[i]->A[i-1]}")
-        times = Problem(domain, edges).solve().schedule_map
+        times = Problem(domain, edges).solve().map()
         order = times.lex_less_than(times)
         self.assertEqual(order, domain.lex_less_than(domain).reverse())
         self.assertTrue(edges.restrict(domain, domain) <= order)
@@ -190,11 +194,11 @@ class Api(unittest.TestCase):
         early = Relation("{ A[0]->B[0] }")
         late = Relation("{ A[3]->B[0] }")
         p = Problem(domain, deps)
-        baseline = p.solve().schedule_map
+        baseline = p.solve().map()
         first = p.solve(Solver.pluto(goals=Goals().near(early)))
         second = p.solve(Solver.pluto(goals=Goals().near(late)))
-        self.assertNotEqual(first.schedule_map, second.schedule_map)
-        self.assertEqual(p.solve().schedule_map, baseline)
+        self.assertNotEqual(first.map(), second.map())
+        self.assertEqual(p.solve().map(), baseline)
         named = Problem(domain, [
             Rule.before("dependencies", deps),
             Rule.near("near", late),
@@ -204,8 +208,8 @@ class Api(unittest.TestCase):
         for solver in SOLVERS.values():
             result = p.solve(solver(goals=goals.near(late).align(early)))
             expected = named.solve(solver(goals=goals))
-            self.assertEqual(result.schedule_map, expected.schedule_map)
-            self.assertEqual(result.bands, expected.bands)
+            self.assertEqual(result.map(), expected.map())
+            self.assertEqual(result.bands(), expected.bands())
             self.assertEqual(result.rust(), expected.rust())
             self.assertEqual(result.instantiate().observations, {})
             self.assertEqual(set(expected.instantiate().observations), {"near", "align"})
@@ -220,12 +224,12 @@ class Api(unittest.TestCase):
         p = Problem.parse("domain={ A[]; B[] }")
         first = p.solve(Solver.pluto(goals=Goals().tie_break(["A", "B"])))
         other = p.solve(Solver.pluto(goals=Goals().tie_break(["B", "A"])))
-        self.assertNotEqual(first.schedule_map, other.schedule_map)
+        self.assertNotEqual(first.map(), other.map())
         reverse = Problem.parse("domain={ A[i]:0<=i<4 }\nedge={ A[i]->A[i-1] }")
         with self.assertRaises(Exhausted):
             reverse.solve("shared")
         solver = Solver.shared(coefficients=[[-1]], max_offset=0)
-        times = reverse.solve(solver).schedule_map
+        times = reverse.solve(solver).map()
         self.assertEqual(times.domain(), Set("{ A[i]:0<=i<4 }"))
         with self.assertRaises(ValueError):
             reverse.solve("invalid")
@@ -238,10 +242,10 @@ class Api(unittest.TestCase):
             default, explicit = Request(), Request()
             a = default.run(lambda: p.solve(name))
             b = explicit.run(lambda: p.solve(solver(budget=100_000)))
-            self.assertEqual(a.bands, b.bands)
-            self.assertEqual(a.schedule_map, b.schedule_map)
+            self.assertEqual(a.bands(), b.bands())
+            self.assertEqual(a.map(), b.map())
             self.assertEqual(default.stats, explicit.stats)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             p.solve(Solver.shared(budget=0))
 
     def test_solve_preserves_one_checked_result(self):
@@ -259,14 +263,8 @@ class Api(unittest.TestCase):
             self.assertIsInstance(result, Schedule)
             stats = request.stats
             self.assertGreater(stats["total"], 0)
-            self.assertEqual(result.schedule_map, p.solve(separate).schedule_map)
-            expected = result.bands
-            bands = result.bands
-            assert bands is not None
-            starts, flags = bands
-            starts.clear()
-            flags.clear()
-            self.assertEqual(result.bands, expected)
+            self.assertEqual(result.map(), p.solve(separate).map())
+            self.assertTrue(result.bands())
             for n in (3, 5):
                 lowered = Request(context=ctx).run(lambda: result.rust(known={"N": n}))
                 self.assertIn("pub fn run", lowered)
@@ -276,16 +274,16 @@ class Api(unittest.TestCase):
 
     def test_result_outlives_problem_and_failed_lowering(self):
         p = Problem.parse("domain={A[i]:0<=i<4; B[0]}\nreuse={A[3]~B[0]}")
-        solver = Solver.shared(goals=Goals().weigh("reuse", 0, 3))
+        solver = Solver.shared(weights=[("reuse", 0, 3)])
         result = p.solve(solver)
-        times = p.solve(solver).schedule_map
+        times = p.solve(solver).map()
         source = result.rust()
         del p
-        self.assertIsNone(result.bands)
-        self.assertEqual(result.schedule_map, times)
+        self.assertEqual([band.levels for band in result.bands()], [range(1)])
+        self.assertEqual(result.map(), times)
         with self.assertRaises(ValueError):
             result.rust(split="invalid")
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(result.rust)
         self.assertEqual(result.rust(), source)
 
@@ -300,11 +298,11 @@ class Api(unittest.TestCase):
         search = Request()
         first = search.run(lambda: p.solve(early))
         second = p.solve(Solver.pluto(goals=Goals().tier({"late": 1})))
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(p.solve)
         with self.assertRaises(Stalled):
             p.solve(Solver.pluto(max_coefficient=0))
-        self.assertNotEqual(first.schedule_map, second.schedule_map)
+        self.assertNotEqual(first.map(), second.map())
         lowering = Request()
         self.assertNotEqual(lowering.run(first.rust), second.rust())
         self.assertGreater(search.stats["distances"], 0)
@@ -313,7 +311,7 @@ class Api(unittest.TestCase):
     def test_schedule_with_dependencies_only(self):
         domain = Set("{ A[i] : 0 <= i < 4; B[] }")
         previous = Relation("{ A[i] -> A[i-1] }")
-        times = Problem(domain, previous).solve().schedule_map
+        times = Problem(domain, previous).solve().map()
         self.assertEqual(times.domain(), domain)
         self.assertTrue(times.is_injective())
         ordered = sorted(times.pairs(), key=lambda pair: pair[1][1])
@@ -326,19 +324,19 @@ class Api(unittest.TestCase):
     def test_a_solve_skips_parallelism_queries(self):
         p = Problem.parse("domain={A[i]:0<=i<4}\nnext={A[i]->A[i+1]}")
         request = Request()
-        times = request.run(p.solve).schedule_map
+        times = request.run(p.solve).map()
         limit = request.stats["total"]
-        self.assertEqual(Request(limit=limit).run(p.solve).schedule_map, times)
-        with self.assertRaises(BudgetExceeded):
-            Request(limit=limit).run(lambda: p.solve().bands)
+        self.assertEqual(Request(limit=limit).run(p.solve).map(), times)
+        with self.assertRaises(Limit):
+            Request(limit=limit).run(lambda: p.solve().bands())
 
     def test_linearize_needs_no_clock(self):
         p = Problem.parse("domain={A[i]:0<=i<3}\nprev={A[i]->A[i-1]}")
         with self.assertRaises(Exhausted):
             p.solve("shared")
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             p.linearize(limit=2)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(p.linearize)
         plan = Request(context=Context(2)).run(lambda: p.linearize(limit=3))
         del p
@@ -361,7 +359,7 @@ class Api(unittest.TestCase):
             self.assertEqual(req.stats["memory_events"], 4)
             self.assertEqual(req.stats["pivots"], 0)
             self.assertEqual(req.stats["samples"], 0)
-        with self.assertRaises(MemoryBudgetExceeded) as failure:
+        with self.assertRaises(MemoryBudget) as failure:
             second.memory(buffers, budget_bytes=64)
         self.assertEqual(failure.exception.reserved, 128)
         self.assertEqual(first.memory(buffers, budget_bytes=64).capacities, [64])
@@ -379,7 +377,7 @@ class Api(unittest.TestCase):
             for near in ("{P[0]->R[0]}", "{P[3]->R[0]}")
         ]
         plan = late.instantiate({"N": 4})
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(lambda: plan.memory(buffers))
         cancelled = Request()
         cancelled.cancel()
@@ -428,7 +426,7 @@ class Api(unittest.TestCase):
             self.assertGreaterEqual(profile.peak_bytes, out.peak_bytes)
         with self.assertRaises(ValueError):
             p.memory_plan({"A": (64, ["missing"])}, params)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(lambda: p.memory_plan(buffers, params))
 
     def test_memory_budget_and_symbolic_sizes(self):
@@ -437,11 +435,11 @@ class Api(unittest.TestCase):
         for n, size in [(3, 64), (5, 96)]:
             plan = p.memory_plan(buffers, {"N": n}, budget_bytes=size)
             self.assertEqual(plan.reserved_bytes, size)
-        with self.assertRaises(MemoryBudgetExceeded) as failure:
+        with self.assertRaises(MemoryBudget) as failure:
             p.memory_plan(buffers, {"N": 3}, budget_bytes=63)
         self.assertEqual(failure.exception.budget, 63)
         self.assertEqual(failure.exception.reserved, 64)
-        with self.assertRaises(MemoryBudgetExceeded) as failure:
+        with self.assertRaises(MemoryBudget) as failure:
             p.linearize({"N": 3}).memory(buffers, budget_bytes=63)
         self.assertEqual(failure.exception.budget, 63)
         self.assertEqual(failure.exception.reserved, 192)
@@ -536,12 +534,12 @@ class Api(unittest.TestCase):
             reuse = A[i] ~ C[i]
         """)
         for solver in SOLVERS:
-            times = problem.solve(solver).schedule_map
+            times = problem.solve(solver).map()
             self.assertTrue(times.is_injective())
             self.assertEqual(times.domain(), domain)
-            self.assertEqual(times, parsed.solve(solver).schedule_map)
+            self.assertEqual(times, parsed.solve(solver).map())
         with self.assertRaises(ValueError):
-            problem.solve(Solver.pluto(goals=Goals().weigh("reuse", 0, 9)))
+            problem.solve(Solver.shared(weights=[("missing", 0, 9)]))
         with self.assertRaises(TypeError):
             b.set(a, [0 <= i < n])
 
@@ -556,7 +554,7 @@ class Api(unittest.TestCase):
         late = Goals().tier({"late": 3, "early": 1})
         for solver in SOLVERS.values():
             def times(goals):
-                return p.solve(solver(goals=goals)).schedule_map
+                return p.solve(solver(goals=goals)).map()
 
             first = times(early)
             self.assertNotEqual(first, times(late))
@@ -564,20 +562,22 @@ class Api(unittest.TestCase):
             with self.assertRaises(ValueError):
                 times(early.tier({"chain": 2}))
         with self.assertRaises(ValueError):
-            p.solve(Solver.shared(goals=early.weigh("late", 1, 1)))
+            p.solve(Solver.shared(goals=early, weights=[("late", 1, 1)]))
         with self.assertRaises(Stalled):
             p.solve(Solver.pluto(goals=early, max_coefficient=0))
 
     def test_band_goals(self):
         p = Problem.parse("domain={A[i];B[i]}\ndata={A[i]->B[i]}")
         goals = Goals().parallel({"data": 2}).tie_break(["B", "A"])
-        self.assertIsNone(p.solve("shared").bands)
+        self.assertEqual([band.coincident for band in p.solve("shared").bands()], [[True]])
         fused = p.solve(Solver.pluto(goals=goals))
-        self.assertEqual(fused.bands, ([0], [True]))
+        self.assertEqual([band.coincident for band in fused.bands()], [[True]])
         split = Solver.pluto(goals=goals, fusion="separate")
-        self.assertEqual(p.solve(split).bands, ([0, 1], [False, True]))
+        bands = p.solve(split).bands()
+        self.assertEqual([band.levels for band in bands], [range(1), range(1, 2)])
+        self.assertEqual([band.coincident for band in bands], [[False], [True]])
         lifetime = p.solve(Solver.pluto(goals=Goals().lifetime({"data": 1})))
-        self.assertEqual(fused.schedule_map, lifetime.schedule_map)
+        self.assertEqual(fused.map(), lifetime.map())
         with self.assertRaises(ValueError):
             Solver.pluto(fusion="unrecognized")
 
@@ -596,11 +596,11 @@ class Api(unittest.TestCase):
         p = Problem.parse("domain={A[i]}\nedge={A[i]->A[i+1]}")
         ctx = Context(2)
         req = Request(context=ctx)
-        self.assertEqual(req.run(p.solve).schedule_map, p.solve().schedule_map)
+        self.assertEqual(req.run(p.solve).map(), p.solve().map())
         self.assertGreater(req.stats["distances"], 0)
         with self.assertRaises(ValueError):
             req.run(p.solve)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(p.solve)
         with self.assertRaises(Deadline):
             Request(timeout_ms=0).run(p.solve)
@@ -617,7 +617,7 @@ class Api(unittest.TestCase):
         self.assertEqual(ctx.workers, 2)
         for solver in SOLVERS:
             pooled = Request(context=ctx).run(lambda: problem.solve(solver))
-            self.assertEqual(pooled.schedule_map, problem.solve(solver).schedule_map)
+            self.assertEqual(pooled.map(), problem.solve(solver).map())
 
     def test_masks_and_bulk_union(self):
         b = Builder()
@@ -662,7 +662,7 @@ class Api(unittest.TestCase):
         )
         with self.assertRaises(Unbounded):
             card.maximum()
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             s.cardinality(budget=0)
         bounds = s.bounds(1)
         self.assertEqual(bounds({"n": 10**40}), (0, 10**40 - 1))
@@ -686,10 +686,10 @@ class Api(unittest.TestCase):
         domains = [Set(f"{{ A[i]:{start}<=i<{start + 4} }}") for start in (0, 8)]
         problems = [Problem(domain, [rule]) for domain in domains]
         for domain, problem in zip(domains, problems):
-            result = problem.solve().schedule_map
+            result = problem.solve().map()
             self.assertEqual(result.domain(), domain)
             fresh = Problem(domain, [Rule.before("order", pairs)]).solve()
-            self.assertEqual(result, fresh.schedule_map)
+            self.assertEqual(result, fresh.map())
 
     def test_interchange_and_arithmetic(self):
         b = Builder(["p2", "p10", "p1"])
@@ -720,7 +720,7 @@ class Api(unittest.TestCase):
     def test_reachability_and_minimum(self):
         r = Relation("{ A[i] -> A[i+2] : 0<=i<=8 }")
         closure = r.closure()
-        self.assertTrue(closure.exact)
+        self.assertTrue(closure.is_exact)
         self.assertIs(closure.relation, closure.relation)
         retained = closure.relation
         self.assertEqual(retained.parameters, r.parameters)

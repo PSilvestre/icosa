@@ -69,7 +69,7 @@ def _(control, ic):
     _problem = ic.Problem(_grid, _edges)
     _scan = ic.Relation("{ A[i,j] -> [i,j] }").restrict(_grid)
     _schedule = ic.Schedule.from_map(_problem, _scan)
-    _clock = _schedule.edit([ic.Edit.tile([b, b])]).schedule_map
+    _clock = _schedule.edit([ic.Edit.tile([b, b])]).map()
     _problem.check(_clock)
     _ordered = sorted(_clock.pairs(), key=lambda pair: pair[1][1])
     _visits = [tuple(p) for (_, p), _ in _ordered]

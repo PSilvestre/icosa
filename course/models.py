@@ -17,7 +17,7 @@ def _producer(length=None):
 def bounded(capacity):
     """Search one serial clock across four input sizes, with 16N bytes per output."""
     problem = _producer()
-    case = json.loads(ic.Case(problem, "shared").json())
+    case = json.loads(ic.Case(problem, "shared").to_json())
     return {
         "format": 1,
         "icosa": case["icosa"],
@@ -54,7 +54,7 @@ def bounded(capacity):
 def fusion(attempts):
     """Improve a two-pass scan over eight private allocations."""
     values = "{ X[i] : 0<=i<8 }"
-    case = json.loads(ic.Case(_producer(8), "shared").json())
+    case = json.loads(ic.Case(_producer(8), "shared").to_json())
     return {
         "format": 1,
         "icosa": case["icosa"],
@@ -91,7 +91,7 @@ def replay(case):
     request = case.request(explain=True)
     try:
         schedule = request.run(lambda: case.problem.solve(case.solver))
-    except (ic.Exhausted, ic.Stalled, ic.BudgetExceeded):
+    except (ic.Exhausted, ic.Stalled, ic.Limit):
         return request.explanation
     case.problem.check(schedule)
     return request.explanation

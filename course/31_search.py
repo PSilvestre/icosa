@@ -57,7 +57,7 @@ def _(control, ic, mo, trace):
     _case = ic.Case(
         _p, "shared" if _trial == 1 else "pluto", limit=0 if _trial == 4 else 10000
     )
-    _saved = ic.Case.parse(_case.json())
+    _saved = ic.Case.from_json(_case.to_json())
     _report = _replay(_saved)
     result = _report["outcome"]
     assert result == ["exhausted", "checked", "stalled", "limit"][_trial - 1]
@@ -89,7 +89,7 @@ def _(control, ic, mo, trace):
     A saved case preserves limits on work and workspace. It does not record
     elapsed time or a deadline.
     """),
-            mo.accordion({"Saved case": mo.md(f"```json\n{_case.json()}\n```")}),
+            mo.accordion({"Saved case": mo.md(f"```json\n{_case.to_json()}\n```")}),
         ]
     )
     mo.vstack(_views)

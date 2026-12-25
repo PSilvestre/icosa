@@ -59,9 +59,9 @@ def _(control, ic, mo):
     )
     p.check(tiled)
     bands = tiled.groups()[0].bands
-    assert [(a, b) for a, b, _, _ in bands] == [(0, 1), (1, 3)]
+    assert [band.levels for band in bands] == [range(1), range(1, 3)]
     assert tiled.order() == plain.order()
-    assert tiled.schedule_map == ic.Relation(
+    assert tiled.map() == ic.Relation(
         f"{{P[i,j]->[i,floor(j/{w}),j]}}"
     ).restrict(work)
     mo.show_code()
@@ -70,7 +70,7 @@ def _(control, ic, mo):
 
 @app.cell
 def _(diagrams, tiled):
-    _t = {tuple(p): stamp for (_, p), (_, stamp) in tiled.schedule_map.pairs()}
+    _t = {tuple(p): stamp for (_, p), (_, stamp) in tiled.map().pairs()}
     diagrams.trace(
         "Time coordinates · row, tile, column",
         range(5),

@@ -1,63 +1,37 @@
 //! Check additional storage obligations under an already accepted clock.
-use crate::{Point, Relation, Set, Values, detached, parameters, point};
+use crate::{Relation, Set, diagnostics::OrderWitness, request::detached};
 use engine as rs;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 use self_cell::self_cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// A required event pair and one parameter binding that violates its order.
-#[pyclass(frozen, module = "icosa")]
-#[derive(Clone)]
-pub(crate) struct OrderWitness(rs::OrderWitness);
-
-#[pymethods]
-impl OrderWitness {
-    #[getter]
-    fn before(&self) -> Point {
-        point(&self.0.before)
-    }
-
-    #[getter]
-    fn after(&self) -> Point {
-        point(&self.0.after)
-    }
-
-    #[getter]
-    fn parameters(&self) -> Values {
-        parameters(&self.0.parameters)
-    }
-
-    #[getter]
-    fn reason(&self) -> &'static str {
-        match self.0.reason {
-            rs::OrderFailure::MissingClock => "missing_clock",
-            rs::OrderFailure::Reversed => "reversed",
-            rs::OrderFailure::Unordered => "unordered",
-        }
-    }
-
-    fn __repr__(&self) -> String {
-        format!(
-            "OrderWitness({} before {}, {}, parameters={:?})",
-            self.0.before,
-            self.0.after,
-            self.reason(),
-            self.parameters()
-        )
-    }
-}
-
 /// A layout or donation verdict. Only a safe verdict is truthy.
 #[pyclass(frozen, get_all, module = "icosa")]
 pub(crate) struct StorageCheck {
+    /// "safe" or the kind of failure.
     status: &'static str,
-    witness: Option<OrderWitness>,
+    /// One failing pair, if the failure has one.
+    witness: Option<Py<OrderWitness>>,
+    /// The IDs of eligible cleanups, in caller order.
     cleanups: Vec<usize>,
+}
+
+impl StorageCheck {
+    fn new(
+        py: Python<'_>,
+        status: &'static str,
+        witness: Option<rs::OrderWitness>,
+        cleanups: Vec<usize>,
+    ) -> PyResult<Self> {
+        let witness = witness.map(|w| Py::new(py, OrderWitness(w))).transpose()?;
+        Ok(Self { status, witness, cleanups })
+    }
 }
 
 #[pymethods]
 impl StorageCheck {
+    /// Whether the check passed.
     #[getter]
     fn safe(&self) -> bool {
         self.status == "safe"
@@ -69,7 +43,7 @@ impl StorageCheck {
 
     fn __repr__(&self) -> String {
         match &self.witness {
-            Some(w) => format!("StorageCheck({}, {})", self.status, w.__repr__()),
+            Some(w) => format!("StorageCheck({}, {})", self.status, w.get().__repr__()),
             None => format!("StorageCheck({}, cleanups={:?})", self.status, self.cleanups),
         }
     }
@@ -81,6 +55,10 @@ pub(crate) struct Times(pub(crate) rs::Times);
 
 #[pymethods]
 impl Times {
+    fn __repr__(&self) -> String {
+        format!("Times(entries={})", self.0.entries().count())
+    }
+
     /// Each unordered fork is (depth, groups of statement names). Different groups stay
     /// unordered if they agree on the first `depth` coordinates of the clock.
     #[new]
@@ -123,7 +101,7 @@ impl Times {
             rs::ReuseCheck::UnorderedWrites(w) => ("unordered_writes", Some(w), vec![]),
             rs::ReuseCheck::ReadConflict(w) => ("read_conflict", Some(w), vec![]),
         };
-        Ok(StorageCheck { status, witness: witness.map(OrderWitness), cleanups })
+        StorageCheck::new(py, status, witness, cleanups)
     }
 }
 
@@ -151,6 +129,10 @@ impl Reuse {
 
 #[pymethods]
 impl Reuse {
+    fn __repr__(&self) -> String {
+        format!("Reuse(cells={:#})", self.cells.get().0)
+    }
+
     #[new]
     #[pyo3(signature=(writes, cells, reads, *, in_place=None, cleanups=None))]
     fn new(
@@ -213,6 +195,10 @@ pub(crate) struct StorageAnalysis(Arc<Inventory>);
 
 #[pymethods]
 impl StorageAnalysis {
+    fn __repr__(&self) -> String {
+        format!("StorageAnalysis(ports={})", self.0.borrow_owner().len())
+    }
+
     #[new]
     #[pyo3(signature=(reads, *, versions=None))]
     fn new(py: Python<'_>, reads: &Bound<'_, PyDict>, versions: Option<&Set>) -> PyResult<Self> {
@@ -257,6 +243,10 @@ pub(crate) struct Donation(Proof);
 
 #[pymethods]
 impl Donation {
+    fn __repr__(&self) -> &'static str {
+        "Donation()"
+    }
+
     /// Subtract only explicitly guaranteed pairs. Omitting them returns every obligation.
     #[pyo3(signature=(guaranteed=None))]
     fn required_orders(&self, py: Python<'_>, guaranteed: Option<&Relation>) -> PyResult<Relation> {
@@ -275,6 +265,6 @@ impl Donation {
             rs::DonationCheck::MissingClock => ("missing_clock", None),
             rs::DonationCheck::Conflict(w) => ("conflict", Some(w)),
         };
-        Ok(StorageCheck { status, witness: witness.map(OrderWitness), cleanups: vec![] })
+        StorageCheck::new(py, status, witness, vec![])
     }
 }

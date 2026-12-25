@@ -1,16 +1,19 @@
 //! The extension lowers Python operators to the Rust builder directly.
-use super::{Relation, Set, detached, error};
+use super::{Relation, Set, error, request::detached};
 use engine as rs;
 use pyo3::{
     basic::CompareOp,
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
+    types::PyType,
 };
 
+/// A symbolic integer expression over coordinates and parameters.
 #[pyclass(frozen, from_py_object, module = "icosa")]
 #[derive(Clone)]
 pub(super) struct Expr(rs::Expr);
 
+/// A symbolic condition. Combine conditions with `&`, `|` and `~`.
 #[pyclass(frozen, from_py_object, module = "icosa")]
 #[derive(Clone)]
 pub(super) struct Predicate(rs::Predicate);
@@ -47,9 +50,11 @@ impl Expr {
         };
         Predicate(self.0.ge(lo) & self.0.lt(hi))
     }
+    /// The smaller of two expressions.
     fn min(&self, other: Operand) -> Self {
         Self(self.0.min(other.expr()))
     }
+    /// The larger of two expressions.
     fn max(&self, other: Operand) -> Self {
         Self(self.0.max(other.expr()))
     }
@@ -167,7 +172,8 @@ enum Axes {
 }
 
 /// Index with coordinates to build a tuple, or use space[()] for a scalar.
-#[pyclass(frozen, mapping, module = "icosa")]
+#[pyclass(frozen, mapping, eq, hash, module = "icosa")]
+#[derive(PartialEq, Eq, Hash)]
 pub(super) struct Space(rs::Name);
 
 #[pymethods]
@@ -179,6 +185,10 @@ impl Space {
 
     fn __repr__(&self) -> String {
         self.0.to_string()
+    }
+
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> (Bound<'py, PyType>, (String,)) {
+        (slf.get_type(), (slf.get().__repr__(),))
     }
 
     fn __getitem__(&self, axes: Axes) -> Tuples {
@@ -195,17 +205,17 @@ impl Space {
 pub(super) struct Tuples(Vec<rs::Tuple>);
 
 impl Tuples {
-    pub(super) fn point_set(&self) -> PyResult<rs::Set> {
+    /// The one point without symbols.
+    pub(super) fn concrete(&self) -> PyResult<rs::Point> {
         let [point] = self.0.as_slice() else {
             return Err(PyTypeError::new_err("membership requires one concrete point"));
         };
-        let p = point.evaluate(&rs::Values::new()).map_err(|e| match e {
+        point.evaluate(&rs::Values::new()).map_err(|e| match e {
             rs::Error::Missing(name) => PyTypeError::new_err(format!(
                 "membership requires a concrete point. Replace {name} with an integer"
             )),
             other => error(other),
-        })?;
-        rs::set([rs::tuple(p.space.name(), p.coordinates)], []).map_err(error)
+        })
     }
 
     fn endpoint(&self) -> PyResult<rs::Tuple> {
@@ -248,6 +258,7 @@ fn tuple((name, axes): Endpoint) -> rs::Tuple {
     rs::tuple(name.as_str(), axes.into_iter().map(Operand::expr))
 }
 
+/// Builds sets and relations from (name, coordinates) tuples with declared parameters.
 #[pyclass(frozen, module = "icosa")]
 pub(super) struct Builder(rs::Builder);
 
@@ -259,23 +270,38 @@ impl Builder {
         let parameters = parameters.unwrap_or_default();
         rs::Builder::new(parameters.iter().map(String::as_str)).map(Self).map_err(error)
     }
-    fn exists(&self, names: Vec<String>) -> PyResult<Self> {
-        self.0.exists(names.iter().map(String::as_str)).map(Self).map_err(error)
+
+    fn __repr__(&self) -> &'static str {
+        "Builder()"
     }
+
+    /// Add local variables that only the guards use.
+    fn exists(&self, py: Python<'_>, names: Vec<String>) -> PyResult<Self> {
+        detached(py, || self.0.exists(names.iter().map(String::as_str))).map(Self)
+    }
+
+    /// Build a set of one tuple.
     #[pyo3(signature=(point, guards=None))]
-    fn set(&self, point: Endpoint, guards: Option<Vec<Predicate>>) -> PyResult<Set> {
-        self.0.set(tuple(point), guards.into_iter().flatten().map(|g| g.0)).map(Set).map_err(error)
+    fn set(
+        &self,
+        py: Python<'_>,
+        point: Endpoint,
+        guards: Option<Vec<Predicate>>,
+    ) -> PyResult<Set> {
+        let guards = guards.into_iter().flatten().map(|g| g.0);
+        detached(py, || self.0.set(tuple(point), guards)).map(Set)
     }
+
+    /// Build a relation between two tuples.
     #[pyo3(signature=(source, target, guards=None))]
     fn relation(
         &self,
+        py: Python<'_>,
         source: Endpoint,
         target: Endpoint,
         guards: Option<Vec<Predicate>>,
     ) -> PyResult<Relation> {
-        self.0
-            .relation(tuple(source), tuple(target), guards.into_iter().flatten().map(|g| g.0))
-            .map(Relation)
-            .map_err(error)
+        let guards = guards.into_iter().flatten().map(|g| g.0);
+        detached(py, || self.0.relation(tuple(source), tuple(target), guards)).map(Relation)
     }
 }

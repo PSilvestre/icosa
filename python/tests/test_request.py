@@ -1,13 +1,16 @@
+import os
+import signal
+import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 from icosa import (
-    BudgetExceeded,
     Cancelled,
     Case,
     Context,
     Deadline,
+    Limit,
     Problem,
     Relation,
     Request,
@@ -27,6 +30,33 @@ def algebra():
     )
 
 
+@unittest.skipIf(sys.platform in ("win32", "emscripten"), "needs a signal from os.kill")
+class Interrupts(unittest.TestCase):
+    def interrupt(self, operation):
+        """Send Ctrl-C soon after `operation` starts, which must not return by itself."""
+        finished = []
+        timer = threading.Timer(0.1, os.kill, (os.getpid(), signal.SIGINT))
+        with self.assertRaises(KeyboardInterrupt):
+            timer.start()
+            operation()
+            finished.append(True)
+            timer.join()
+        self.assertEqual(finished, [])
+
+    def test_ctrl_c_stops_one_long_call(self):
+        grid = Set("{A[i,j]:0<=i<1000000 and 0<=j<1000000}")
+        self.interrupt(lambda: grid.points(limit=10**12))
+        self.assertEqual(Set("{A[0]}").count(), 1)
+
+    def test_ctrl_c_cancels_a_request_with_a_context(self):
+        def repeat():
+            while True:
+                Set("{A[i]:0<=i<4}")
+
+        request = Request(context=Context(1))
+        self.interrupt(lambda: request.run(repeat))
+
+
 class RequestRun(unittest.TestCase):
     def test_operators_and_queries_share_one_hard_limit(self):
         expected = (True, True, False, [("A", [i]) for i in range(2, 6)])
@@ -36,7 +66,7 @@ class RequestRun(unittest.TestCase):
         self.assertGreater(probe.stats["parse"], 0)
         self.assertGreater(total, probe.stats["parse"])
         short = Request(limit=total - 1)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             short.run(algebra)
         self.assertEqual(short.stats["total"], total - 1)
 
@@ -44,11 +74,11 @@ class RequestRun(unittest.TestCase):
         def swallow():
             try:
                 return Set("{A[]}")
-            except BudgetExceeded:
+            except Limit:
                 return None
 
         request = Request(limit=0)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             request.run(swallow)
 
     def test_local_allowance_stays_inside_the_hard_limit(self):
@@ -60,7 +90,7 @@ class RequestRun(unittest.TestCase):
         )
         self.assertEqual(answers, (None, False))
         self.assertGreater(request.stats["total"], 0)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(lambda: a.try_is_subset(b, budget=0))
 
     def test_requests_run_once_and_cannot_nest(self):
@@ -75,7 +105,7 @@ class RequestRun(unittest.TestCase):
         case = Case(Problem.parse("domain={A[]}"))
         with self.assertRaises(ValueError):
             Request().run(case.solve)
-        self.assertEqual(case.solve().schedule_map.domain(), Set("{A[]}"))
+        self.assertEqual(case.solve().map().domain(), Set("{A[]}"))
 
     def test_operation_exceptions_propagate_unchanged(self):
         failure = KeyError("missing")
@@ -123,12 +153,12 @@ class RequestRun(unittest.TestCase):
 
     def test_a_context_runs_the_operation_on_its_pool(self):
         problem = Problem.parse("domain={S[i]:0<=i<=5}\nprev={S[i]->S[i-1]}")
-        expected = problem.solve().schedule_map
+        expected = problem.solve().map()
         context = Context(2)
         plain, pooled = Request(explain=True), Request(explain=True, context=context)
 
         def solve():
-            return threading.get_ident(), problem.solve().schedule_map
+            return threading.get_ident(), problem.solve().map()
 
         for request, elsewhere in [(plain, False), (pooled, True)]:
             thread, times = request.run(solve)
@@ -150,7 +180,7 @@ class RequestRun(unittest.TestCase):
             Request(context=context).run(fail)
         self.assertIs(raised.exception, failure)
         problem = Problem.parse("domain={A[]}\nagain={A[]->A[]}")
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0, context=context).run(problem.solve)
         request = Request(explain=True, context=context)
         with self.assertRaises(Stalled):

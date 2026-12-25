@@ -1,5 +1,5 @@
 //! Preserve the engine's failure kinds and concrete evidence across the Python boundary.
-use super::{Point, Values, detached, parameters, plot, point, scheduling::Problem};
+use super::{Point, Values, parameters, plot, point, request::detached, scheduling::Problem};
 use engine as rs;
 use pyo3::{
     create_exception,
@@ -11,15 +11,51 @@ use pyo3::{
 use rs::schedule::explain::Explanation;
 use std::fmt::Write;
 
-create_exception!(icosa, Cancelled, PyRuntimeError);
-create_exception!(icosa, Deadline, PyRuntimeError);
-create_exception!(icosa, BudgetExceeded, PyRuntimeError);
-create_exception!(icosa, MemoryBudgetExceeded, PyRuntimeError);
-create_exception!(icosa, Unbounded, PyRuntimeError);
-create_exception!(icosa, Cycle, PyRuntimeError);
-create_exception!(icosa, Stalled, PyRuntimeError);
-create_exception!(icosa, Exhausted, PyRuntimeError);
-create_exception!(icosa, Violation, PyRuntimeError);
+create_exception!(
+    icosa,
+    Error,
+    PyRuntimeError,
+    "An operation without a result. Invalid input raises ValueError and unsupported input NotImplementedError instead."
+);
+create_exception!(icosa, Cancelled, Error, "The request was cancelled.");
+create_exception!(icosa, Deadline, Error, "The request ran past its deadline.");
+create_exception!(
+    icosa,
+    Limit,
+    Error,
+    "A limit stopped the operation before it could decide. Has resource, requested_bytes and available_bytes."
+);
+create_exception!(
+    icosa,
+    MemoryBudget,
+    Error,
+    "No order tried fits the memory budget. Has budget and reserved, in bytes."
+);
+create_exception!(icosa, Unbounded, Error, "The result ranges over infinitely many integers.");
+create_exception!(
+    icosa,
+    Cycle,
+    Error,
+    "Required pairs form a cycle, so no schedule exists. Has edges, each a (before, rule, after)."
+);
+create_exception!(
+    icosa,
+    Stalled,
+    Error,
+    "The affine search could not extend its rows. A schedule can still exist."
+);
+create_exception!(
+    icosa,
+    Exhausted,
+    Error,
+    "No clock of the selected family works. A schedule can still exist."
+);
+create_exception!(
+    icosa,
+    Violation,
+    Error,
+    "An order fails a required pair. Has rule, before, after, parameters and reason."
+);
 
 fn with_details(
     exception: PyErr,
@@ -32,13 +68,13 @@ fn with_details(
 }
 
 pub(super) fn error(e: rs::Error) -> PyErr {
-    let reason = e.to_string();
+    let message = e.to_string();
     match e {
-        rs::Error::Unsupported(_) => PyNotImplementedError::new_err(reason),
-        rs::Error::Invalid(_) | rs::Error::Missing(_) => PyValueError::new_err(reason),
-        rs::Error::Cancelled => Cancelled::new_err(reason),
-        rs::Error::Deadline => Deadline::new_err(reason),
-        rs::Error::Limit(resource) => with_details(BudgetExceeded::new_err(reason), |err| {
+        rs::Error::Unsupported(_) => PyNotImplementedError::new_err(message),
+        rs::Error::Invalid(_) | rs::Error::Missing(_) => PyValueError::new_err(message),
+        rs::Error::Cancelled => Cancelled::new_err(message),
+        rs::Error::Deadline => Deadline::new_err(message),
+        rs::Error::Limit(resource) => with_details(Limit::new_err(message), |err| {
             let (resource, requested, available) = match resource {
                 rs::LimitReason::Workspace { requested, available } => {
                     ("solver workspace".to_owned(), Some(requested), Some(available))
@@ -50,29 +86,35 @@ pub(super) fn error(e: rs::Error) -> PyErr {
             err.setattr("available_bytes", available)
         }),
         rs::Error::MemoryBudget { budget, reserved } => {
-            with_details(MemoryBudgetExceeded::new_err(reason), |err| {
+            with_details(MemoryBudget::new_err(message), |err| {
                 err.setattr("budget", budget)?;
                 err.setattr("reserved", reserved)
             })
         }
-        rs::Error::Unbounded => Unbounded::new_err(reason),
-        rs::Error::Cycle(path) => with_details(Cycle::new_err(reason), |err| {
+        rs::Error::Unbounded => Unbounded::new_err(message),
+        rs::Error::Cycle(path) => with_details(Cycle::new_err(message), |err| {
             let edges: Vec<_> =
                 path.iter().map(|(a, rule, b)| (point(a), rule.to_string(), point(b))).collect();
             err.setattr("edges", edges)
         }),
-        rs::Error::Stalled => Stalled::new_err(reason),
-        rs::Error::Exhausted => Exhausted::new_err(reason),
-        rs::Error::Violation { rule, before, after, parameters: params, unordered } => {
-            with_details(Violation::new_err(reason), |err| {
-                err.setattr("rule", rule.to_string())?;
-                err.setattr("before", point(&before))?;
-                err.setattr("after", point(&after))?;
-                err.setattr("parameters", parameters(&params))?;
-                err.setattr("unordered", unordered)
-            })
-        }
-        _ => PyRuntimeError::new_err(reason),
+        rs::Error::Stalled => Stalled::new_err(message),
+        rs::Error::Exhausted => Exhausted::new_err(message),
+        rs::Error::Violation(pair) => with_details(Violation::new_err(message), |err| {
+            err.setattr("rule", pair.rule.map(|rule| rule.to_string()))?;
+            err.setattr("before", point(&pair.before))?;
+            err.setattr("after", point(&pair.after))?;
+            err.setattr("parameters", parameters(&pair.parameters))?;
+            err.setattr("reason", reason(pair.reason))
+        }),
+        _ => Error::new_err(message),
+    }
+}
+
+fn reason(failure: rs::OrderFailure) -> &'static str {
+    match failure {
+        rs::OrderFailure::MissingClock => "missing_clock",
+        rs::OrderFailure::Reversed => "reversed",
+        rs::OrderFailure::Unordered => "unordered",
     }
 }
 
@@ -81,18 +123,19 @@ pub(super) fn error(e: rs::Error) -> PyErr {
 pub(super) fn failure(exception: &PyErr) -> Option<(&'static str, String)> {
     Python::attach(|py| {
         let value = exception.value(py);
-        let unordered = value.getattr("unordered").and_then(|flag| flag.is_truthy());
-        let violation = if matches!(unordered, Ok(true)) { "unordered" } else { "violation" };
+        let tied = value.getattr("reason").and_then(|reason| reason.eq("unordered"));
+        let violation = if matches!(tied, Ok(true)) { "unordered" } else { "violation" };
         let names = [
             (py.get_type::<Stalled>(), "stalled"),
-            (py.get_type::<BudgetExceeded>(), "limit"),
+            (py.get_type::<Limit>(), "limit"),
             (py.get_type::<Cycle>(), "cycle"),
             (py.get_type::<Exhausted>(), "exhausted"),
             (py.get_type::<Violation>(), violation),
             (py.get_type::<Cancelled>(), "cancelled"),
             (py.get_type::<Deadline>(), "deadline"),
-            (py.get_type::<MemoryBudgetExceeded>(), "memory_budget"),
+            (py.get_type::<MemoryBudget>(), "memory_budget"),
             (py.get_type::<Unbounded>(), "unbounded"),
+            (py.get_type::<Error>(), "internal"),
             (py.get_type::<PyNotImplementedError>(), "unsupported"),
             (py.get_type::<PyValueError>(), "invalid_input"),
         ];
@@ -113,15 +156,17 @@ pub(super) struct Conflict(pub(super) rs::schedule::Conflict);
 
 #[pymethods]
 impl Conflict {
+    /// Plot each witness as one required pair.
     #[pyo3(signature=(*, limit=128))]
     fn plot(&self, py: Python<'_>, limit: usize) -> PyResult<plot::Figure> {
-        plot::render(py, None, None, limit, |_| icosa_plot::conflict(&self.0, limit))
+        plot::render(py, rs::Values::new(), None, limit, |_| icosa_plot::conflict(&self.0, limit))
     }
 
     fn __repr__(&self) -> String {
         summary("Conflict", self.kind(), self.0.witnesses())
     }
 
+    /// "cycle" for a closed walk of instances, or "exhausted" for a clock family.
     #[getter]
     fn kind(&self) -> &'static str {
         match self.0.kind() {
@@ -130,6 +175,7 @@ impl Conflict {
         }
     }
 
+    /// The names of the conflicting rules, in declaration order.
     #[getter]
     fn rules(&self) -> Vec<String> {
         self.0.rules().iter().map(ToString::to_string).collect()
@@ -197,6 +243,7 @@ impl CycleAnalysis {
         Err(PyTypeError::new_err("inspect .kind for cycle, acyclic or inconclusive"))
     }
 
+    /// "cycle", "acyclic" or "inconclusive".
     #[getter]
     fn kind(&self) -> &'static str {
         match &self.0 {
@@ -227,29 +274,78 @@ impl CycleAnalysis {
 
 type Clock = (Vec<i64>, Vec<(String, i64)>);
 
+/// One pair that a rule requires, at one parameter assignment.
 #[pyclass(frozen, module = "icosa")]
-pub(super) struct DependenceWitness(rs::schedule::DependenceWitness);
+pub(super) struct DependenceWitness(pub(super) rs::schedule::DependenceWitness);
 
 #[pymethods]
 impl DependenceWitness {
     fn __repr__(&self) -> String {
-        witness(&self.0)
+        format!("DependenceWitness({})", witness(&self.0))
     }
 
+    /// The name of the rule.
     #[getter]
     fn rule(&self) -> String {
         self.0.rule.to_string()
     }
+
+    /// The instance that must run first.
     #[getter]
     fn before(&self) -> Point {
         point(&self.0.before)
     }
+
+    /// The instance that must run second.
     #[getter]
     fn after(&self) -> Point {
         point(&self.0.after)
     }
+
+    /// The value of every parameter.
     #[getter]
     fn parameters(&self) -> Values {
         parameters(&self.0.parameters)
+    }
+}
+
+/// A required pair that is out of order at one parameter assignment.
+#[pyclass(frozen, module = "icosa")]
+pub(super) struct OrderWitness(pub(super) rs::OrderWitness);
+
+#[pymethods]
+impl OrderWitness {
+    pub(super) fn __repr__(&self) -> String {
+        format!("OrderWitness({}, {})", self.0, self.reason())
+    }
+
+    /// The name of the rule, or None if the query had no named rule.
+    #[getter]
+    fn rule(&self) -> Option<String> {
+        self.0.rule.map(|rule| rule.to_string())
+    }
+
+    /// The instance that must run first.
+    #[getter]
+    fn before(&self) -> Point {
+        point(&self.0.before)
+    }
+
+    /// The instance that must run second.
+    #[getter]
+    fn after(&self) -> Point {
+        point(&self.0.after)
+    }
+
+    /// The value of every parameter.
+    #[getter]
+    fn parameters(&self) -> Values {
+        parameters(&self.0.parameters)
+    }
+
+    /// "missing_clock", "reversed" or "unordered".
+    #[getter]
+    fn reason(&self) -> &'static str {
+        reason(self.0.reason)
     }
 }

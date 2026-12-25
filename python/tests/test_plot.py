@@ -64,7 +64,7 @@ class PlotTest(TestCase):
         svg = facts.plot(limit=3).svg()
         self.assertEqual(svg.count("A[] → B[]"), 3)
         self.assertIn("Output (WAW)", ic.plot(facts, order).svg())
-        with self.assertRaises(ic.BudgetExceeded):
+        with self.assertRaises(ic.Limit):
             facts.plot(limit=2)
         edges = ElementTree.fromstring(svg).findall(".//{*}g[@data-from]")
         labels = {edge.findtext("{*}text") for edge in edges}
@@ -125,7 +125,7 @@ class PlotTest(TestCase):
         self.assertIn("N = 3", view.html())
         self.assertIn("<iframe", view._repr_html_())
         self.assertGreater(request.stats["total"], 0)
-        with self.assertRaises(ic.BudgetExceeded):
+        with self.assertRaises(ic.Limit):
             ic.Request(limit=0).run(lambda: domain.plot({"N": 2, "M": 0}))
         with self.assertRaises(ValueError):
             domain.plot({"N": 2, "M": 0}, sweep={"N": [1, 2]})

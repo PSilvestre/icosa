@@ -1,5 +1,5 @@
 //! Pseudocode for the same integer scans that drive source emission.
-use engine::{Affine, Condition, Floor, LoopIndex, LoopNode};
+use engine::{self as rs, Affine, Condition, Floor, LoopIndex};
 
 fn index(axis: LoopIndex) -> String {
     match axis {
@@ -10,7 +10,7 @@ fn index(axis: LoopIndex) -> String {
     }
 }
 
-pub(super) fn describe(nodes: &[LoopNode]) -> String {
+pub(super) fn describe(nodes: &[rs::LoopNode]) -> String {
     if nodes.is_empty() {
         return "pass".to_owned();
     }
@@ -46,22 +46,37 @@ fn conditions(py: Python<'_>, guards: &[Condition]) -> PyResult<Tuple> {
 
 /// An immutable loop instruction. Only fields applicable to its kind are populated.
 #[pyclass(frozen, get_all, module = "icosa")]
-pub(crate) struct LoopNodeView {
+pub(crate) struct LoopNode {
+    /// "let", "scan", "if" or "call".
     kind: &'static str,
+    /// The name that a let or scan binds in its body.
     index: Option<String>,
+    /// The floor that a let computes, as (linear form, divisor).
     value: Option<Py<PyTuple>>,
+    /// The alternatives of an if, each a conjunction of tests.
     guards: Option<Tuple>,
+    /// The ranges of a scan, as (lower bounds, upper bounds, phase, step, guards).
     ranges: Option<Tuple>,
+    /// The statement that a call runs.
     name: Option<String>,
+    /// The number of coordinates of the call.
     arity: Option<usize>,
+    /// The instructions inside.
     body: Tuple,
 }
 
-pub(crate) fn tree(py: Python<'_>, nodes: &[LoopNode]) -> PyResult<Tuple> {
+#[pymethods]
+impl LoopNode {
+    fn __repr__(&self) -> String {
+        format!("LoopNode({})", self.kind)
+    }
+}
+
+pub(crate) fn tree(py: Python<'_>, nodes: &[rs::LoopNode]) -> PyResult<Tuple> {
     tuple(
         py,
         nodes.iter().map(|node| {
-            let mut view = LoopNodeView {
+            let mut view = LoopNode {
                 kind: "call",
                 index: None,
                 value: None,
@@ -72,22 +87,22 @@ pub(crate) fn tree(py: Python<'_>, nodes: &[LoopNode]) -> PyResult<Tuple> {
                 body: PyTuple::empty(py).unbind(),
             };
             match node {
-                LoopNode::Call { name, arity } => {
+                rs::LoopNode::Call { name, arity } => {
                     view.name = Some(name.to_string());
                     view.arity = Some(*arity);
                 }
-                LoopNode::Let { index: axis, value, body } => {
+                rs::LoopNode::Let { index: axis, value, body } => {
                     view.kind = "let";
                     view.index = Some(index(*axis));
                     view.value = Some(floor(py, value)?.into_pyobject(py)?.unbind());
                     view.body = tree(py, body)?;
                 }
-                LoopNode::If { any, body } => {
+                rs::LoopNode::If { any, body } => {
                     view.kind = "if";
                     view.guards = Some(tuple(py, any.iter().map(|all| conditions(py, all)))?);
                     view.body = tree(py, body)?;
                 }
-                LoopNode::Scan { index: axis, ranges, body, .. } => {
+                rs::LoopNode::Scan { index: axis, ranges, body, .. } => {
                     view.kind = "scan";
                     view.index = Some(index(*axis));
                     view.ranges = Some(tuple(

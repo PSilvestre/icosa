@@ -1,7 +1,7 @@
 from fractions import Fraction
 import unittest
 
-from icosa import Accesses, Edit, QuasiFold, QuasiPolynomial as Q, Relation, Rewrite, Set
+from icosa import Accesses, Bound, Edit, QuasiFold, QuasiPolynomial as Q, Relation, Rewrite, Set
 
 
 class GuardedArithmetic(unittest.TestCase):
@@ -25,13 +25,6 @@ class GuardedArithmetic(unittest.TestCase):
         with self.assertRaises(ValueError):
             x.union(left)
 
-    def test_constraint_export_obeys_request(self):
-        from icosa import BudgetExceeded, Request
-
-        s = Set("{ A[i] : 0 <= i <= 10 }")
-        with self.assertRaises(BudgetExceeded):
-            Request(limit=0).run(s.basic_pieces)
-
     def test_count_is_total(self):
         count = Set("[N] -> { A[i] : 0 <= 2i < N }").cardinality()
         q = Q.from_count(count)
@@ -54,10 +47,10 @@ class CheckedRewrites(unittest.TestCase):
     def test_transaction_and_provenance(self):
         domain = Set("{ S[0]; S[1] }")
         facts = Accesses().analyze_order(domain, Relation("{ S[0] -> S[1] }"))
-        initial = facts.problem().solve().bind_effects(facts)
+        initial = Bound(facts.problem().solve(), facts)
         split = Edit.split([Set("{S[0]}"), Set("{S[1]}")], unordered=True)
         tree = initial.rewrite([Rewrite.group(split)])
-        root, first, second = tree.groups()
+        root, first, second = tree.schedule.groups()
         self.assertEqual((root.branch, first.path, second.path), ("set", (0,), (1,)))
         self.assertEqual(first.filter, Set("{S[0]}"))
         self.assertEqual(root.filter, domain)
@@ -65,11 +58,11 @@ class CheckedRewrites(unittest.TestCase):
         self.assertEqual(level_map.domain(), first.filter)
         self.assertTrue(unordered[branches[0]])
         changed = tree.rewrite([Rewrite.branch([], False), Rewrite.reorder([], [1, 0])])
-        self.assertTrue(changed.guarantees(Relation("{S[1] -> S[0]}")))
-        self.assertTrue(changed.edit([Edit.mark("trace")]).has_effects)
-        with self.assertRaises(NotImplementedError):
-            changed.json()
+        self.assertTrue(changed.schedule.guarantees(Relation("{S[1] -> S[0]}")))
+        marked = changed.edit([Edit.mark("trace")])
+        marked.effects.check(marked.schedule)
+        self.assertEqual(marked.schedule.map(), changed.schedule.map())
         with self.assertRaises(ValueError):
             tree.rewrite([Rewrite.branch([], False), Rewrite.reorder([], [0, 0])])
-        self.assertEqual(tree.groups()[0].branch, "set")
-        self.assertTrue(tree.order().is_empty())
+        self.assertEqual(tree.schedule.groups()[0].branch, "set")
+        self.assertTrue(tree.schedule.order().is_empty())

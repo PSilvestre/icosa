@@ -48,7 +48,7 @@ class InteractiveQueries(unittest.TestCase):
         self.assertEqual(shift.image_many([]), [])
         with self.assertRaises(ValueError):
             domain.count_many([bindings[0], {}])
-        with self.assertRaises(ic.BudgetExceeded):
+        with self.assertRaises(ic.Limit):
             ic.Request(limit=0).run(lambda: domain.count_many(bindings))
 
     def test_pretty_text_preserves_integer_constraints(self):
@@ -72,7 +72,7 @@ class InteractiveQueries(unittest.TestCase):
             ElementTree.fromstring(html)
             self.assertIn("<svg", html)
             self.assertEqual(ic.Request().run(value._repr_html_), html)
-            with self.assertRaises(ic.BudgetExceeded):
+            with self.assertRaises(ic.Limit):
                 ic.Request(limit=0).run(value._repr_html_)
         for text in ("{ A[i] }", "[N]->{ A[N] }", "{ A[i]: 0<=i<100000 }"):
             self.assertNotIn("<svg", ic.Set(text)._repr_html_())

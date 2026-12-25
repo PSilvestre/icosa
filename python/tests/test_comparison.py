@@ -1,6 +1,6 @@
 import unittest
 
-from icosa import BudgetExceeded, Cancelled, Relation, Request, Set
+from icosa import Cancelled, Limit, Relation, Request, Set
 
 
 class Comparisons(unittest.TestCase):
@@ -21,7 +21,7 @@ class Comparisons(unittest.TestCase):
         b = Set("{A[i]:0<=i<=3}").prepare_comparison(budget=0)
         self.assertIsNone(a.try_is_subset(b, budget=0))
         self.assertIs(a.try_is_subset(b, budget=100), False)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(lambda: a.try_is_equal(b, budget=100))
         cancelled = Request()
         cancelled.cancel()

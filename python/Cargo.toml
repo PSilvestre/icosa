@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 engine = { package = "icosa", path = ".." }
 icosa-plot = { path = "../plot" }
 num-bigint.workspace = true
+planning = { package = "icosa-planning", path = "../planning" }
 pyo3 = { version = "0.30", features = ["num-bigint"] }
 serde_json.workspace = true
 self_cell = "1"

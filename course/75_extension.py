@@ -48,7 +48,7 @@ def _(control, ic, mo):
     work = ic.Set("{A[]}")
     old = ic.Schedule.from_map(ic.Problem(work, []), ic.Relation("{A[]->[0]}"))
     original = ic.Accesses().analyze(work, old.times)
-    bound = old.bind_effects(original)
+    bound = ic.Bound(old, original)
     larger = work | ic.Set("{S[]}")
     before = control.value
     rule = ic.Relation("{S[]->A[]}" if before else "{A[]->S[]}")
@@ -58,9 +58,9 @@ def _(control, ic, mo):
     writes = ic.Relation("{S[]->T[]}")
     effects = ic.Accesses(must_writes=writes).analyze(larger, candidate.times)
     place = ic.Relation("{[]->S[]}")
-    result = bound.rewrite([ic.Rewrite.extend(candidate, place, 0, effects)])
-    assert result.has_effects and result.guarantees(rule)
-    assert bound.schedule_map.domain() == work
+    result = bound.extend(candidate, place, 0, effects).schedule
+    assert result.guarantees(rule)
+    assert bound.schedule.map().domain() == work
     problem.check(result)
     mo.show_code()
     return (result,)
@@ -68,7 +68,7 @@ def _(control, ic, mo):
 
 @app.cell
 def _(diagrams, result):
-    _events = {t: name for (name, _), (_, [t]) in result.schedule_map.pairs()}
+    _events = {t: name for (name, _), (_, [t]) in result.map().pairs()}
     diagrams.trace(
         "One new store, placed at the root",
         ["Tick 0", "Tick 1"],
@@ -90,7 +90,7 @@ def _(mo):
     If a reader consumes the status, its read and the required order must enter
     the model too.
 
-    The original schedule still covers A alone. The result retains the checked
+    The original schedule still covers A alone. The new `Bound` retains the checked
     effects for later edits. A subsequent expansion cannot relabel this store as a
     pure read to justify making copies.
 

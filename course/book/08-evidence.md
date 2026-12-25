@@ -32,7 +32,7 @@ domain={U[i]:0<=i<4}
 prev={U[i]->U[i-1]}
 """)
 case = ic.Case(p, "pluto", limit=10000)
-saved = ic.Case.parse(case.json())
+saved = ic.Case.from_json(case.to_json())
 report = replay(saved)
 print(report["solver"], report["outcome"])
 for step in report["attempts"]:

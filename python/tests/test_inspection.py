@@ -1,7 +1,7 @@
 import unittest
 from fractions import Fraction
 
-from icosa import BudgetExceeded, Problem, Relation, Request, Schedule, Set
+from icosa import Limit, Problem, Relation, Request, Schedule, Set
 
 
 def linear(form, values):
@@ -126,14 +126,14 @@ class InspectionTests(unittest.TestCase):
     def test_powers_distinguish_path_lengths_from_endpoint_reachability(self):
         edges = Relation("{A[]->B[]; B[]->A[]}")
         paths = edges.powers()
-        self.assertTrue(paths.exact)
+        self.assertTrue(paths.is_exact)
         self.assertEqual(paths.relation.range().unwrap(), edges.closure().relation)
         upper = edges.powers(budget=0)
-        self.assertFalse(upper.exact)
+        self.assertFalse(upper.is_exact)
         self.assertTrue(paths.relation <= upper.relation)
         for k in (1, 2, 9, 32):
             self.assertEqual(paths.relation.image(Set(f"{{[{k}]}}")).unwrap(), edges.power(k))
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(edges.powers)
 
     def test_loop_tree_matches_checked_steps_with_overlapping_scans(self):

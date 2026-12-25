@@ -2,8 +2,8 @@
 use crate::{
     Int, Relation, Set, Values,
     analysis::DemandResult,
-    detached,
     diagnostics::Conflict,
+    request::searching,
     scheduling::{
         Buffers, Problem,
         access::Dependences,
@@ -14,6 +14,7 @@ use crate::{
 };
 use engine as rs;
 use icosa_plot as draw;
+use planning::memory::Memory;
 #[cfg(not(target_arch = "wasm32"))]
 use pyo3::types::PyBytes;
 use pyo3::{
@@ -21,7 +22,6 @@ use pyo3::{
     prelude::*,
     types::{PyDict, PyTuple},
 };
-use rs::schedule::memory::Memory;
 use std::{path::PathBuf, sync::Arc};
 
 fn error(e: draw::Error) -> PyErr {
@@ -53,10 +53,15 @@ impl Figure {
         Self { data: self.data.clone(), interactive: true }
     }
 
+    fn __repr__(&self) -> String {
+        format!("Figure(height={})", self.data.height())
+    }
+
     fn _repr_html_(&self, py: Python<'_>) -> String {
         if self.interactive { py.detach(|| self.data.iframe()) } else { self.svg(py) }
     }
 
+    /// Return the diagram as SVG text.
     fn svg(&self, py: Python<'_>) -> String {
         py.detach(|| self.data.svg())
     }
@@ -66,12 +71,14 @@ impl Figure {
         py.detach(|| self.data.html())
     }
 
+    /// Return the diagram as PNG bytes.
     #[cfg(not(target_arch = "wasm32"))]
     fn png<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let bytes = py.detach(|| self.data.png()).map_err(error)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
+    /// Return the diagram as PDF bytes.
     #[cfg(not(target_arch = "wasm32"))]
     fn pdf<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let bytes = py.detach(|| self.data.pdf()).map_err(error)?;
@@ -137,7 +144,7 @@ fn sweep(input: &Bound<'_, PyDict>) -> PyResult<(String, Vec<rs::Int>)> {
 
 pub(crate) fn render(
     py: Python<'_>,
-    params: Option<Values>,
+    mut params: rs::Values,
     frames: Option<Sweep<'_>>,
     limit: usize,
     draw: impl Fn(&rs::Values) -> draw::Result<draw::Figure> + Send,
@@ -147,7 +154,6 @@ pub(crate) fn render(
     }
     let frames = frames.as_ref().map(sweep).transpose()?;
     let interactive = frames.is_some();
-    let mut params = values(params);
     let build = move || {
         let Some((parameter, steps)) = frames else { return draw(&params) };
         let name = rs::Name::text(&parameter);
@@ -161,7 +167,7 @@ pub(crate) fn render(
             draw(&params)
         })
     };
-    let data = detached(py, || Ok(build()))?.map_err(error)?;
+    let data = searching(py, || Ok(build()))?.map_err(error)?;
     Ok(Figure { data: Arc::new(data), interactive })
 }
 
@@ -255,7 +261,7 @@ pub(super) fn plot(
     {
         return Err(PyValueError::new_err("specify domain= when plotting multiple sets"));
     }
-    render(py, params, sweep, limit, |p| {
+    render(py, values(params), sweep, limit, |p| {
         let views =
             items.iter().map(|item| item.draw(scope.map(|s| &s.0), model.as_ref(), p, limit));
         draw::Figure::try_stack(views)

@@ -7,18 +7,18 @@ mod inspection;
 mod notebook;
 mod plot;
 mod quasi;
+mod request;
 mod scheduling;
-use diagnostics::{error, evidence, failure};
+use diagnostics::error;
 use engine as rs;
 use num_bigint::BigInt as Int;
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
     prelude::*,
-    types::PyDict,
+    types::{PyDict, PyType},
 };
-use rs::schedule::explain::Explanation;
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use request::{detached, searching};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Python integers cross the boundary as `BigInt` and parameter names as text.
 type Values = BTreeMap<String, Int>;
@@ -46,6 +46,12 @@ fn bindings(
         }
     }
     Ok(result)
+}
+
+/// The distinct names in several parameter lists.
+fn declared<'a>(lists: impl IntoIterator<Item = &'a [rs::Name]>) -> Vec<rs::Name> {
+    let names: BTreeSet<_> = lists.into_iter().flatten().copied().collect();
+    names.into_iter().collect()
 }
 
 fn big(x: &rs::Int) -> Int {
@@ -76,8 +82,15 @@ fn point(p: &rs::Point) -> Point {
     (p.space.name().to_string(), coordinates.collect())
 }
 
+/// The point of a flat tuple space.
+fn event((name, coordinates): (String, Vec<Int>)) -> PyResult<rs::Point> {
+    let space = rs::Space::tuple(name.as_str(), coordinates.len()).map_err(|e| error(e.into()))?;
+    Ok(rs::Point { space, coordinates: coordinates.into_iter().map(Into::into).collect() })
+}
+
 macro_rules! space {
-    ($class:ident, $($methods:item),* $(,)?) => {
+    ($(#[$doc:meta])* $class:ident, $($methods:item),* $(,)?) => {
+        $(#[$doc])*
         #[pyclass(frozen, mapping, module="icosa")]
         struct $class(rs::$class);
         #[pymethods]
@@ -86,12 +99,16 @@ macro_rules! space {
             fn new(py: Python<'_>, isl: &str) -> PyResult<Self> {
                 detached(py, || isl.parse()).map(Self)
             }
-            fn __str__(&self) -> String {
-                self.0.to_string()
+            fn __str__(&self, py: Python<'_>) -> String {
+                py.detach(|| self.0.to_string())
             }
-            fn __repr__(&self) -> String {
-                format!("{:#}", self.0)
+            fn __repr__(&self, py: Python<'_>) -> String {
+                py.detach(|| format!("{:#}", self.0))
             }
+            fn __reduce__<'py>(slf: &Bound<'py, Self>) -> (Bound<'py, PyType>, (String,)) {
+                (slf.get_type(), (slf.get().__str__(slf.py()),))
+            }
+            /// The parameter names in name order, including unused ones.
             #[getter]
             fn parameters(&self) -> Vec<String> {
                 self.0.parameters().iter().map(ToString::to_string).collect()
@@ -106,12 +123,17 @@ macro_rules! space {
 }
 
 macro_rules! algebra {
-    ($class:ident, $prepared:ident, $($methods:item),* $(,)?) => {
+    ($(#[$doc:meta])* $class:ident, $prepared:ident, $($methods:item),* $(,)?) => {
+        /// An input with precomputed ranges for repeated comparisons.
         #[pyclass(frozen, module="icosa")]
         struct $prepared(rs::PreparedComparison<rs::$class>);
 
         #[pymethods]
         impl $prepared {
+            fn __repr__(&self) -> &'static str {
+                concat!(stringify!($prepared), "()")
+            }
+
             fn __eq__(&self, py: Python<'_>, other: &Self) -> PyResult<bool> {
                 detached(py, || self.0.is_equal(&other.0))
             }
@@ -133,7 +155,7 @@ macro_rules! algebra {
             }
         }
 
-        space!($class,
+        space!($(#[$doc])* $class,
             /// Substitute parameter values. Unbound names stay symbolic. Ignore extra bindings.
             #[pyo3(signature=(params=None, **named))]
             fn bind(&self, py: Python<'_>, params: Option<Values>, named: Option<&Bound<'_,PyDict>>) -> PyResult<Self> {
@@ -149,14 +171,15 @@ macro_rules! algebra {
             fn prepare_comparison(&self, py: Python<'_>, budget: usize) -> PyResult<$prepared> {
                 detached(py, || self.0.clone().prepare_comparison(budget)).map($prepared)
             },
+            /// Unite many inputs at once.
             #[staticmethod]
             fn union_all(py: Python<'_>, pieces: Vec<Py<Self>>) -> Self {
                 py.detach(|| {
                     Self(rs::$class::union_all(pieces.iter().map(|piece| &piece.get().0)))
                 })
             },
-            fn __or__(&self, other: &Self) -> Self {
-                Self(self.0.union(&other.0))
+            fn __or__(&self, py: Python<'_>, other: &Self) -> Self {
+                Self(py.detach(|| self.0.union(&other.0)))
             },
             fn __and__(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
                 detached(py, || self.0.intersection(&other.0)).map(Self)
@@ -175,19 +198,22 @@ macro_rules! algebra {
             fn lex_less_than(&self, py: Python<'_>, other: &Self) -> PyResult<Relation> {
                 detached(py, || self.0.lex_less_than(&other.0)).map(Relation)
             },
+            /// True if no parameter assignment admits a member.
             fn is_empty(&self, py: Python<'_>) -> PyResult<bool> {
                 detached(py, || self.0.is_empty())
             },
-            fn affine_hull(&self, py:Python<'_>)->PyResult<Self>{
-                detached(py,||self.0.affine_hull()).map(Self)
+            /// The smallest affine superset, per space.
+            fn affine_hull(&self, py: Python<'_>) -> PyResult<Self> {
+                detached(py, || self.0.affine_hull()).map(Self)
             },
-            fn basic_pieces(&self,py:Python<'_>)->PyResult<inspection::Tuple>{
-                inspection::pieces(py,&self.0)
+            /// The constraints as (signature, parameters, conjunctions) for each space.
+            fn basic_pieces(&self, py: Python<'_>) -> PyResult<inspection::Tuple> {
+                inspection::pieces(py, &self.0)
             },
             /// Take the integer hull, which can fill holes. Use bind first to fix parameters.
-            #[pyo3(signature=(*, budget=COUNT_WORK))]
-            fn integer_hull(&self, py: Python<'_>, budget: usize) -> PyResult<Self> {
-                detached(py, || within(budget, || self.0.integer_hull())).map(Self)
+            #[pyo3(signature=(*, budget=None))]
+            fn integer_hull(&self, py: Python<'_>, budget: Option<usize>) -> PyResult<Self> {
+                searching(py, || within(budget, || self.0.integer_hull())).map(Self)
             },
             /// Simplify inside context. Membership may change outside it.
             fn gist(&self, py: Python<'_>, context: &Self) -> PyResult<Self> {
@@ -199,10 +225,14 @@ macro_rules! algebra {
 }
 
 space!(
+    /// A union of closed rational polyhedra.
     RationalSet,
+    /// The integer points of every piece.
     fn integer_points(&self) -> Set {
         Set(self.0.integer_points())
     },
+    /// The tuple name and halfspaces of each piece. A row holds the parameter coefficients, the
+    /// tuple coefficients and the constant of a nonnegative expression.
     #[getter]
     fn pieces(&self) -> Vec<(String, Vec<Vec<Int>>)> {
         let rows = |p: &rs::Polyhedron| p.rows().iter().map(|r| bigs(r)).collect();
@@ -210,26 +240,82 @@ space!(
     }
 );
 
-/// Default work units of one count or convex hull.
-const COUNT_WORK: usize = 1 << 20;
-
-/// Run one operation within `budget` work units.
-fn within<T>(budget: usize, operation: impl FnOnce() -> rs::Result<T>) -> rs::Result<T> {
+/// Run one operation within `budget` work units, or without a limit of its own.
+fn within<T>(budget: Option<usize>, operation: impl FnOnce() -> rs::Result<T>) -> rs::Result<T> {
+    let Some(budget) = budget else { return operation() };
     rs::runtime::with_budget(budget, operation)?
         .ok_or(rs::Error::Limit(rs::LimitReason::RequestWork))
 }
 
 type Histogram = Vec<(Vec<Int>, Int)>;
+
+/// Integer bounds, where None marks an unbounded side.
+type Range = (Option<Int>, Option<Int>);
+
+fn range((low, high): (Option<rs::Int>, Option<rs::Int>)) -> Range {
+    (low.as_ref().map(big), high.as_ref().map(big))
+}
+
+fn name(text: &str) -> rs::Name {
+    rs::Name::text(text)
+}
+
+#[derive(FromPyObject)]
+enum Member {
+    Tuple(Py<builder::Tuples>),
+    Point((String, Vec<Int>)),
+}
+
 algebra!(
+    /// Integer points of named tuple spaces, with free integer parameters.
     Set,
     PreparedSet,
+    /// The (name, arity) of every declared space, including empty ones.
+    #[getter]
+    fn spaces(&self) -> Vec<(String, usize)> {
+        self.0.spaces().map(|space| (space.name().to_string(), space.arity())).collect()
+    },
+    /// The least point of each space at a fixed binding.
+    #[pyo3(signature=(params=None, **named))]
+    fn lex_min(
+        &self,
+        py: Python<'_>,
+        params: Option<Values>,
+        named: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Vec<Point>> {
+        let fixed = bindings(params, named, Some(self.0.parameters()))?;
+        searching(py, || self.0.lex_min(&fixed)).map(|points| points.iter().map(point).collect())
+    },
+    /// Rename every tuple called `old`.
+    fn rename(&self, py: Python<'_>, old: &str, new: &str) -> PyResult<Self> {
+        detached(py, || self.0.rename(name(old), name(new))).map(Self)
+    },
+    /// Keep the listed old coordinates in order. None adds an unconstrained one.
+    fn select(&self, py: Python<'_>, axes: Vec<Option<usize>>) -> PyResult<Self> {
+        detached(py, || self.0.select(&axes)).map(Self)
+    },
+    /// Make coordinate `i` the old coordinate `order[i]`.
+    fn permute(&self, py: Python<'_>, order: Vec<usize>) -> PyResult<Self> {
+        detached(py, || self.0.permute(&order)).map(Self)
+    },
+    /// Inclusive bounds of one coordinate over all points and parameters. None if empty.
+    fn axis_range(&self, py: Python<'_>, axis: usize) -> PyResult<Option<Range>> {
+        detached(py, || self.0.axis_range(axis)).map(|bounds| bounds.map(range))
+    },
+    /// True if every binding admits at most one point.
+    fn is_singleton(&self, py: Python<'_>) -> PyResult<bool> {
+        detached(py, || self.0.is_singleton())
+    },
+    /// Rational vertices of a single conjunction per space.
     fn vertices(&self, py: Python<'_>) -> PyResult<inspection::Tuple> {
         let vertices = detached(py, || rs::ParametricVertex::enumerate(&self.0))?;
-        inspection::tuple(py, vertices.into_iter().map(|v| Ok(inspection::Vertex(v))))
+        inspection::tuple(py, vertices.into_iter().map(|v| Ok(inspection::ParametricVertex(v))))
     },
+    /// The spacing of one coordinate, as (signature, result) for each space.
     fn stride(&self, py: Python<'_>, axis: usize) -> PyResult<inspection::Tuple> {
         inspection::strides(py, &self.0, axis)
     },
+    /// The spacing of one coordinate relative to the parameters and the `keep` coordinates.
     fn fiber_stride(
         &self,
         py: Python<'_>,
@@ -244,53 +330,68 @@ algebra!(
         py.detach(|| notebook::preview("Set", &self.0, diagram))
     },
     /// Plot the integer points at a fixed binding or a parameter sweep.
-    #[pyo3(signature=(params=None, *, sweep=None, limit=128))]
+    #[pyo3(signature=(params=None, *, sweep=None, limit=128, **named))]
     fn plot(
         &self,
         py: Python<'_>,
         params: Option<Values>,
         sweep: Option<plot::Sweep<'_>>,
         limit: usize,
+        named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<plot::Figure> {
+        let params = bindings(params, named, Some(self.0.parameters()))?;
         plot::render(py, params, sweep, limit, |p| icosa_plot::domain(&self.0, p, limit))
     },
     /// One point and its parameter bindings, or None for the empty set.
     fn sample(&self, py: Python<'_>) -> PyResult<Option<(Point, Values)>> {
         detached(py, || self.0.sample()).map(|w| w.map(|(p, v)| (point(&p), parameters(&v))))
     },
-    /// Test a concrete tuple in a fixed set without enumerating its points.
-    fn __contains__(&self, py: Python<'_>, point: &builder::Tuples) -> PyResult<bool> {
+    fn __contains__(&self, py: Python<'_>, member: Member) -> PyResult<bool> {
         if !self.0.parameters().is_empty() {
             return Err(PyValueError::new_err(
                 "bind the parameters with .bind(...) before testing membership",
             ));
         }
-        let singleton = point.point_set()?;
-        detached(py, || singleton.is_subset(&self.0))
+        let point = match member {
+            Member::Tuple(tuple) => tuple.get().concrete()?,
+            Member::Point(point) => event(point)?,
+        };
+        let (name, arity) = (point.space.name(), point.space.arity());
+        let alike = |space: &rs::Space| space.name() == name && space.arity() == arity;
+        if self.0.spaces().any(|space| space.parts().is_some() && alike(space)) {
+            return Err(PyValueError::new_err("unwrap() the pairs before testing membership"));
+        }
+        detached(py, || rs::set([rs::tuple(name, point.coordinates)], [])?.is_subset(&self.0))
     },
+    /// Drop one coordinate.
     fn project(&self, py: Python<'_>, axis: usize) -> PyResult<Self> {
         detached(py, || self.0.project(axis)).map(Self)
     },
-    fn fix(&self, axis: usize, value: Int) -> PyResult<Self> {
-        self.0.fix(axis, rs::Int::from(value)).map(Self).map_err(error)
+    /// Keep the points with this value of one coordinate.
+    fn fix(&self, py: Python<'_>, axis: usize, value: Int) -> PyResult<Self> {
+        detached(py, || self.0.fix(axis, rs::Int::from(value))).map(Self)
     },
     /// Keep the parameter bindings in context while retaining the parameter names.
     fn assuming(&self, py: Python<'_>, context: &Self) -> PyResult<Self> {
         detached(py, || self.0.assuming(&context.0)).map(Self)
     },
-    fn product(&self, other: &Self) -> PyResult<Relation> {
-        self.0.product(&other.0).map(Relation).map_err(error)
+    /// All pairs from this set to `other` at equal parameters.
+    fn product(&self, py: Python<'_>, other: &Self) -> PyResult<Relation> {
+        detached(py, || self.0.product(&other.0)).map(Relation)
     },
     /// Recover a relation from a set of [source -> target] pairs.
     fn unwrap(&self, py: Python<'_>) -> PyResult<Relation> {
         detached(py, || self.0.unwrap()).map(Relation)
     },
-    fn identity(&self) -> PyResult<Relation> {
-        self.0.identity().map(Relation).map_err(error)
+    /// Pair each point with itself.
+    fn identity(&self, py: Python<'_>) -> PyResult<Relation> {
+        detached(py, || self.0.identity()).map(Relation)
     },
-    fn bounds(&self, py: Python<'_>, axis: usize) -> PyResult<Bounds> {
-        detached(py, || rs::AxisBounds::new(&self.0, axis)).map(Bounds)
+    /// Symbolic bounds of one coordinate as functions of the parameters.
+    fn bounds(&self, py: Python<'_>, axis: usize) -> PyResult<AxisBounds> {
+        detached(py, || rs::AxisBounds::new(&self.0, axis)).map(AxisBounds)
     },
+    /// Enumerate the points at a fixed binding, up to `limit`.
     #[pyo3(signature=(params=None, *, limit=10_000, **named))]
     fn points(
         &self,
@@ -300,42 +401,45 @@ algebra!(
         named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Vec<Point>> {
         let fixed = bindings(params, named, Some(self.0.parameters()))?;
-        detached(py, || self.0.points(&fixed, limit)).map(|v| v.iter().map(point).collect())
+        searching(py, || self.0.points(&fixed, limit)).map(|v| v.iter().map(point).collect())
     },
-    #[pyo3(signature=(params=None, *, budget=COUNT_WORK, **named))]
+    /// Count the points at a fixed binding.
+    #[pyo3(signature=(params=None, *, budget=None, **named))]
     fn count(
         &self,
         py: Python<'_>,
         params: Option<Values>,
-        budget: usize,
+        budget: Option<usize>,
         named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Int> {
         let fixed = bindings(params, named, Some(self.0.parameters()))?;
-        detached(py, || within(budget, || self.0.count(&fixed))).map(|n| big(&n))
+        searching(py, || within(budget, || self.0.count(&fixed))).map(|n| big(&n))
     },
     /// Count each binding in order. The budget applies per count.
-    #[pyo3(signature=(bindings, *, budget=COUNT_WORK))]
+    #[pyo3(signature=(bindings, *, budget=None))]
     fn count_many(
         &self,
         py: Python<'_>,
         bindings: Vec<Values>,
-        budget: usize,
+        budget: Option<usize>,
     ) -> PyResult<Vec<Int>> {
         evaluate_many(py, bindings, |params| within(budget, || self.0.count(params)))
     },
-    #[pyo3(signature=(axis, params=None, *, budget=COUNT_WORK, **named))]
+    /// Sum one coordinate over the points at a fixed binding.
+    #[pyo3(signature=(axis, params=None, *, budget=None, **named))]
     fn sum(
         &self,
         py: Python<'_>,
         axis: usize,
         params: Option<Values>,
-        budget: usize,
+        budget: Option<usize>,
         named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Int> {
         let fixed = bindings(params, named, Some(self.0.parameters()))?;
-        detached(py, || within(budget, || self.0.sum(axis, &fixed))).map(|n| big(&n))
+        searching(py, || within(budget, || self.0.sum(axis, &fixed))).map(|n| big(&n))
     },
-    #[pyo3(signature=(suffix, params=None, *, limit=65_536, budget=COUNT_WORK, **named))]
+    /// Count the points for each value of the last `suffix` coordinates.
+    #[pyo3(signature=(suffix, params=None, *, limit=65_536, budget=None, **named))]
     #[allow(clippy::too_many_arguments)]
     fn histogram(
         &self,
@@ -343,30 +447,50 @@ algebra!(
         suffix: usize,
         params: Option<Values>,
         limit: usize,
-        budget: usize,
+        budget: Option<usize>,
         named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Histogram> {
         let fixed = bindings(params, named, Some(self.0.parameters()))?;
-        detached(py, || within(budget, || self.0.histogram(suffix, &fixed, limit)))
+        searching(py, || within(budget, || self.0.histogram(suffix, &fixed, limit)))
             .map(|m| m.iter().map(|(k, n)| (bigs(k), big(n))).collect())
     },
-    #[pyo3(signature=(*, budget=COUNT_WORK))]
-    fn cardinality(&self, py: Python<'_>, budget: usize) -> PyResult<Polynomial> {
-        detached(py, || within(budget, || self.0.cardinality())).map(Polynomial)
+    /// The number of points as a function of the parameters.
+    #[pyo3(signature=(*, budget=None))]
+    fn cardinality(&self, py: Python<'_>, budget: Option<usize>) -> PyResult<PiecewisePolynomial> {
+        let sum = searching(py, || within(budget, || self.0.cardinality()))?;
+        Ok(PiecewisePolynomial { inner: sum, parameters: self.0.parameters().to_vec() })
     },
-    #[pyo3(signature=(axes, *, budget=COUNT_WORK))]
-    fn moment(&self, py: Python<'_>, axes: Vec<usize>, budget: usize) -> PyResult<Polynomial> {
-        detached(py, || within(budget, || self.0.moment(&axes))).map(Polynomial)
+    /// The sum of the product of these coordinates as a function of the parameters.
+    #[pyo3(signature=(axes, *, budget=None))]
+    fn moment(
+        &self,
+        py: Python<'_>,
+        axes: Vec<usize>,
+        budget: Option<usize>,
+    ) -> PyResult<PiecewisePolynomial> {
+        let sum = searching(py, || within(budget, || self.0.moment(&axes)))?;
+        Ok(PiecewisePolynomial { inner: sum, parameters: self.0.parameters().to_vec() })
     },
     /// Sum one scalar weight per distinct point over each parameter binding.
-    #[pyo3(signature=(weights, *, budget=COUNT_WORK))]
-    fn weighted(&self, py: Python<'_>, weights: &Relation, budget: usize) -> PyResult<Polynomial> {
-        detached(py, || within(budget, || self.0.weighted(&weights.0))).map(Polynomial)
+    #[pyo3(signature=(weights, *, budget=None))]
+    fn weighted(
+        &self,
+        py: Python<'_>,
+        weights: &Relation,
+        budget: Option<usize>,
+    ) -> PyResult<PiecewisePolynomial> {
+        let sum = searching(py, || within(budget, || self.0.weighted(&weights.0)))?;
+        let parameters = declared([self.0.parameters(), weights.0.parameters()]);
+        Ok(PiecewisePolynomial { inner: sum, parameters })
     }
 );
 
+/// An exact sum over a set, as a function of the parameters.
 #[pyclass(frozen, module = "icosa")]
-struct Polynomial(rs::PiecewisePolynomial);
+struct PiecewisePolynomial {
+    inner: rs::PiecewisePolynomial,
+    parameters: Vec<rs::Name>,
+}
 
 type Factor = (Values, Int, Int);
 type Term = (Int, Int, Vec<Factor>);
@@ -385,44 +509,72 @@ fn evaluate_many(
     inputs: Vec<Values>,
     evaluate: impl Fn(&rs::Values) -> rs::Result<rs::Int> + Send,
 ) -> PyResult<Vec<Int>> {
-    detached(py, move || {
+    searching(py, move || {
         inputs.into_iter().map(|params| evaluate(&values(Some(params))).map(|n| big(&n))).collect()
     })
 }
 
 #[pymethods]
-impl Polynomial {
+impl PiecewisePolynomial {
+    /// The value at one binding of every parameter.
     #[pyo3(signature=(params=None, **named))]
-    fn __call__(&self, params: Option<Values>, named: Option<&Bound<'_, PyDict>>) -> PyResult<Int> {
-        self.0.evaluate(&bindings(params, named, None)?).map(|n| big(&n)).map_err(error)
+    fn __call__(
+        &self,
+        py: Python<'_>,
+        params: Option<Values>,
+        named: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Int> {
+        let fixed = bindings(params, named, Some(&self.parameters))?;
+        detached(py, || self.inner.evaluate(&fixed)).map(|n| big(&n))
     }
-    /// Evaluate a prepared symbolic result at many bindings in one call.
+
+    fn __repr__(&self) -> String {
+        let (names, pieces) = (self.parameters().join(", "), self.inner.pieces().count());
+        format!("PiecewisePolynomial([{names}], pieces={pieces})")
+    }
+
+    /// The parameter names in name order.
+    #[getter]
+    fn parameters(&self) -> Vec<String> {
+        self.parameters.iter().map(ToString::to_string).collect()
+    }
+
+    /// Evaluate many bindings in one call.
     fn evaluate_many(&self, py: Python<'_>, bindings: Vec<Values>) -> PyResult<Vec<Int>> {
-        evaluate_many(py, bindings, |params| self.0.evaluate(params))
+        evaluate_many(py, bindings, |params| self.inner.evaluate(params))
     }
-    #[pyo3(signature=(*, budget=COUNT_WORK))]
-    fn maximum(&self, py: Python<'_>, budget: usize) -> PyResult<Int> {
-        detached(py, || within(budget, || self.0.maximum())).map(|n| big(&n))
+
+    /// The greatest value over all bindings.
+    #[pyo3(signature=(*, budget=None))]
+    fn maximum(&self, py: Python<'_>, budget: Option<usize>) -> PyResult<Int> {
+        searching(py, || within(budget, || self.inner.maximum())).map(|n| big(&n))
     }
-    /// Parameter bindings where the sum exceeds the threshold.
-    #[pyo3(signature=(limit, *, budget=COUNT_WORK))]
-    fn above(&self, py: Python<'_>, limit: Int, budget: usize) -> PyResult<Set> {
-        detached(py, || within(budget, || self.0.above(&rs::Int::from(limit)))).map(Set)
+
+    /// The bindings where the sum exceeds the threshold.
+    #[pyo3(signature=(limit, *, budget=None))]
+    fn above(&self, py: Python<'_>, limit: Int, budget: Option<usize>) -> PyResult<Set> {
+        searching(py, || within(budget, || self.inner.above(&rs::Int::from(limit)))).map(Set)
     }
-    /// Each piece is a guard and rational terms. Each factor is floor((dot(coefficients, parameters) + constant) / divisor).
+
+    /// Each piece is a guard and rational terms. Each factor is
+    /// floor((dot(coefficients, parameters) + constant) / divisor).
     fn pieces(&self) -> Vec<(Set, Vec<Term>)> {
-        self.0.pieces().map(|(s, p)| (Set(s.clone()), p.terms().map(term).collect())).collect()
+        let pieces = self.inner.pieces();
+        pieces.map(|(s, p)| (Set(s.clone()), p.terms().map(term).collect())).collect()
     }
 }
 
+/// Symbolic lower and upper bounds of one coordinate. Call it at a binding.
 #[pyclass(frozen, module = "icosa")]
-struct Bounds(rs::AxisBounds);
+struct AxisBounds(rs::AxisBounds);
 
 #[pymethods]
-impl Bounds {
+impl AxisBounds {
+    /// The inclusive (lower, upper) bounds at one binding, or None without points.
     #[pyo3(signature=(params=None, *, name=None, **named))]
     fn __call__(
         &self,
+        py: Python<'_>,
         params: Option<Values>,
         name: Option<&str>,
         named: Option<&Bound<'_, PyDict>>,
@@ -436,20 +588,27 @@ impl Bounds {
             }
             None => names.first().copied().unwrap_or(rs::Name::ANONYMOUS),
         };
-        let bounds = self
-            .0
-            .evaluate(key, &bindings(params, named, Some(self.0.domain().parameters()))?)
-            .map_err(error)?;
-        Ok(bounds.map(|(low, high)| (low.as_ref().map(big), high.as_ref().map(big))))
+        let fixed = bindings(params, named, Some(self.0.domain().parameters()))?;
+        detached(py, || self.0.evaluate(key, &fixed)).map(|bounds| bounds.map(range))
     }
+
+    fn __repr__(&self) -> String {
+        format!("AxisBounds({:#})", self.0.domain())
+    }
+
+    /// The bindings with points.
     #[getter]
     fn domain(&self) -> Set {
         Set(self.0.domain().clone())
     }
+
+    /// The map to the least value, where one exists.
     #[getter]
     fn lower(&self) -> Relation {
         Relation(self.0.lower().graph().clone())
     }
+
+    /// The map to the greatest value, where one exists.
     #[getter]
     fn upper(&self) -> Relation {
         Relation(self.0.upper().graph().clone())
@@ -457,15 +616,45 @@ impl Bounds {
 }
 
 algebra!(
+    /// Pairs of integer points in named tuple spaces, with free integer parameters.
     Relation,
     PreparedRelation,
+    /// Target minus source for pairs within one space.
+    fn deltas(&self, py: Python<'_>) -> PyResult<Set> {
+        detached(py, || self.0.deltas()).map(Set)
+    },
+    /// Like `lex_min`, but drop sources without a least target.
+    fn first(&self, py: Python<'_>) -> PyResult<Self> {
+        detached(py, || self.0.first()).map(Self)
+    },
+    /// Like `lex_max`, but drop sources without a greatest target.
+    fn last(&self, py: Python<'_>) -> PyResult<Self> {
+        detached(py, || self.0.last()).map(Self)
+    },
+    /// Rename every source tuple and every target tuple.
+    fn relabel(&self, py: Python<'_>, source: &str, target: &str) -> PyResult<Self> {
+        detached(py, || self.0.relabel(name(source), name(target))).map(Self)
+    },
+    /// Keep the listed source and target coordinates in order.
+    fn keep_axes(&self, py: Python<'_>, source: Vec<usize>, target: Vec<usize>) -> PyResult<Self> {
+        detached(py, || self.0.keep_axes(&source, &target)).map(Self)
+    },
+    /// Pair the sources that share a target.
+    fn domain_product(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
+        detached(py, || self.0.domain_product(&other.0)).map(Self)
+    },
+    /// Pair the targets that share a source.
+    fn range_product(&self, py: Python<'_>, other: &Self) -> PyResult<Self> {
+        detached(py, || self.0.range_product(&other.0)).map(Self)
+    },
     /// Preview small finite inputs. Large or symbolic inputs show the constraints.
     fn _repr_html_(&self, py: Python<'_>) -> String {
         let diagram = |params: &rs::Values| icosa_plot::relation(&self.0, None, params, 24);
         py.detach(|| notebook::preview("Relation", &self.0, diagram))
     },
     /// Plot the pairs, optionally restricted to a domain.
-    #[pyo3(signature=(params=None, *, domain=None, sweep=None, limit=128))]
+    #[pyo3(signature=(params=None, *, domain=None, sweep=None, limit=128, **named))]
+    #[allow(clippy::too_many_arguments)]
     fn plot(
         &self,
         py: Python<'_>,
@@ -473,7 +662,11 @@ algebra!(
         domain: Option<&Set>,
         sweep: Option<plot::Sweep<'_>>,
         limit: usize,
+        named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<plot::Figure> {
+        let sets = domain.map(|domain| domain.0.parameters());
+        let known = declared(sets.into_iter().chain([self.0.parameters()]));
+        let params = bindings(params, named, Some(&known))?;
         plot::render(py, params, sweep, limit, |p| {
             icosa_plot::relation(&self.0, domain.map(|d| &d.0), p, limit)
         })
@@ -504,24 +697,29 @@ algebra!(
         let names = inputs.iter().map(|name| rs::Name::text(name)).collect::<Vec<_>>();
         detached(py, || self.0.fibers(&names)).map(Set)
     },
+    /// Inputs with infinitely many outputs.
     fn infinite_fibers(&self, py: Python<'_>) -> PyResult<Set> {
         detached(py, || self.0.infinite_fibers()).map(Set)
     },
+    /// Compose in traversal order: this relation, then `next`.
     fn then(&self, py: Python<'_>, next: &Self) -> PyResult<Self> {
         detached(py, || self.0.then(&next.0)).map(Self)
     },
-    /// Swap source and target, as in `reverse()`.
+    /// The same as `reverse()`.
     #[getter]
     #[pyo3(name = "T")]
     fn transpose(&self) -> Self {
         self.reverse()
     },
+    /// Swap source and target.
     fn reverse(&self) -> Self {
         Self(self.0.reverse())
     },
+    /// All sources.
     fn domain(&self, py: Python<'_>) -> PyResult<Set> {
         detached(py, || self.0.domain()).map(Set)
     },
+    /// All targets.
     fn range(&self, py: Python<'_>) -> PyResult<Set> {
         detached(py, || self.0.range()).map(Set)
     },
@@ -558,30 +756,38 @@ algebra!(
         })
         .map(Self)
     },
+    /// Keep the least target of each source. Raises Unbounded without one.
     fn lex_min(&self, py: Python<'_>) -> PyResult<Self> {
         detached(py, || self.0.lex_min()).map(|p| Self(p.into_graph()))
     },
+    /// Keep the greatest target of each source. Raises Unbounded without one.
     fn lex_max(&self, py: Python<'_>) -> PyResult<Self> {
         detached(py, || self.0.lex_max()).map(|p| Self(p.into_graph()))
     },
+    /// True if each source has at most one target.
     fn is_single_valued(&self, py: Python<'_>) -> PyResult<bool> {
         detached(py, || self.0.is_single_valued())
     },
+    /// True if each target has at most one source.
     fn is_injective(&self, py: Python<'_>) -> PyResult<bool> {
         detached(py, || self.0.is_injective())
     },
+    /// Compose the relation with itself `steps` times.
     fn power(&self, py: Python<'_>, steps: usize) -> PyResult<Self> {
         detached(py, || self.0.power(steps)).map(Self)
     },
+    /// Reach over one or more steps. Without a proof within `budget`, a superset.
     #[pyo3(signature=(*,budget=4096))]
     fn closure(&self, py: Python<'_>, budget: usize) -> PyResult<Closure> {
-        let paths = detached(py, || rs::Closure::compute(&self.0, budget))?;
+        let paths = searching(py, || rs::Closure::compute(&self.0, budget))?;
         Closure::wrap(py, paths)
     },
+    /// Pair each step count `[k]` with the wrapped pairs that `k` steps connect.
     #[pyo3(signature=(*,budget=4096))]
     fn powers(&self, py: Python<'_>, budget: usize) -> PyResult<Closure> {
-        Closure::wrap(py, detached(py, || self.0.powers(budget))?)
+        Closure::wrap(py, searching(py, || self.0.powers(budget))?)
     },
+    /// Enumerate the pairs at a fixed binding, up to `limit`.
     #[pyo3(signature=(params=None, *, limit=10_000, **named))]
     fn pairs(
         &self,
@@ -591,176 +797,84 @@ algebra!(
         named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Vec<(Point, Point)>> {
         let fixed = bindings(params, named, Some(self.0.parameters()))?;
-        detached(py, || self.0.pairs(&fixed, limit))
+        searching(py, || self.0.pairs(&fixed, limit))
             .map(|v| v.iter().map(|(a, b)| (point(a), point(b))).collect())
     }
 );
 
+/// Pairs that a relation connects over many steps.
 #[pyclass(frozen, get_all, module = "icosa")]
 struct Closure {
-    exact: bool,
+    /// Whether every pair of `relation` is a real path. Otherwise it is a superset.
+    is_exact: bool,
+    /// The connected pairs.
     relation: Py<Relation>,
+}
+
+#[pymethods]
+impl Closure {
+    fn __repr__(&self) -> String {
+        let exact = if self.is_exact { "True" } else { "False" };
+        format!("Closure(is_exact={exact}, {:#})", self.relation.get().0)
+    }
 }
 
 impl Closure {
     fn wrap(py: Python<'_>, paths: rs::Closure) -> PyResult<Self> {
-        let (relation, exact) = paths.into_parts();
-        Ok(Self { exact, relation: Py::new(py, Relation(relation))? })
+        let (relation, is_exact) = paths.into_parts();
+        Ok(Self { is_exact, relation: Py::new(py, Relation(relation))? })
     }
 }
 
-/// Limits, cancellation, counters and an optional worker pool for one operation.
-#[pyclass(frozen, module = "icosa")]
-struct Request {
-    inner: rs::Request,
-    context: Option<Py<Context>>,
-    report: Option<Box<OnceLock<Explanation>>>,
-}
-
-impl Request {
-    fn over(inner: rs::Request, explain: bool, context: Option<Py<Context>>) -> Self {
-        Self { inner, context, report: explain.then(Box::default) }
-    }
-}
-
-#[pymethods]
-impl Request {
-    #[new]
-    #[pyo3(signature=(*, limit=None, timeout_ms=None, workspace_limit=None, explain=false, context=None))]
-    fn new(
-        limit: Option<usize>,
-        timeout_ms: Option<u64>,
-        workspace_limit: Option<usize>,
-        explain: bool,
-        context: Option<Py<Context>>,
-    ) -> PyResult<Self> {
-        use std::time::{Duration, Instant};
-        let deadline = timeout_ms
-            .map(|ms| {
-                Instant::now()
-                    .checked_add(Duration::from_millis(ms))
-                    .ok_or_else(|| PyValueError::new_err("timeout too large"))
-            })
-            .transpose()?;
-        let inner = rs::Request::new(limit, deadline).with_workspace_limit(workspace_limit);
-        Ok(Self::over(inner, explain, context))
-    }
-    /// Evidence of the last search in the operation, including failed attempts.
-    #[getter]
-    fn explanation<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let report = self.report.as_ref().and_then(|slot| slot.get());
-        report.map(|report| evidence(py, report)).transpose()
-    }
-    /// Call `operation()` once and return its result.
-    ///
-    /// Every algebra and scheduling call inside shares this request, including
-    /// operators. With a context the operation runs on a thread of its pool,
-    /// otherwise on this thread. `rank` and `Case.solve` start their own
-    /// requests, so call them outside.
-    /// An exception raised by the operation propagates unchanged. A normal
-    /// return after cancellation, the deadline or an exhausted limit raises
-    /// the request's error. Threads started by the operation and deferred
-    /// work such as generators run outside the request.
-    fn run(&self, py: Python<'_>, operation: Py<PyAny>) -> PyResult<Option<Py<PyAny>>> {
-        let mut returned = None;
-        let mut enter = || {
-            let call = || {
-                returned = Some(Python::attach(|py| operation.call0(py)));
-                Ok(())
-            };
-            let Some(slot) = &self.report else { return self.inner.run(call) };
-            let (finished, mut report) = Explanation::run(&self.inner, call);
-            // An exception passes through the engine as a value.
-            if let Some(Err(exception)) = &returned
-                && let Some((name, detail)) = failure(exception)
-            {
-                report.outcome = name;
-                report.detail = Some(detail);
-            }
-            if report.solver.is_some() {
-                let _ = slot.set(report);
-            }
-            finished
-        };
-        let finished = py.detach(|| match &self.context {
-            Some(context) => context.get().0.run(enter),
-            None => enter(),
-        });
-        let value = returned.transpose()?;
-        finished.map_err(error)?;
-        Ok(value)
-    }
-    fn cancel(&self) {
-        self.inner.cancel();
-    }
-    #[getter]
-    fn workspace_limit(&self) -> Option<usize> {
-        self.inner.workspace_limit()
-    }
-    #[getter]
-    fn peak_workspace_bytes(&self) -> usize {
-        self.inner.peak_workspace_bytes()
-    }
-    #[getter]
-    fn stats(&self) -> BTreeMap<&'static str, usize> {
-        let mut stats = BTreeMap::from([("total", self.inner.total())]);
-        stats.extend(self.inner.counts());
-        stats
-    }
-}
-
-/// A reusable worker pool. Pass it to a `Request`.
-#[pyclass(frozen, module = "icosa")]
-struct Context(rs::Context);
-
-#[pymethods]
-impl Context {
-    #[new]
-    fn new(py: Python<'_>, workers: usize) -> PyResult<Self> {
-        detached(py, || rs::Context::new(workers)).map(Self)
-    }
-
-    #[getter]
-    fn workers(&self) -> usize {
-        self.0.workers()
-    }
-}
-
-/// Release the interpreter lock during `operation` and raise its failure in Python.
-/// The operation charges the request that is active on this thread.
-fn detached<T: Send>(
-    py: Python<'_>,
-    operation: impl FnOnce() -> rs::Result<T> + Send,
-) -> PyResult<T> {
-    py.detach(operation).map_err(error)
-}
-
+/// Exact integer sets and relations, and checked schedules over them.
 #[pymodule]
 mod icosa {
+    use pyo3::{exceptions::PyBaseException, prelude::*, types::PyType};
+
     #[pymodule_export]
     use super::{
-        Bounds, Closure, Context, Polynomial, PreparedRelation, PreparedSet, RationalSet, Relation,
-        Request, Set,
+        AxisBounds, Closure, PiecewisePolynomial, PreparedRelation, PreparedSet, RationalSet,
+        Relation, Set,
         analysis::{
             Demand, DemandResult, Scope,
-            storage::{Donation, OrderWitness, Reuse, StorageAnalysis, StorageCheck, Times},
+            storage::{Donation, Reuse, StorageAnalysis, StorageCheck, Times},
         },
         builder::{Builder, Expr, Predicate, Space, Tuples, indices, param, params, spaces, var},
         diagnostics::{
-            BudgetExceeded, Cancelled, Conflict, Cycle, CycleAnalysis, Deadline, DependenceWitness,
-            Exhausted, MemoryBudgetExceeded, Stalled, Unbounded, Violation,
+            Cancelled, Conflict, Cycle, CycleAnalysis, Deadline, DependenceWitness, Error,
+            Exhausted, Limit, MemoryBudget, OrderWitness, Stalled, Unbounded, Violation,
         },
-        inspection::Vertex,
+        inspection::ParametricVertex,
         plot::{Figure, curve, plot, tradeoffs},
         quasi::{QuasiFold, QuasiPolynomial},
-        scheduling::loops::LoopNodeView,
+        request::{Context, Request},
+        scheduling::loops::LoopNode,
         scheduling::{
             Problem, Rule,
             access::{Accesses, Dependences},
+            bound::BoundSchedule,
             rank,
             result::rewrite::{Rewrite, ScheduleGroup},
-            result::{CheckedPlan, Edit, MemoryPlan, Observation, Schedule},
+            result::{Band, CheckedPlan, Edit, MemoryPlan, Observation, Schedule},
             solver::{Case, Goals, Solver},
         },
     };
+
+    /// Values never change, so a copy of one is the value itself.
+    #[pymodule_init]
+    fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        let py = module.py();
+        module.add("__version__", env!("CARGO_PKG_VERSION"))?;
+        let same = py.eval(c"lambda value, memo=None: value", None, None)?;
+        let request = py.get_type::<Request>();
+        for item in module.dict().values() {
+            let Ok(class) = item.cast::<PyType>() else { continue };
+            if class.is_subclass_of::<PyBaseException>()? || class.is(&request) {
+                continue;
+            }
+            class.setattr("__copy__", &same)?;
+            class.setattr("__deepcopy__", &same)?;
+        }
+        Ok(())
+    }
 }

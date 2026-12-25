@@ -71,7 +71,7 @@ def _(control, ic):
     )
     result = _problem.solve(solver)
     _problem.check(result)
-    times = {tuple(p): t for (_, p), (_, t) in result.schedule_map.pairs()}
+    times = {tuple(p): t for (_, p), (_, t) in result.map().pairs()}
     assert len(times) == 9
     for _i in range(3):
         for _j in range(3):
@@ -96,7 +96,7 @@ def _(mo, solver, times):
     nonnegative within the band. Feautrier favours resolving more dependences
     early. A coordinate *carries* an edge when it first separates its endpoints.
 
-    From `problem.solve("{solver}").schedule_map`, compare these three timestamps.
+    From `problem.solve("{solver}").map()`, compare these three timestamps.
 
     | Origin A[0,0] | Right A[0,1] | Down A[1,0] |
     |---|---|---|

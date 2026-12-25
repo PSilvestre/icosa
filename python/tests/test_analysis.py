@@ -1,8 +1,8 @@
 import unittest
 
 from icosa import (
-    BudgetExceeded,
     Demand,
+    Limit,
     Relation,
     Request,
     Reuse,
@@ -38,7 +38,7 @@ class DemandTests(unittest.TestCase):
         exact = graph.solve(seeds)
         self.assertTrue(exact.is_exact)
         self.assertTrue(exact.points <= answer.points)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(lambda: graph.solve(seeds))
 
     def test_boxing_preserves_axes_and_validation_restores_missing_sources(self):

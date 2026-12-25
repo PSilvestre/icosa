@@ -1,9 +1,12 @@
 //! Scope and demand use the same Rust graph across repeated queries.
 pub(super) mod storage;
 
-use crate::{Relation, Set, Values, detached, plot};
+use crate::{
+    Relation, Set, Values, bindings, declared, plot,
+    request::{detached, searching},
+};
 use engine as rs;
-use pyo3::{exceptions::PyValueError, prelude::*, sync::PyOnceLock};
+use pyo3::{exceptions::PyValueError, prelude::*, sync::PyOnceLock, types::PyDict};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -42,6 +45,10 @@ pub(super) struct Scope(rs::Scope, Spaces);
 
 #[pymethods]
 impl Scope {
+    fn __repr__(&self) -> String {
+        format!("Scope(spaces={})", self.1.len())
+    }
+
     #[new]
     fn new(py: Python<'_>, domain: &Set) -> PyResult<Self> {
         detached(py, || Ok(Self(rs::Scope::new(&domain.0)?, domain.0.spaces().cloned().collect())))
@@ -70,6 +77,10 @@ pub(super) struct Demand(rs::Demand, Spaces);
 
 #[pymethods]
 impl Demand {
+    fn __repr__(&self) -> String {
+        format!("Demand(spaces={})", self.1.len())
+    }
+
     #[new]
     fn new(py: Python<'_>, domain: Domain, reads: &Relation) -> PyResult<Self> {
         detached(py, || match domain {
@@ -87,7 +98,7 @@ impl Demand {
     /// Follow reads from seeds. A cycle that exhausts its local budget keeps its entire domain.
     #[pyo3(signature=(seeds, *, budget=65_536))]
     fn solve(&self, py: Python<'_>, seeds: &Set, budget: usize) -> PyResult<DemandResult> {
-        detached(py, || self.0.solve(&seeds.0, budget))
+        searching(py, || self.0.solve(&seeds.0, budget))
             .map(|result| DemandResult(result, self.1.clone(), PyOnceLock::new()))
     }
 }
@@ -99,7 +110,7 @@ pub(super) struct DemandResult(pub(super) rs::DemandResult, Spaces, PyOnceLock<P
 #[pymethods]
 impl DemandResult {
     /// Plot demanded points and precision, optionally over the original domain.
-    #[pyo3(signature=(params=None, *, domain=None, sweep=None, limit=128))]
+    #[pyo3(signature=(params=None, *, domain=None, sweep=None, limit=128, **named))]
     fn plot(
         &self,
         py: Python<'_>,
@@ -107,18 +118,27 @@ impl DemandResult {
         domain: Option<&Set>,
         sweep: Option<plot::Sweep<'_>>,
         limit: usize,
+        named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<plot::Figure> {
+        let known = declared(
+            std::iter::once(self.0.points())
+                .chain(domain.map(|d| &d.0))
+                .map(|set| set.parameters()),
+        );
+        let params = bindings(params, named, Some(&known))?;
         plot::render(py, params, sweep, limit, |p| {
             icosa_plot::demand(&self.0, domain.map(|d| &d.0), p, limit)
         })
     }
 
+    /// The required points and any conservative extras.
     #[getter]
     fn points(&self, py: Python<'_>) -> PyResult<Py<Set>> {
         let set = self.2.get_or_try_init(py, || Py::new(py, Set(self.0.points().clone())))?;
         Ok(set.clone_ref(py))
     }
 
+    /// Whether every point is required.
     #[getter]
     fn is_exact(&self) -> bool {
         self.0.is_exact()

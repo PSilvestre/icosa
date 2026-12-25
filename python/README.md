@@ -81,6 +81,11 @@ of all eight iterations. Each distinct target counts once.
 
 The installed package includes [type signatures](icosa.pyi) for editor completion.
 
+Values never change. A copy is the value itself. `Set`, `Relation`,
+`RationalSet`, `Space`, `Rule`, `Problem`, `Schedule` and `Case` can be
+pickled. `Error` is the base class of every exception that means "no result",
+such as `Limit`, `Stalled` and `Violation`. Invalid input raises `ValueError`.
+
 ## Schedule a domain
 
 ```python
@@ -107,15 +112,17 @@ so you can reuse it after other solves.
 
 | Result | Meaning |
 |---|---|
-| `schedule_map` | One serial execution as a map from instances to unique times |
+| `map()` | One serial execution as a map from instances to unique times |
 | `order()` | All ordered pairs. Instances that may run in any order do not occur |
-| `bands` | First level of each band and a parallel flag per level |
-| `parallel` | The parallel flags alone |
+| `bands()` | Each `Band` with its path, levels and proved flags |
+| `is_parallel(level)` | Whether the level carries no required pair |
+| `carried_dependence(level)` | One pair that keeps the level serial, or `None` |
+| `problem` | The problem with its `domain` and `rules` |
 | `loops()`, `rust()` | [Pseudocode and source](#lowering) |
 | `times` | The order alone, for [storage proofs](#check-storage-under-an-external-schedule) |
-| `json()` | A file for `Schedule.parse`, which checks every rule again |
+| `to_json()` | A file for `Schedule.from_json`, which checks every rule again |
 
-`bands` and `parallel` are `None` for shared clocks and split schedules.
+A shared clock has no bands.
 `guarantees(pairs)` checks strict order for every parameter value and
 rejects pairs outside the domain.
 
@@ -145,8 +152,7 @@ contains a point and bindings. A relation sample contains both endpoints
 and bindings. Unused parameters may be absent. Empty inputs return
 `None`. Sampling needs no finite bound.
 A `Violation` gives the required `rule`, `before`, `after` and `parameters`.
-Its `unordered` flag distinguishes a missing comparison from a reversal
-or self-edge.
+Its `reason` is `"missing_clock"`, `"reversed"` or `"unordered"`.
 
 ### Edit a schedule
 
@@ -161,14 +167,18 @@ problem = Problem.parse("domain={A[i]:0<=i<8;B[i]:0<=i<8}\nread={A[i]->B[i]}")
 halves = [Set("{ A[i] : 0<=i<8 }"), Set("{ B[i] : 0<=i<8 }")]
 split = problem.solve().edit([Edit.split(halves)])
 tiled = split.edit([Edit.tile([4], path=split.path("B"))])
-assert tiled.schedule_map != split.schedule_map
+assert tiled.map() != split.map()
 ```
 
 `split` runs its filters in order, or in any order with `unordered=True`.
 `tile`, `interchange` and `strip` change the levels. `mark` names them.
 `edit` checks the final schedule once against the original rules.
-`Schedule.from_map(problem, schedule_map)` checks a map from elsewhere, and
+`Schedule.from_map(problem, map)` checks a map from elsewhere, and
 you can edit the result.
+
+`Bound(schedule, effects)` keeps the access facts of the instances through
+every edit. Only a `Bound` schedule can repeat reads with `expand` or insert
+instances with `extend`. `bound.schedule` gives the schedule back.
 
 ## Change objectives between solves
 
@@ -184,7 +194,7 @@ import json
 from pathlib import Path
 import icosa
 
-source = Path("tests/data/objectives/fusion.json").read_text()
+source = Path("planning/tests/data/objectives/fusion.json").read_text()
 report = json.loads(icosa.rank(source))
 if report["winner"] is not None:
     spec = json.loads(source)["problem"]
@@ -209,7 +219,7 @@ early = Relation("{ A[0]->B[0] }")
 late = Relation("{ A[3]->B[0] }")
 first = problem.solve(Solver.pluto(goals=Goals().near(early)))
 last = problem.solve(Solver.pluto(goals=Goals().near(late)))
-assert first.schedule_map != last.schedule_map
+assert first.map() != last.map()
 
 goals = Goals().near(early).align(late).tier({"align": 2, "near": 1}).tie_break(["B", "A"])
 result = problem.solve(Solver.pluto(goals=goals))
@@ -252,7 +262,7 @@ A, C = spaces("A", "C")
 domain = (A[i] | C[i]).where(0 <= i, i < N)
 edge = A[i].to(C[i])
 result = Problem(domain, edge).solve()
-assert result.schedule_map.domain() == domain
+assert result.map().domain() == domain
 ```
 
 `A[i]` describes a tuple. Call `.where(...)` to form a set, or
@@ -323,7 +333,7 @@ from icosa import Problem, Relation, Rule, Set
 domain = Set("[N] -> { A[i] : 0 <= i < N; C[i] : 0 <= i < N }")
 edge = Relation("{ A[i] -> C[i] }")
 problem = Problem(domain, [Rule.before("data", edge), Rule.near("reuse", edge)])
-times = problem.solve().schedule_map
+times = problem.solve().map()
 assert times.domain() == domain and times.is_injective()
 ```
 
@@ -363,7 +373,7 @@ execute in order. `plan.guarantees` checks just this assignment.
 Each nonempty preference declared on the problem has a maximum gap in
 occupied steps and a witnessing `pair`. Preferences in `Goals` leave
 these observations unchanged. The `limit` caps instances and total rule
-pairs separately. Either bound raises `BudgetExceeded`.
+pairs separately. Either bound raises `Limit`.
 
 ## Diagnose an unsuccessful solve
 
@@ -387,7 +397,7 @@ witness gives a required pair and its parameter values. `conflict.clocks`
 holds the clock that each witness rejects as `(coefficients, ordered_offsets)`.
 It is empty for a cycle.
 Both queries return an inclusion-minimal set of conflicting rules or
-`None`. A limit raises `BudgetExceeded` with the exhausted `resource`.
+`None`. A limit raises `Limit` with the exhausted `resource`.
 A stalled affine solve alone proves neither conflict.
 
 ### Find parameters that cause a cycle
@@ -413,7 +423,7 @@ this by checking a ranking against every required dependency.
 
 The `budget` (default 65,536) covers the whole analysis. Reaching it
 returns `"inconclusive"`. An enclosing `Request` also charges this work
-and raises `BudgetExceeded` if its limit runs out first or at the same time.
+and raises `Limit` if its limit runs out first or at the same time.
 
 ### Explain one search
 
@@ -433,19 +443,22 @@ assert request.explanation["solver"] == "pluto"
 `explain` runs a fresh search and also reports stalled and limited
 outcomes. To observe an existing call, run it in `Request(explain=True)` and
 read `request.explanation` afterwards, including after catching `Stalled`
-or `BudgetExceeded`. It describes the last solve in the call and
+or `Limit`. It describes the last solve in the call and
 stays `None` if no solver ran.
 
 Each attempt records a strategy, the work spent and the peak workspace so
 far. Its remaining links identify strict rules still under consideration.
-The `carried` entries are pairs that make a level serial. Reading `bands`
-or `parallel` finds them, so read one of these inside `run` to include them.
+The `carried` entries are pairs that make a level serial. `is_parallel(level)`
+records them, so call it inside `run` to include them.
+
+`problem.explain(solver, request=Request(limit=...))` solves once and returns
+the evidence, also when the solve fails or a limit stops it.
 
 ## Choose a solver
 
 Pass a name, or a `Solver` with options. `"pluto"` is the default.
 `"feautrier"` carries whole dependence pieces first. `"auto"` tries
-Feautrier only after a Pluto stall. `"shared"` gives all statements one
+Feautrier when Pluto stalls or meets a limit of its own. `"shared"` gives all statements one
 slope. The [solver names](../docs/scheduling.md#solver-names) match the CLI.
 
 ```python
@@ -465,10 +478,9 @@ defaults to 100,000. A zero budget is an explicit bound. A
 domain symbolic. See the
 [row objectives and model limits](../docs/design.md#pluto-style-bands).
 `Solver.shared` selects candidate slopes and bounds the offset of each
-statement. For sparse changes to its default costs, use
-`Goals().weigh("reuse", 0, 3)`. The numbers are the priority and the weight.
-Lower priorities win. Unlisted rules retain their defaults. A goal cannot
-combine `weigh` with explicit tiers.
+statement. `Solver.shared(weights=[("reuse", 0, 3)])` changes its default
+costs. The numbers are the priority and the weight. Lower priorities win.
+Unlisted rules retain their defaults. Goals with tiers exclude weights.
 
 ## Save a solve
 
@@ -481,8 +493,8 @@ from icosa import Case, Goals, Problem, Solver
 problem = Problem.parse("domain={ A[]; B[] }")
 solver = Solver.pluto(goals=Goals().tie_break(["B", "A"]))
 case = Case(problem, solver, limit=10_000)
-saved = Case.parse(case.json())
-assert saved.solve().schedule_map == case.solve().schedule_map
+saved = Case.from_json(case.to_json())
+assert saved.solve().map() == case.solve().map()
 
 request = saved.request(explain=True)
 request.run(lambda: saved.problem.solve(saved.solver))
@@ -586,16 +598,22 @@ tiles. Try [the filter example](../course/30_recomputation.py).
 
 `infinite_fibers()` finds inputs with infinitely many outputs.
 `moment([0, 1])` sums coordinate products. `sum(0, params)` sums one
-coordinate at a fixed binding. Counts, sums and hulls use a default budget
-of 1,048,576 work units. `above(limit)` returns a parameter set for supported
+coordinate at a fixed binding. Counts and sums have no limit unless you pass
+`budget`. `above(limit)` returns a parameter set for supported
 linear and floor expressions.
 
-Bounds are inclusive. An absent fiber returns `None`. An unbounded endpoint is `None` inside a pair. Pass `name="A"` when more than one tuple is present. `BudgetExceeded` means a query was inconclusive. For reachability, check `closure.exact` before treating membership in `closure.relation` as proof of a path.
+Bounds are inclusive. An absent fiber returns `None`. An unbounded endpoint is `None` inside a pair. Pass `name="A"` when more than one tuple is present. `Limit` means a query was inconclusive. For reachability, check `closure.is_exact` before treating membership in `closure.relation` as proof of a path.
 
 Use `s.integer_hull()` on a set or relation to fill integer holes inside its closed convex hull. Each tuple space has a separate hull. Parameters participate as coordinates, so restrict them first to convexify a single fiber. For example, `Set("{ A[0]; A[2] }").integer_hull()` includes `A[1]`.
 
-Advanced flow queries, loop transformations and the matrix and
-polyhedron APIs remain Rust-only.
+These parts have no Python form:
+
+| Rust | Reason |
+|---|---|
+| Matrices and polyhedra | Building blocks of the solvers |
+| Objectives and retention as objects | [`rank`](../docs/objectives.md) takes and returns JSON |
+| Reductions and conditional validity | They annotate Rust compiler passes |
+| ISL adapter | It links ISL into a Rust or C program |
 
 ## Batch queries
 
@@ -708,7 +726,7 @@ assert 0 < request.stats["total"] <= 100_000
 optional. The timeout starts at construction. Keep a reference to call
 `request.cancel()` from another thread or inspect `request.stats` after
 success or failure. Each request is single-use.
-`Cancelled`, `Deadline` and `BudgetExceeded` are separate exceptions.
+`Cancelled`, `Deadline` and `Limit` are separate exceptions.
 
 A `Context` is a pool of workers. With one, `run` calls the function on the
 pool. Use `Context(1)` to run serially, or omit it for the calling thread and
@@ -747,15 +765,16 @@ Call `Case.solve` and `rank` outside `run` because each starts its own request.
 - The request follows the thread that calls the function. Threads started
   by the function and generators consumed after `run` returns are outside it.
 
-Long-running set and relation queries release the GIL so another thread can call
-`request.cancel()`. Python delivers `KeyboardInterrupt` only between
-operations. Set `timeout_ms` to stop a single long one. Under a request,
-witness searches run serially so that work counts stay deterministic.
+Long calls release the GIL, so another thread can call `request.cancel()`.
+Ctrl-C stops a long call on the main thread and raises `KeyboardInterrupt`.
+Inside `Request.run` it does so only if the request has a `Context`. Without
+one, it waits for the end of the current call. Under a request, witness
+searches run serially so that work counts stay deterministic.
 
 `Request(workspace_limit=64 << 20)` allows 64 MiB of
 [dense solver workspace](../docs/configuration.md#solver-workspace).
 Read `request.peak_workspace_bytes` after the call. On a workspace limit,
-`BudgetExceeded` reports `requested_bytes` and `available_bytes`.
+`Limit` reports `requested_bytes` and `available_bytes`.
 
 ## Schedule goals
 
@@ -765,13 +784,14 @@ from icosa import Goals, Problem, Solver
 problem = Problem.parse("domain={A[i]:0<=i<4;C[i]:0<=i<4}\ndata={A[i]->C[i]}")
 goals = Goals().parallel({"data": 1}).tie_break(["A", "C"])
 result = problem.solve(Solver.pluto(goals=goals, fusion="auto"))
-starts, parallel = result.bands
+for band in result.bands():
+    print(band.levels, band.permutable, band.coincident)
 ```
 
 The parallel tier favors zero distance on the required data rule.
 The dependence remains mandatory. Use `lifetime` with a required release
 rule to minimize the worst gap to that release.
-The returned flags check all required edges tied at the start of each level.
+`coincident` has one flag per level: no required pair advances there first.
 Fusion accepts `"auto"`, `"joint"` and `"separate"`.
 
 ## Finite memory plans
@@ -830,9 +850,9 @@ assert out.capacities == [128]
 ```
 
 Both search and measurement enforce `budget_bytes` on the sum of slot capacities.
-`MemoryBudgetExceeded` reports the smallest `reserved` size tried and the
+`MemoryBudget` reports the smallest `reserved` size tried and the
 requested `budget` in bytes. The search
-is heuristic. `BudgetExceeded` still signals a work or enumeration limit.
+is heuristic. `Limit` still signals a work or enumeration limit.
 See the [model assumptions](../docs/memory.md#finite-memory-plans).
 
 ## Lowering

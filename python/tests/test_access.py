@@ -21,10 +21,10 @@ class AccessAnalysis(unittest.TestCase):
         marked = result.edit([Edit.mark("ranges")])
         facts.check(marked)
         self.assertEqual(accesses.analyze(domain, marked.times).must, facts.must)
-        self.assertEqual(result.schedule_map, marked.schedule_map)
+        self.assertEqual(result.map(), marked.map())
         values = [3, 1, 8, 2, 5, 7, 9, 4]
         table = {}
-        pairs = marked.schedule_map.pairs({"N": len(values)})
+        pairs = marked.map().pairs({"N": len(values)})
         for (_, (i, j)), (_, stamp) in sorted(pairs, key=lambda pair: pair[1][1]):
             self.assertEqual(stamp[0], j - i)
             table[i, j] = values[i] if i == j else max(table[i + 1, j], table[i, j - 1])
@@ -39,8 +39,7 @@ class AccessAnalysis(unittest.TestCase):
         changed = solved.edit([split])
         self.assertFalse(changed.guarantees(Relation("{S[0] -> S[1]}")))
         self.assertTrue(changed.order().is_empty())
-        self.assertEqual(len(changed.schedule_map.pairs()), 2)
-        self.assertIsNone(changed.bands)
+        self.assertEqual(len(changed.map().pairs()), 2)
 
     def test_edits_act_on_the_path_of_a_statement(self):
         domain = Set("{ A[i] : 0 <= i < 6; B[i] : 0 <= i < 6 }")

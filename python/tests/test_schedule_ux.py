@@ -1,8 +1,8 @@
 import unittest
 
 from icosa import (
-    BudgetExceeded,
     Goals,
+    Limit,
     Problem,
     Relation,
     Request,
@@ -21,16 +21,16 @@ class ScheduleInterface(unittest.TestCase):
         problem = Problem(domain=domain, dependencies=forward)
         solved = problem.solve()
         problem.check(solved)
-        problem.check(solved.schedule_map)
+        problem.check(solved.map())
         reverse = Problem(domain, rules=[Rule.before("back", forward.reverse())])
-        for schedule in (solved, solved.schedule_map):
+        for schedule in (solved, solved.map()):
             with self.assertRaises(Violation) as violation:
                 reverse.check(schedule)
             self.assertEqual(violation.exception.rule, "back")
-            self.assertFalse(violation.exception.unordered)
+            self.assertEqual(violation.exception.reason, "reversed")
         with self.assertRaises(Violation) as missing:
             reverse.check_order(forward - forward)
-        self.assertTrue(missing.exception.unordered)
+        self.assertEqual(missing.exception.reason, "unordered")
         with self.assertRaises(ValueError):
             problem.check(Relation("{ A[0] -> [0] }"))
         with self.assertRaises(TypeError):
@@ -45,7 +45,7 @@ class ScheduleInterface(unittest.TestCase):
         problem.check(parity)
         schedule = Schedule.from_map(problem, parity)
         self.assertEqual(schedule.instantiate().steps[0], [("A", [0]), ("A", [2])])
-        self.assertEqual(Schedule.parse(schedule.json()).schedule_map, schedule.schedule_map)
+        self.assertEqual(Schedule.from_json(schedule.to_json()).map(), schedule.map())
         for lower in (schedule.loops, schedule.rust):
             with self.assertRaises(NotImplementedError):
                 lower()
@@ -55,7 +55,11 @@ class ScheduleInterface(unittest.TestCase):
             "domain=[N]->{A[i]:0<=i<N}\nnext={A[i]->A[i+1]}"
         )
         solved = problem.solve()
-        self.assertEqual(solved.parallel, solved.bands[1])
+        (band,) = solved.bands()
+        self.assertEqual((band.path, band.levels), ([], range(1)))
+        self.assertEqual(band.coincident, [solved.is_parallel(0)])
+        witness = solved.carried_dependence(0)
+        self.assertEqual((witness.rule, witness.before[0], witness.after[0]), ("next", "A", "A"))
         self.assertEqual(repr(solved), "Schedule(spaces=1, levels=1)")
         symbolic = solved.loops()
         self.assertIn("$N", symbolic)
@@ -63,16 +67,19 @@ class ScheduleInterface(unittest.TestCase):
         self.assertIn("emit A[", symbolic)
         self.assertNotIn("$N", solved.loops(known={"N": 4}))
         self.assertIn("emit", solved._repr_html_())
-        self.assertIsNone(problem.solve("shared").parallel)
+        self.assertEqual([band.coincident for band in problem.solve("shared").bands()], [[False]])
         with self.assertRaises(ValueError):
             solved.loops(split="invalid")
 
     def test_explanation_and_cycle_are_independent(self):
         problem = Problem.parse("domain={A[i]:0<=i<4}\nprev={A[i]->A[i-1]}")
         probe = Request(explain=True)
-        probe.run(lambda: problem.solve().bands)
+        probe.run(lambda: problem.solve().is_parallel(0))
         self.assertEqual(problem.explain(), probe.explanation)
-        self.assertEqual(Request().run(problem.explain), probe.explanation)
+        self.assertEqual(problem.explain(request=Request()), probe.explanation)
+        self.assertEqual(problem.explain(request=Request(limit=0))["outcome"], "limit")
+        with self.assertRaises(ValueError):
+            Request().run(problem.explain)
         self.assertEqual(problem.explain("shared")["outcome"], "exhausted")
         self.assertEqual(problem.analyze_cycle().kind, "acyclic")
         with self.assertRaises(ValueError):
@@ -91,5 +98,5 @@ class ScheduleInterface(unittest.TestCase):
         self.assertEqual(unknown.kind, "inconclusive")
         with self.assertRaisesRegex(TypeError, "kind"):
             bool(unknown)
-        with self.assertRaises(BudgetExceeded):
+        with self.assertRaises(Limit):
             Request(limit=0).run(cycle.analyze_cycle)

@@ -104,7 +104,7 @@ clock = ic.Relation("{ D[i]->[i,0]; R[i]->[i,1] }").restrict(domain)
 root = ic.Schedule.from_map(p, clock)
 s = root.edit([ic.Edit.split(photos, unordered=unordered)])
 p.check_order(s.order())
-p.check(s.schedule_map)
+p.check(s.map())
 print(len(s.order().pairs()), "guaranteed pairs")
 show_tree(s)
 ```
@@ -220,8 +220,8 @@ t = s.rewrite([ic.Rewrite.split_band([],0,1),ic.Rewrite.tile_band([],1,[2])])
 m = t.rewrite([ic.Rewrite.merge_bands([],0)])
 for schedule in (t,m):
     p.check(schedule)
-    print([(a,b) for a,b,_,_ in schedule.groups()[0].bands])
-print("Same times", t.schedule_map == m.schedule_map)
+    print([band.levels for band in schedule.bands()])
+print("Same times", t.map() == m.map())
 ```
 
 ### Did merging undo tiling?
@@ -246,26 +246,26 @@ No. Each of the two X copies inherits an edge to each of the three Y copies. Thi
 
 ## 75 · Follow an inserted store through a later edit
 
-Add a private store, then mark the resulting tree. Inspect the mark and check that the schedule still carries its effects.
+Add a private store, then mark the resulting tree. Inspect the mark and the effects that the edit keeps.
 
 ```python
 work = ic.Set("{A[]}")
 base = ic.Schedule.from_map(ic.Problem(work,[]),ic.Relation("{A[]->[0]}"))
-bound = base.bind_effects(ic.Accesses().analyze(work,base.times))
+bound = ic.Bound(base, ic.Accesses().analyze(work,base.times))
 clock = ic.Relation("{A[]->[0]; S[]->[1]}")
 p = ic.Problem(clock.domain(),ic.Relation("{A[]->S[]}"))
 s = ic.Schedule.from_map(p,clock)
 a = ic.Accesses(must_writes=ic.Relation("{S[]->T[]}"))
 facts = a.analyze(clock.domain(),s.times)
-add = ic.Rewrite.extend(s,ic.Relation("{[]->S[]}"),0,facts)
-marked = bound.rewrite([add]).edit([ic.Edit.mark("status")])
-p.check(marked)
-print(marked.has_effects, marked.groups()[0].marks)
-show_tree(marked)
+added = bound.extend(s,ic.Relation("{[]->S[]}"),0,facts)
+marked = added.edit([ic.Edit.mark("status")])
+p.check(marked.schedule)
+print(marked.effects, marked.schedule.groups()[0].marks)
+show_tree(marked.schedule)
 ```
 
-### Can a viewer recover the tree by saving the schedule as JSON?
+### Does a saved schedule keep its effects?
 
-Bound effects cannot be serialized that way. Inspect the groups, time map and guaranteed pairs directly. A mark supplies a name for later passes and leaves the checked write in place.
+No. `to_json` saves the schedule alone. Analyze the accesses again after loading it, then bind the facts. A mark supplies a name for later passes and leaves the checked write in place.
 
 For example, first split one load into two reads and then add a status store. The intermediate domain contains the two reads and every unchanged operation. The final domain also contains the store. Icosa’s Rust ISL adapter checks nested changes with `import_staged`. It needs the intermediate schedule and its effects because a final list of timestamps cannot explain which operations were copied and which were inserted.

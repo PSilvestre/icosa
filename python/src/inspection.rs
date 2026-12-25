@@ -1,5 +1,5 @@
 //! Immutable snapshots of spaces, constraints and rational coordinates.
-use crate::{Int, Set, Values, big, bindings, detached};
+use crate::{Int, Set, Values, big, bindings, request::detached};
 use engine as rs;
 use pyo3::{
     IntoPyObjectExt,
@@ -110,11 +110,17 @@ pub(crate) fn fraction(py: Python<'_>, q: &rs::Rational) -> PyResult<Py<PyAny>> 
         .map(Bound::unbind)
 }
 
+/// A vertex of a rational relaxation, as a function of the parameters.
 #[pyclass(frozen, module = "icosa")]
-pub(crate) struct Vertex(pub(crate) rs::ParametricVertex);
+pub(crate) struct ParametricVertex(pub(crate) rs::ParametricVertex);
 
 #[pymethods]
-impl Vertex {
+impl ParametricVertex {
+    fn __repr__(&self) -> String {
+        format!("ParametricVertex(domain={:#})", self.0.domain)
+    }
+
+    /// The signature of the tuple space.
     #[getter]
     fn space(&self, py: Python<'_>) -> PyResult<Tuple> {
         let domain = self.0.domain.spaces().next().expect("vertex domain");
@@ -122,10 +128,12 @@ impl Vertex {
             rs::Space::tuple(domain.name(), self.0.coordinates().0.len()).expect("original arity");
         signature(py, &space)
     }
+    /// The bindings where the vertex exists.
     #[getter]
     fn domain(&self) -> Set {
         Set(self.0.domain.clone())
     }
+    /// Each coordinate times the denominator, as (constant, parameter terms).
     #[getter]
     fn numerators(&self, py: Python<'_>) -> PyResult<Tuple> {
         tuple(
@@ -138,10 +146,12 @@ impl Vertex {
             }),
         )
     }
+    /// The common denominator of the coordinates.
     #[getter]
     fn denominator(&self) -> Int {
         big(self.0.coordinates().1)
     }
+    /// The coordinates at one binding, or None outside the domain.
     #[pyo3(signature=(params=None, **named))]
     fn evaluate(
         &self,

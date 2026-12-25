@@ -83,7 +83,7 @@ def _(control, ic):
     schedule = _root.edit([ic.Edit.split(_photos, unordered=control.value)])
     order = schedule.order()
     _problem.check_order(order)
-    _problem.check(schedule.schedule_map)
+    _problem.check(schedule.map())
     _across = _photos[0].product(_photos[1])
     assert order == (_read if control.value else _read | _across)
     return order, schedule
@@ -105,7 +105,7 @@ def _(mo, order):
 
     The arrows show the **{len(order.pairs())} guaranteed pairs** from `schedule.order()`.
     A pair missing in both directions is incomparable. A single trace from
-    `schedule.schedule_map` can still choose one direction.
+    `schedule.map()` can still choose one direction.
     """)
 
 

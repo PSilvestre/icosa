@@ -7,7 +7,7 @@ import icosa
 
 class Ranking(unittest.TestCase):
     def test_pipeline(self):
-        path = Path(__file__).resolve().parents[2] / "tests/data/objectives/pipeline.json"
+        path = Path(__file__).resolve().parents[2] / "planning/tests/data/objectives/pipeline.json"
         capture = json.loads(path.read_text())
         report = json.loads(icosa.rank(json.dumps(capture)))
         self.assertEqual(report["winner"], "overlap")
@@ -19,7 +19,7 @@ class Ranking(unittest.TestCase):
             icosa.rank(json.dumps(capture))
 
     def test_optimize_and_lower(self):
-        path = Path(__file__).resolve().parents[2] / "tests/data/objectives/fusion.json"
+        path = Path(__file__).resolve().parents[2] / "planning/tests/data/objectives/fusion.json"
         capture = json.loads(path.read_text())
         problem = icosa.Problem(icosa.Set(capture["problem"]["domain"]), dependencies=icosa.Relation(capture["problem"]["rules"][0]["pairs"]))
         report = json.loads(icosa.rank(path.read_text()))
