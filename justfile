@@ -192,7 +192,7 @@ parity *args:
 
 # Install the local wheel and notebook runtime in a separate environment.
 course-setup:
-    uv venv --clear --python 3.13 target/course/venv
+    uv venv --clear --force --python 3.13 target/course/venv
     {{quick}} CARGO_TARGET_DIR="$PWD/target/python" uv pip install --python target/course/venv/bin/python --reinstall-package icosa ./python marimo==0.26.1 anywidget==0.11.0 beautifulsoup4==4.14.3 html5lib==1.1
 
 # Build the Pyodide extension with the Emscripten SDK for marimo's runtime.
@@ -231,7 +231,7 @@ python-test $CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16":
     set -euo pipefail
     export CARGO_TARGET_DIR="$PWD/target/python"
     cargo clippy -p icosa-python --locked -- --no-deps -D warnings
-    uv venv --clear "$CARGO_TARGET_DIR/venv"
+    uv venv --clear --force "$CARGO_TARGET_DIR/venv"
     interpreter="$CARGO_TARGET_DIR/venv/bin/python"
     wheels=$(mktemp -d "$CARGO_TARGET_DIR/wheels.XXXXXX")
     uvx {{maturin}} build -m python/Cargo.toml --release --locked -i "$interpreter" -o "$wheels"
