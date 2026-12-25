@@ -1,7 +1,7 @@
 //! Affine Farkas constraints from integral generators, refined with
 //! counterexamples when the rational relaxation has fractional vertices.
 use super::{
-    Hyperplane, Kind, Pluto, Row, groups,
+    AffineOptions, Hyperplane, Kind, Row, groups,
     links::{Link, required},
     route::Solver,
 };
@@ -250,7 +250,7 @@ impl Model {
     }
 
     /// Bound and price the plane of one statement.
-    fn statement(&mut self, id: usize, dim: usize, opts: &Pluto) -> Result<()> {
+    fn statement(&mut self, id: usize, dim: usize, opts: &AffineOptions) -> Result<()> {
         let offset = self.offset_columns(id);
         self.cap(offset.clone(), opts.max_offset)?;
         if self.columns[id].offset != self.origin {
@@ -542,7 +542,7 @@ impl Model {
         let cost = cost.map(|row| negate(row));
         while let Some(mut node) = stack.pop() {
             *budget = budget.checked_sub(1).ok_or(Error::Limit(LimitReason::AffineRankBranches))?;
-            crate::runtime::charge(crate::Work::AffineNode)?;
+            crate::runtime::charge(crate::Work::AffineNode, 1)?;
             if let Some((score, _)) = &best
                 && !self.improves(&node, score)?
             {
@@ -687,7 +687,7 @@ impl Solver<'_> {
                         names.map(|x| values.remove(&x).unwrap_or_default()).collect();
                     g.push(Int::one());
                     m.dependence(dims, e, indicator, &g)?;
-                    crate::runtime::charge(crate::Work::Refinement)?;
+                    crate::runtime::charge(crate::Work::Refinement, 1)?;
                     refined = true;
                 }
             }

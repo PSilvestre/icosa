@@ -1,6 +1,7 @@
 //! Conditions are obligations on reachable prefixes. Occurrences need frozen effects.
 use super::{Anchor, Band, Decoder, Notes, Place, domain, encode, field, invalid, isl, quote};
-use icosa::{Dependences, Edit, Error, Problem, Relation, Result, Rewrite, Schedule, Set};
+use icosa::schedule::Bound;
+use icosa::{Dependences, Edit, Error, Problem, Relation, Result, Schedule, Set};
 use std::str::Lines;
 
 pub(super) struct Checks {
@@ -103,7 +104,8 @@ pub fn import_checked(problem: &Problem, text: &str) -> Result<Executable> {
     let mut input = source.lines();
     domain(problem, &mut input)?;
     let domain = problem.domain().clone();
-    let (schedule, checks) = decode(problem, &mut input, Checks::new(domain.clone(), None))?;
+    let (schedule, checks) =
+        Decoder::checked(problem, &mut input, Checks::new(domain.clone(), None))?;
     Ok(Executable { schedule, domain, proofs: checks.proofs })
 }
 
@@ -229,19 +231,12 @@ impl Decoder {
     }
 }
 
-fn decode(problem: &Problem, input: &mut Lines<'_>, checks: Checks) -> Result<(Schedule, Checks)> {
-    let mut decoder = Decoder { checks: Some(checks), ..Decoder::default() };
-    let schedule = decoder.finish(problem, input)?;
-    Ok((schedule, decoder.checks.expect("the decoder keeps its checks")))
-}
-
-/// Import a tree with expansions and extensions at any depth. Bind the effects of `original`
-/// first.
+/// Import a tree with expansions and extensions at any depth.
 ///
 /// `intermediate` has the whole schedule and the direct effects after each change of the domain
 /// but the last, in preorder. For the last change the tree supplies the schedule.
 pub fn import_staged(
-    original: &Schedule,
+    original: &Bound,
     text: &str,
     intermediate: &[(&Schedule, &Dependences)],
     occurrences: &Problem,
@@ -249,35 +244,29 @@ pub fn import_staged(
 ) -> Result<Executable> {
     let source = isl("decode", text)?;
     let mut input = source.lines();
-    domain(original.problem(), &mut input)?;
-    let domain = original.problem().domain();
+    let problem = original.schedule().problem();
+    domain(problem, &mut input)?;
+    let domain = problem.domain();
     let domains = intermediate.iter().map(|(s, _)| s.problem().domain());
     let root = Set::union_all(domains.chain([domain, occurrences.domain()]));
     let checks = Checks::new(root, Some(domain.clone()));
-    let (candidate, checks) = decode(occurrences, &mut input, checks)?;
+    let (candidate, checks) = Decoder::checked(occurrences, &mut input, checks)?;
     let mut stages =
         intermediate.iter().map(|(s, e)| ((*s).clone(), *e)).chain([(candidate, effects)]);
-    let mut schedule = original.clone();
+    let mut bound = original.clone();
     let mismatch = || invalid("expected one schedule and effects per domain change");
     for proof in &checks.proofs {
         let Some(change) = &proof.change else { continue };
         let (candidate, effects) = stages.next().ok_or_else(mismatch)?;
-        let candidate = Box::new(candidate);
-        let effects = Box::new(effects.clone());
-        let edit = match &change.placement {
-            None => Rewrite::Expand { candidate, contraction: change.projection.clone(), effects },
-            Some(placement) => Rewrite::Extend {
-                candidate,
-                placement: placement.clone(),
-                depth: proof.depth,
-                effects,
-            },
+        bound = match &change.placement {
+            None => bound.expand(candidate, &change.projection, effects)?,
+            Some(placement) => bound.extend(candidate, placement, proof.depth, effects)?,
         };
-        schedule = schedule.rewrite(&[edit])?;
     }
     if stages.next().is_some() {
         return Err(mismatch());
     }
+    let schedule = bound.schedule().clone();
     if !checks.claims.is_empty() {
         // Lifted rules can invalidate claims proved for the occurrences alone.
         let notes = Notes { bands: checks.claims, ..Notes::default() };

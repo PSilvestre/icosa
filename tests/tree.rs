@@ -3,8 +3,8 @@ mod compile;
 use compile::{compile, run};
 use icosa::schedule::{Anchor, Band, Clock, Entry, Mark, Step};
 use icosa::{
-    Accesses, Affine, Edit, Error, Level, LimitReason, LoopIndex, Name, Notes, Problem, Relation,
-    Request, Schedule, Set, Solver, Space, Times, Values, Work,
+    Accesses, Affine, Bound, Edit, Error, Level, LimitReason, LoopIndex, Name, Notes, Problem,
+    Relation, Request, Schedule, Set, Solver, Space, Times, Values, Work,
 };
 use std::ops::Range;
 
@@ -257,7 +257,7 @@ fn false_band_claims_are_invalid_and_a_batch_of_edits_is_checked_once() -> Resul
     let swap = Edit::Interchange { path: vec![], a: 0, b: 1 };
     assert!(matches!(
         schedule.edit(std::slice::from_ref(&swap)),
-        Err(Error::Violation { rule, .. }) if rule == nm("carry")
+        Err(Error::Violation(w)) if w.rule == Some(nm("carry"))
     ));
     let twice = schedule.edit(&[swap.clone(), swap])?;
     assert!(twice.order(None)?.is_equal(&schedule.order(None)?)?);
@@ -282,7 +282,10 @@ fn a_serial_schedule_orders_instances_without_levels() -> Result<()> {
 fn an_instance_required_before_itself_is_a_violation_and_not_a_missing_order() -> Result<()> {
     let p: Problem = "domain={A[i]:0<=i<3}\nself={A[i]->A[i]}".parse()?;
     let rejected = banded(&p, "{A[i]->[i]}", vec![]);
-    assert!(matches!(rejected, Err(Error::Violation { unordered: false, .. })));
+    assert!(matches!(
+        rejected,
+        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+    ));
     Ok(())
 }
 
@@ -350,17 +353,18 @@ fn expansion_allows_repeated_reads_and_rejects_repeated_mutations() -> Result<()
     let reads =
         Accesses { reads: "{R[]->M[]}".parse()?, entry: "{M[]}".parse()?, ..Accesses::default() };
     let expanded = Accesses { reads: contraction.then(&reads.reads)?, ..reads.clone() };
-    let before = reads.analyze(p.domain(), old.times())?;
+    let before = Bound::new(old.clone(), reads.analyze(p.domain(), old.times())?)?;
     let after = expanded.analyze(q.domain(), new.times())?;
-    let result = before.expand(&old, new.clone(), &contraction, &after)?;
+    let result = before.expand(new.clone(), &contraction, &after)?;
+    let result = result.schedule();
     assert!(result.problem().domain().is_equal(q.domain())?);
-    reload(&result)?;
-    assert!(before.expand(&old, new.clone(), &"{E[0]->R[]}".parse()?, &after).is_err());
+    reload(result)?;
+    assert!(before.expand(new.clone(), &"{E[0]->R[]}".parse()?, &after).is_err());
     let writes = Accesses { must_writes: reads.reads, ..Accesses::default() };
     let expanded = Accesses { must_writes: expanded.reads, ..Accesses::default() };
-    let before = writes.analyze(p.domain(), old.times())?;
+    let before = Bound::new(old.clone(), writes.analyze(p.domain(), old.times())?)?;
     let after = expanded.analyze(q.domain(), new.times())?;
-    assert!(before.expand(&old, new, &contraction, &after).is_err());
+    assert!(before.expand(new, &contraction, &after).is_err());
     Ok(())
 }
 
@@ -377,16 +381,17 @@ fn copy_extension_is_bound_to_the_active_prefix_and_producer() -> Result<()> {
         reads: "{Copy[i]->M[i]:0<=i<4}".parse()?,
         ..Accesses::default()
     };
-    let before = original.analyze(p.domain(), old.times())?;
+    let before = Bound::new(old.clone(), original.analyze(p.domain(), old.times())?)?;
     let after = extended.analyze(q.domain(), new.times())?;
     let placement = "{[i]->Copy[i]:0<=i<4}".parse()?;
-    let inserted = before.extend(&old, new.clone(), &placement, 1, &after)?;
+    let inserted = before.extend(new.clone(), &placement, 1, &after)?;
+    let inserted = inserted.schedule();
     assert!(inserted.guarantees(&"{W[1]->Copy[1]}".parse()?)?);
-    for schedule in [&inserted, &reload(&inserted)?] {
+    for schedule in [inserted, &reload(inserted)?] {
         assert!(matches!(schedule.edit(&[tile(&[], &[2])]), Err(Error::Invalid(_))));
     }
     let wrong = "{[i+1]->Copy[i]:0<=i<4}".parse()?;
-    assert!(before.extend(&old, new, &wrong, 1, &after).is_err());
+    assert!(before.extend(new, &wrong, 1, &after).is_err());
     Ok(())
 }
 
@@ -427,7 +432,10 @@ fn edits_keep_the_tie_breaks_and_never_move_them() -> Result<()> {
     assert!(tiled.times().entries().all(|entry| (entry.levels().len(), entry.tail()) == (4, 2)));
     assert!(tiled.order(None)?.is_equal(&schedule.order(None)?)?);
     let separated = schedule.edit(&[split(1, halves()?, false)]);
-    assert!(matches!(separated, Err(Error::Violation { unordered: false, .. })));
+    assert!(matches!(
+        separated,
+        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+    ));
     Ok(())
 }
 

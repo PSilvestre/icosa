@@ -4,7 +4,8 @@ pub mod reduction;
 mod sites;
 
 use super::{
-    DependenceWitness, Entry, Problem, Reuse, ReuseCheck, Rewrite, Rule, Schedule, Times, inside,
+    DependenceWitness, Edit, Entry, OrderFailure, Problem, Reuse, ReuseCheck, Rewrite, Rule,
+    Schedule, Times, inside,
 };
 use crate::algebra::ConflictOrder;
 use crate::schedule::problem::bound;
@@ -181,7 +182,8 @@ impl Dependences {
     fn check_sources(&self) -> Result<()> {
         if let Some(pair) = self.ambiguous.sample()? {
             let rule = "unordered accesses".into();
-            return Err(DependenceWitness::sampled(rule, &self.ambiguous, pair).violation(true));
+            let witness = DependenceWitness::sampled(rule, &self.ambiguous, pair);
+            return Err(witness.violation(OrderFailure::Unordered));
         }
         if let Some((read, cell, params)) = self.flow.killed.sample()? {
             let params = bound(params, self.flow.killed.parameters());
@@ -200,14 +202,7 @@ impl Dependences {
 
     /// Check every execution that the schedule permits, not only its serial one.
     pub fn check(&self, schedule: &Schedule) -> Result<()> {
-        self.checked_problem(schedule)?;
-        Ok(())
-    }
-
-    fn checked_problem(&self, schedule: &Schedule) -> Result<Problem> {
-        let problem = self.problem()?;
-        schedule.check(&problem)?;
-        Ok(problem)
+        schedule.check(&self.problem()?)
     }
 
     /// Check a proposed serial execution and storage layout together. A layout
@@ -278,46 +273,6 @@ impl Dependences {
         Ok(&self.accesses)
     }
 
-    /// Repeat only pure reads. Preserve all original dependencies and anchors.
-    pub fn expand(
-        &self,
-        old: &Schedule,
-        candidate: Schedule,
-        contraction: &Relation,
-        expanded: &Self,
-    ) -> Result<Schedule> {
-        old.check_effects(self)?;
-        let original = self.checked_problem(old)?;
-        let a = self.direct()?;
-        let mutations = Relation::union_all([&a.must_writes, &a.may_writes, &a.kills]).domain()?;
-        if !contraction.restrict_range(&mutations)?.is_injective()? {
-            return Err(invalid("expansion duplicates a write or kill"));
-        }
-        a.check_expansion(expanded.direct()?, contraction)?;
-        candidate.check_effects(expanded)?;
-        let bound = old.has_effects() || candidate.has_effects();
-        let result = old.expand(candidate, contraction, &original, &expanded.problem()?)?;
-        Ok(if bound { result.record_effects(expanded) } else { result })
-    }
-
-    /// Insert new effects at a fixed prefix, retaining original reads and outputs.
-    pub fn extend(
-        &self,
-        old: &Schedule,
-        candidate: Schedule,
-        placement: &Relation,
-        depth: usize,
-        extended: &Self,
-    ) -> Result<Schedule> {
-        old.check_effects(self)?;
-        let original = self.checked_problem(old)?;
-        self.check_extension(extended)?;
-        candidate.check_effects(extended)?;
-        let bound = old.has_effects() || candidate.has_effects();
-        let result = old.extend(candidate, placement, depth, &original, &extended.problem()?)?;
-        Ok(if bound { result.record_effects(extended) } else { result })
-    }
-
     fn check_extension(&self, extended: &Self) -> Result<()> {
         let original = self.direct()?;
         let new = extended.direct()?;
@@ -357,48 +312,86 @@ impl Accesses {
     }
 }
 
-impl Schedule {
-    /// Bind a trusted description of the original effects. The schedule and all
-    /// subsequent rewrites must preserve both the effects and the existing rules.
-    pub fn bind_effects(&self, effects: &Dependences) -> Result<Self> {
-        self.check_effects(effects)?;
-        if self.has_effects() {
-            return Ok(self.clone());
-        }
-        let next = effects.problem()?;
-        let result = self.clone().with_obligations(&next)?;
-        Ok(result.record_effects(effects))
+/// A schedule with the access facts of its instances. Every change keeps the facts and all
+/// their orders, so it can also repeat reads and insert instances.
+///
+/// ```
+/// use icosa::schedule::Bound;
+/// use icosa::{Accesses, Edit, Schedule};
+/// let map = "{ W[] -> [0]; R[] -> [1] }".parse()?;
+/// let old = Schedule::from_map("domain = { W[]; R[] }".parse()?, &map)?;
+/// let accesses = Accesses {
+///     must_writes: "{ W[] -> X[] }".parse()?,
+///     reads: "{ R[] -> X[] }".parse()?,
+///     ..Accesses::default()
+/// };
+/// let effects = accesses.analyze(old.problem().domain(), old.times())?;
+/// let bound = Bound::new(old, effects)?;
+/// let marked = bound.edit(&[Edit::Mark { path: vec![], name: "copy".into() }])?;
+/// assert!(marked.schedule().guarantees(&"{ W[] -> R[] }".parse()?)?);
+/// # Ok::<(), icosa::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bound {
+    /// Its problem contains the orders of `effects`.
+    schedule: Schedule,
+    effects: Arc<Dependences>,
+}
+
+impl Bound {
+    /// Check the schedule against the orders of `effects`, and add them to its problem.
+    pub fn new(schedule: Schedule, effects: Dependences) -> Result<Self> {
+        let schedule = schedule.with_obligations(&effects.problem()?)?;
+        Ok(Self { schedule, effects: Arc::new(effects) })
     }
 
-    /// Commit each same-domain run once. Each change of domain uses the
-    /// previous checked effects. No failed draft is observable.
+    pub fn schedule(&self) -> &Schedule {
+        &self.schedule
+    }
+
+    pub fn effects(&self) -> &Dependences {
+        &self.effects
+    }
+
+    /// [`Schedule::edit`] with the same effects.
+    pub fn edit(&self, edits: &[Edit]) -> Result<Self> {
+        Ok(Self { schedule: self.schedule.edit(edits)?, effects: self.effects.clone() })
+    }
+
+    /// [`Schedule::rewrite`] with the same effects.
     pub fn rewrite(&self, edits: &[Rewrite]) -> Result<Self> {
-        use std::borrow::Cow;
-        let mut current = Cow::Borrowed(self);
-        let mut start = 0;
-        for (i, edit) in edits.iter().enumerate() {
-            if !matches!(edit, Rewrite::Expand { .. } | Rewrite::Extend { .. }) {
-                continue;
-            }
-            if start < i {
-                current = Cow::Owned(current.rewrite_group(&edits[start..i])?);
-            }
-            let old = current.effects()?;
-            current = Cow::Owned(match edit {
-                Rewrite::Expand { candidate, contraction, effects } => {
-                    old.expand(&current, candidate.as_ref().clone(), contraction, effects)?
-                }
-                Rewrite::Extend { candidate, placement, depth, effects } => {
-                    old.extend(&current, candidate.as_ref().clone(), placement, *depth, effects)?
-                }
-                _ => unreachable!(),
-            });
-            start = i + 1;
+        Ok(Self { schedule: self.schedule.rewrite(edits)?, effects: self.effects.clone() })
+    }
+
+    /// Repeat only pure reads. `contraction` maps each instance of `candidate` to its original,
+    /// and `effects` describes the accesses of `candidate`.
+    pub fn expand(
+        &self,
+        candidate: Schedule,
+        contraction: &Relation,
+        effects: &Dependences,
+    ) -> Result<Self> {
+        let a = self.effects.direct()?;
+        let mutations = Relation::union_all([&a.must_writes, &a.may_writes, &a.kills]).domain()?;
+        if !contraction.restrict_range(&mutations)?.is_injective()? {
+            return Err(invalid("expansion duplicates a write or kill"));
         }
-        if start == edits.len() {
-            Ok(current.into_owned())
-        } else {
-            current.rewrite_group(&edits[start..])
-        }
+        a.check_expansion(effects.direct()?, contraction)?;
+        let schedule = self.schedule.expand(candidate, contraction, &effects.problem()?)?;
+        Ok(Self { schedule, effects: Arc::new(effects.clone()) })
+    }
+
+    /// Insert instances at the prefixes of length `depth` that `placement` gives them. The
+    /// original reads and outputs keep their values.
+    pub fn extend(
+        &self,
+        candidate: Schedule,
+        placement: &Relation,
+        depth: usize,
+        effects: &Dependences,
+    ) -> Result<Self> {
+        self.effects.check_extension(effects)?;
+        let schedule = self.schedule.extend(candidate, placement, depth, &effects.problem()?)?;
+        Ok(Self { schedule, effects: Arc::new(effects.clone()) })
     }
 }

@@ -1,10 +1,10 @@
 //! Named rules on a declared domain, and the pairs that a schedule can violate.
 mod text;
-use super::loops::{Clock, Schedule};
 use crate::algebra::{Scope, Space, witness};
 use crate::name::Assignment;
 use crate::{Error, Name, Point, Relation, Result, Set, Values, invalid};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -76,7 +76,8 @@ impl Rule {
     }
 }
 
-/// One required pair, with enough information to replay it.
+/// One pair that a rule requires, with enough information to replay it. An [`OrderWitness`]
+/// also says how an order fails the pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DependenceWitness {
     pub rule: Name,
@@ -98,11 +99,43 @@ impl DependenceWitness {
         Self::new(rule, (before, after, bound(parameters, pairs.parameters())))
     }
 
-    /// The error of a schedule that reverses this pair, or leaves it unordered.
-    pub(super) fn violation(self, unordered: bool) -> Error {
+    /// The error of an order that fails this pair.
+    pub(super) fn violation(self, reason: OrderFailure) -> Error {
         let Self { rule, before, after, parameters } = self;
-        let (before, after) = (Box::new(before), Box::new(after));
-        Error::Violation { rule, before, after, parameters, unordered }
+        let rule = Some(rule);
+        Error::Violation(Box::new(OrderWitness { rule, before, after, parameters, reason }))
+    }
+}
+
+/// Why a required pair is not in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderFailure {
+    /// An end has no time.
+    MissingClock,
+    /// The later instance has the earlier time, or both ends are one instance.
+    Reversed,
+    /// The times leave the two instances in either order.
+    Unordered,
+}
+
+/// A required pair that is out of order at one parameter assignment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderWitness {
+    /// The rule that requires the pair. `None` if the query had no named rule.
+    pub rule: Option<Name>,
+    pub before: Point,
+    pub after: Point,
+    pub parameters: Values,
+    pub reason: OrderFailure,
+}
+
+impl fmt::Display for OrderWitness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { rule, before, after, parameters, .. } = self;
+        if let Some(rule) = rule {
+            write!(f, "{rule} requires ")?;
+        }
+        write!(f, "{before} before {after} at {parameters:?}")
     }
 }
 
@@ -151,6 +184,27 @@ pub(super) fn inside(domain: &Set, pairs: &Relation, otherwise: &str) -> Result<
     Ok(scoped)
 }
 
+/// The stored form of a [`Problem`].
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename = "Problem", deny_unknown_fields)]
+struct Stored {
+    domain: Set,
+    rules: Vec<Rule>,
+}
+
+impl From<Problem> for Stored {
+    fn from(problem: Problem) -> Self {
+        Self { domain: problem.domain().clone(), rules: problem.rules().to_vec() }
+    }
+}
+
+impl TryFrom<Stored> for Problem {
+    type Error = Error;
+    fn try_from(stored: Stored) -> Result<Self> {
+        Self::new(stored.domain, stored.rules)
+    }
+}
+
 /// A declared domain and named rules restricted to that domain. A clone shares them.
 ///
 /// ```
@@ -161,8 +215,8 @@ pub(super) fn inside(domain: &Set, pairs: &Relation, otherwise: &str) -> Result<
 /// assert!(Schedule::from_map(problem, &times)?.guarantees(&"{ A[0] -> A[3] }".parse()?)?);
 /// # Ok::<(), icosa::Error>(())
 /// ```
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-#[serde(into = "super::solve::ProblemFile")]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(into = "Stored", try_from = "Stored")]
 pub struct Problem(pub(super) Arc<Parts>);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -234,7 +288,7 @@ impl Problem {
     /// Check causality of a supplied strict partial order on this domain.
     /// Supply all transitive pairs. Each original hard rule must hold even
     /// between otherwise unordered events. A missing pair returns a named
-    /// [`Error::Violation`] with `unordered` distinguishing a tie from reversal.
+    /// [`Error::Violation`], whose `reason` distinguishes a tie from a reversal.
     ///
     /// Causality alone permits an infinite stream ahead of a waiting event.
     /// Check progress separately, holding each parameter valuation fixed.
@@ -263,15 +317,11 @@ impl Problem {
                 Some(pair) => pair,
                 None => rule.pairs.difference(order)?.sample()?.unwrap(),
             };
-            let unordered = missing && pair.0 != pair.1;
+            let tied = missing && pair.0 != pair.1;
+            let reason = if tied { OrderFailure::Unordered } else { OrderFailure::Reversed };
             let edge = DependenceWitness::sampled(rule.name, &rule.pairs, pair);
-            return Err(edge.violation(unordered));
+            return Err(edge.violation(reason));
         }
         Ok(())
-    }
-
-    /// Check the clock symbolically for every parameter valuation.
-    pub fn check_clock(&self, clock: Clock) -> Result<Schedule> {
-        Schedule::from_clock(self, clock)
     }
 }

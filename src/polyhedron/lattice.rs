@@ -192,7 +192,7 @@ pub(super) fn direction(n: usize, shifts: &[&Vector], rays: &[&Vector]) -> Resul
     let mut visits = runtime::Traversal::default();
     let mut q = Int::ZERO;
     'retry: loop {
-        runtime::charge(Work::Direction)?;
+        runtime::charge(Work::Direction, 1)?;
         q += 1;
         let base: Vector =
             std::iter::successors(Some(Int::one()), |x| Some(x * &q)).take(n).collect();

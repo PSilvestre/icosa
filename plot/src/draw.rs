@@ -1,5 +1,5 @@
 use crate::{Figure, Frame};
-use icosa::{Point, Space};
+use icosa::{Name, Point, Space};
 use std::fmt::{self, Display, Write};
 
 pub(crate) const BLUE: &str = "#006ba6";
@@ -33,6 +33,34 @@ pub(crate) fn short(value: impl Display, max: usize) -> String {
     } else {
         label
     }
+}
+
+/// A label of at most `max` characters. The name gives way first, so that points of one space
+/// keep different labels.
+pub(crate) fn short_point(point: &Point, max: usize) -> String {
+    let label = point.to_string();
+    if label.chars().count() <= max {
+        return label;
+    }
+    let bare = match point.space.parts() {
+        Some((left, right)) => Space::pair(Name::ANONYMOUS, left.clone(), right.clone()),
+        None => Space::tuple(Name::ANONYMOUS, point.space.arity()),
+    };
+    let Ok(space) = bare else { return short(label, max) };
+    let bare = Point { space, coordinates: point.coordinates.clone() }.to_string();
+    let length = bare.chars().count();
+    if length + 2 <= max {
+        let name = point.space.name().to_string();
+        let start = name.chars().take(max - length - 1).collect::<String>();
+        return format!("{start}…{bare}");
+    }
+    if length <= max {
+        return bare;
+    }
+    let head = max / 2;
+    let start = bare.chars().take(head).collect::<String>();
+    let end = bare.chars().skip(length - (max - head - 1)).collect::<String>();
+    format!("{start}…{end}")
 }
 
 /// Append a text that no other tuple space has. Quotes delimit names with brackets or commas.

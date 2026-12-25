@@ -1,26 +1,9 @@
 use crate::nm;
 use icosa::{
-    Case, Edit, Error, Fusion, Goals, Kind, LimitReason, Pluto, Problem, Relation, Request,
+    AffineOptions, Case, Edit, Error, Fusion, Goals, Kind, LimitReason, Problem, Relation, Request,
     Schedule, SharedOptions, Solver, Values,
 };
 use serde_json::{Value, json};
-use std::io::Write;
-use std::process::{Command, Stdio};
-
-fn replay(input: &str, args: &[&str], success: bool) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_icosa-replay"))
-        .arg("-")
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.success(), success, "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
 
 /// A saved solve without limits.
 fn save(problem: &Problem, solver: Solver) -> icosa::Result<String> {
@@ -29,16 +12,6 @@ fn save(problem: &Problem, solver: Solver) -> icosa::Result<String> {
 
 fn value(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
-}
-
-#[test]
-fn ranking_replay_preserves_duplicate_key_errors() {
-    let input = include_str!("../data/objectives/pipeline.json");
-    let report = value(&replay(input, &[], true));
-    assert_eq!(report["winner"], "overlap");
-    let repeated = input.replacen(r#""gpu": 1"#, r#""gpu": 2, "gpu": 1"#, 1);
-    assert_ne!(input, repeated);
-    replay(&repeated, &[], false);
 }
 
 #[test]
@@ -54,63 +27,6 @@ fn a_solver_name_selects_its_default_options() -> icosa::Result<()> {
 }
 
 #[test]
-fn guarded_cases_reproduce_the_schedule_map_and_work() -> icosa::Result<()> {
-    for input in [
-        include_str!("../data/guarded_original.poly"),
-        include_str!("../data/guarded_nested.poly"),
-        include_str!("../data/guarded_shared.poly"),
-    ] {
-        let order = input.lines().next().unwrap().strip_prefix("# tie_break = ").unwrap();
-        let problem: Problem = input.parse()?;
-        let goals = Goals::new().tie_break(order.split_whitespace());
-        let solver = Solver::Pluto(Pluto { goals, ..Pluto::default() });
-        let request = Request::default();
-        let expected = request.run(|| problem.solve(&solver)?.map())?;
-        let report = replay(input, &["--tie-break", order, "--schedule-map"], true);
-        assert!(report.contains(&format!("tie_break = {order}\n")));
-        assert!(report.ends_with(&format!("schedule_map = {expected}\n")));
-        assert!(report.contains(&format!("work = {}\n", request.total())));
-        for (name, count) in request.counts().filter(|&(_, n)| n > 0) {
-            assert!(report.contains(&format!("{name} = {count}\n")));
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn an_unknown_or_repeated_priority_is_invalid() {
-    let input = "domain = { A[]; B[] }";
-    assert!(replay(input, &["--tie-break", "B A"], true).contains("tie_break = B A\n"));
-    for order in ["B B", "X"] {
-        let report = replay(input, &["--tie-break", order], false);
-        assert!(report.contains("outcome = invalid_input"));
-    }
-}
-
-#[test]
-fn solver_and_request_limits_are_independent() {
-    let input = include_str!("../../examples/pipeline.poly");
-    let report = replay(input, &[], true);
-    assert!(report.contains("solver = pluto (default)"));
-    assert!(report.contains("tie_break = none (default)"));
-    for solver in ["pluto", "feautrier", "auto", "shared"] {
-        let report = replay(input, &["--solver", solver], true);
-        assert!(report.contains(&format!("solver = {solver}\n")));
-        let total: usize =
-            report.lines().find_map(|s| s.strip_prefix("work = ")).unwrap().parse().unwrap();
-        replay(input, &["--solver", solver, "--limit", &total.to_string()], true);
-        let short = (total - 1).to_string();
-        let limited = replay(input, &["--solver", solver, "--limit", &short], false);
-        assert!(limited.contains(&format!("work = {short}\n")));
-        assert!(limited.contains("outcome = limit"));
-        assert!(!limited.contains("outcome = checked"));
-    }
-    let limited = replay(input, &["--solver", "shared", "--budget", "0"], false);
-    assert!(limited.contains("budget = 0\n"));
-    assert!(limited.contains("outcome = limit"));
-}
-
-#[test]
 fn a_saved_solve_keeps_rule_scope_order_and_work() -> icosa::Result<()> {
     let problem: Problem = "domain=[N]->{n9[i]:0<=i<N; R[i]:0<=i<N}
         read = {n9[i] -> R[i]}
@@ -123,7 +39,7 @@ fn a_saved_solve_keeps_rule_scope_order_and_work() -> icosa::Result<()> {
         .parallel([("next", 2)])
         .tier([("align", 1), ("reuse", 5)])
         .tie_break(["R", "n9"]);
-    let affine = Pluto {
+    let affine = AffineOptions {
         goals: goals.clone(),
         fusion: Fusion::Separate,
         max_coefficient: Some(3),
@@ -192,10 +108,10 @@ fn check_fields(file: &Value, places: &[&str], reject: impl Fn(&Value)) {
 }
 
 #[test]
-fn a_saved_solve_rejects_missing_and_unknown_fields_and_overrides() -> icosa::Result<()> {
+fn a_saved_solve_rejects_missing_and_unknown_fields() -> icosa::Result<()> {
     let problem: Problem = include_str!("../../examples/pipeline.poly").parse()?;
     let goals = Goals::new().near("{F[3]->B[0]}".parse()?);
-    let text = save(&problem, Solver::Pluto(Pluto { goals, ..Pluto::default() }))?;
+    let text = save(&problem, Solver::Pluto(AffineOptions { goals, ..AffineOptions::default() }))?;
     let file = value(&text);
     assert_eq!((&file["limit"], &file["workspace_limit"]), (&Value::Null, &Value::Null));
     let pluto = ["", "/problem", "/problem/rules/0", "/solver/pluto", "/solver/pluto/goals"];
@@ -205,19 +121,6 @@ fn a_saved_solve_rejects_missing_and_unknown_fields_and_overrides() -> icosa::Re
     let mut unknown = file.clone();
     unknown["solver"] = json!({"family": file["solver"]["pluto"]});
     assert_rejected(&unknown);
-
-    for flags in [
-        &["--solver", "shared"][..],
-        &["--tie-break", "B F"],
-        &["--budget", "7"],
-        &["--limit", "7"],
-        &["--workspace-limit", "7"],
-        &["--save", "unused.json"],
-    ] {
-        assert!(replay(&text, flags, false).contains("outcome = invalid_input"));
-    }
-    let saved = replay(&text, &["--schedule-map"], true);
-    assert!(saved.contains("outcome = checked\nschedule_map = "));
     Ok(())
 }
 
@@ -232,15 +135,17 @@ fn repeat(file: &Value, place: &str) -> Value {
 #[test]
 fn a_saved_solve_rejects_repeated_and_unknown_names() -> icosa::Result<()> {
     let problem: Problem = include_str!("../../examples/pipeline.poly").parse()?;
-    let goals = Goals::new().weigh("locality", 1, 2).tie_break(["B", "F"]);
-    let options = SharedOptions { goals, ..SharedOptions::default() };
+    let goals = Goals::new().tie_break(["B", "F"]);
+    let weights = vec![(nm("locality"), 1, 2)];
+    let options = SharedOptions { goals, weights, ..SharedOptions::default() };
     let weighed = value(&save(&problem, Solver::Shared(options))?);
     let goals =
         Goals::new().near("{F[3]->B[0]}".parse()?).tier([("near", 1)]).tier([("locality", 1)]);
-    let tiered = value(&save(&problem, Solver::Pluto(Pluto { goals, ..Pluto::default() }))?);
+    let tiered =
+        value(&save(&problem, Solver::Pluto(AffineOptions { goals, ..AffineOptions::default() }))?);
     for (file, place) in [
         (&weighed, "/problem/rules"),
-        (&weighed, "/solver/shared/goals/weights"),
+        (&weighed, "/solver/shared/weights"),
         (&weighed, "/solver/shared/goals/ties"),
         (&tiered, "/solver/pluto/goals/tiers"),
         (&tiered, "/solver/pluto/goals/preferences"),
@@ -249,7 +154,7 @@ fn a_saved_solve_rejects_repeated_and_unknown_names() -> icosa::Result<()> {
         assert_rejected(&repeat(file, place));
     }
     for (file, place) in [
-        (&weighed, "/solver/shared/goals/weights/0/0"),
+        (&weighed, "/solver/shared/weights/0/0"),
         (&weighed, "/solver/shared/goals/ties/0"),
         (&tiered, "/solver/pluto/goals/preferences/0/name"),
     ] {
@@ -264,21 +169,11 @@ fn a_saved_solve_rejects_repeated_and_unknown_names() -> icosa::Result<()> {
     Ok(())
 }
 
-fn check_workspace_report(input: &str, text: &str) {
-    let report = replay(text, &[], false);
-    assert!(report.contains("workspace_limit = 0\n"));
-    assert!(report.contains("available_bytes = 0\n"));
-    assert!(report.contains("outcome = limit\n"));
-    let flag = ["--workspace-limit", "1048576"];
-    assert!(replay(text, &flag, false).contains("outcome = invalid_input"));
-    assert!(replay(input, &flag, true).contains("workspace_limit = 1048576\n"));
-}
-
 #[test]
 fn workspace_limit_is_part_of_the_saved_solve() -> icosa::Result<()> {
     let input = "domain={A[i,j]:0<=i<4 and 0<=j<4}\nnext={A[i,j]->A[i+1,j]}";
     let problem: Problem = input.parse()?;
-    let solver = Solver::Pluto(Pluto { fusion: Fusion::Joint, ..Pluto::default() });
+    let solver = Solver::Pluto(AffineOptions { fusion: Fusion::Joint, ..AffineOptions::default() });
     let before = Request::default().with_workspace_limit(0);
     let text = Case::new(problem.clone(), solver.clone(), &before).to_json()?;
     assert_eq!(value(&text)["workspace_limit"], 0);
@@ -289,12 +184,11 @@ fn workspace_limit_is_part_of_the_saved_solve() -> icosa::Result<()> {
     assert_eq!(case.solve().unwrap_err(), expected);
     assert_eq!(after.run(|| case.problem.solve(&case.solver)).unwrap_err(), expected);
     assert_eq!(before.total(), after.total());
-    check_workspace_report(input, &text);
     Ok(())
 }
 
 #[test]
-fn failures_replay_without_changing_the_solver_or_budget() -> icosa::Result<()> {
+fn a_saved_solve_repeats_a_failure() -> icosa::Result<()> {
     let cycle: Problem = "domain={ A[] }\nedge={ A[] -> A[] }".parse()?;
     let shared = || Solver::Shared(SharedOptions::default());
     for (solver, limit, outcome) in [
@@ -302,177 +196,10 @@ fn failures_replay_without_changing_the_solver_or_budget() -> icosa::Result<()> 
         (shared(), None, "exhausted"),
         (shared(), Some(0), "limit"),
     ] {
-        let text = Case::new(cycle.clone(), solver, &Request::new(limit, None)).to_json()?;
-        assert_eq!(Case::from_json(&text)?.solve().unwrap_err().name(), outcome);
-        assert!(replay(&text, &[], false).contains(&format!("outcome = {outcome}\n")));
+        let case = Case::new(cycle.clone(), solver, &Request::new(limit, None));
+        assert_eq!(Case::from_json(&case.to_json()?)?.solve().unwrap_err().name(), outcome);
     }
     Ok(())
-}
-
-#[test]
-fn explain_observes_native_and_saved_calls_without_changing_their_output() -> icosa::Result<()> {
-    let text = "domain={S[i]:0<=i<=5}\nreverse={S[i]->S[i-1]}";
-    let json = save(&text.parse()?, Solver::default())?;
-    for input in [text, json.as_str()] {
-        let baseline = replay(input, &["--bands"], true);
-        let trace = replay(input, &["--bands", "--explain"], true);
-        let report = explanation(&trace);
-        assert_eq!(report["outcome"], "checked");
-        assert_eq!(report["carried"][0]["rule"], "reverse");
-        let unchanged: Vec<_> = trace
-            .lines()
-            .filter(|line| {
-                !line.starts_with("explanation = ") && !line.starts_with("peak_workspace_bytes = ")
-            })
-            .collect();
-        assert_eq!(unchanged, baseline.lines().collect::<Vec<_>>());
-    }
-    let limited = replay(text, &["--explain", "--limit", "0"], false);
-    assert_eq!(explanation(&limited)["outcome"], "limit");
-    assert!(limited.contains("outcome = limit"));
-    let stalled = replay("domain={A[]}\nself_edge={A[]->A[]}", &["--explain"], false);
-    assert_eq!(explanation(&stalled)["outcome"], "stalled");
-    assert!(stalled.contains("outcome = stalled"));
-    Ok(())
-}
-
-#[test]
-fn invalid_options_explain_the_problem_before_reading_input() {
-    for (flags, detail) in [
-        (&["--explain", "--explain"][..], "duplicate option --explain"),
-        (&["--diagnose", "--check-cycle", "30"], "--check-cycle cannot be combined"),
-        (&["--budget", "-1"], "--budget expects a nonnegative integer"),
-        (&["--budget", "--bands"], "--budget requires a value"),
-        (&["--tie-break", " "], "--tie-break expects statement names"),
-        (&["--param", "N=x"], "--param expects NAME=INTEGER"),
-        (&["--param", "N=4", "--param", "N=7"], "more than once"),
-        (&["--param", "N=3"], "--param requires"),
-        (&["--diagnostic-budget", "4"], "--diagnostic-budget requires"),
-        (&["--solver", "bad"], "unknown scheduler bad"),
-        (&["--unknown"], "unknown option"),
-    ] {
-        let output =
-            Command::new(env!("CARGO_BIN_EXE_icosa-replay")).arg("-").args(flags).output().unwrap();
-        assert!(!output.status.success());
-        assert_eq!(output.stdout, b"");
-        let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.starts_with("usage:") && error.contains(detail), "{error}");
-    }
-}
-
-fn explanation(text: &str) -> Value {
-    let report = text.lines().find_map(|line| line.strip_prefix("explanation = ")).unwrap();
-    serde_json::from_str(report).unwrap()
-}
-
-#[test]
-fn automatic_replay_preserves_both_searches() -> icosa::Result<()> {
-    let flags = ["--solver", "auto", "--bands", "--explain"];
-    let tied = [flags.as_slice(), &["--tie-break", "A B"]].concat();
-    for (text, ties, flags, checked) in [
-        (include_str!("../data/affine_retry.poly"), &["A", "B"][..], tied.as_slice(), true),
-        (include_str!("../data/join_cycle.poly"), &[], &flags, false),
-    ] {
-        let goals = Goals::new().tie_break(ties.iter().copied());
-        let json = save(&text.parse()?, Solver::Auto(Pluto { goals, ..Pluto::default() }))?;
-        let direct = replay(text, flags, checked);
-        let saved = replay(&json, &["--bands", "--explain"], checked);
-        let trace = explanation(&direct);
-        assert_eq!(trace, explanation(&saved));
-        assert_eq!(trace["solver"], "auto");
-        let attempts = trace["attempts"].as_array().unwrap();
-        let split = attempts.partition_point(|a| a["solver"] == "pluto");
-        assert!((1..attempts.len()).contains(&split));
-        assert_eq!(attempts[split - 1]["outcome"], "stalled");
-        assert!(attempts[split..].iter().all(|a| a["solver"] == "feautrier"));
-        assert_eq!(trace["outcome"], if checked { "checked" } else { "stalled" });
-    }
-    Ok(())
-}
-
-#[test]
-fn the_cycle_probe_tests_only_the_requested_binding() -> icosa::Result<()> {
-    let text = "domain=[N]->{A[]:N>=0}\nback=[N]->{A[]->A[]:N=1}";
-    let json = save(&text.parse()?, Solver::default())?;
-    for input in [text, json.as_str()] {
-        let run = |binding| replay(input, &["--check-cycle", "8", "--param", binding], false);
-        let cycle = run("N=1");
-        assert!(cycle.contains("cycle_check = cycle\n"));
-        assert!(cycle.contains("(back)"));
-        assert!(cycle.contains("outcome = stalled"));
-        assert!(run("N=0").contains("cycle_check = acyclic"));
-        assert!(
-            replay(input, &["--check-cycle", "8"], false).contains("cycle_check = inconclusive")
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn the_join_and_window_require_a_concrete_three_edge_cycle() -> icosa::Result<()> {
-    let source = include_str!("../data/join_cycle.poly");
-    let problem: Problem = source.parse()?;
-    let cycle = problem.diagnose_cycle(&Values::new(), 32)?.unwrap();
-    assert_eq!(cycle.witnesses().len(), 3);
-    assert_eq!(cycle.rules().len(), 3);
-    for solver in ["pluto", "feautrier", "auto"] {
-        let log = replay(source, &["--solver", solver, "--check-cycle", "32", "--explain"], false);
-        assert_eq!(explanation(&log)["outcome"], "stalled");
-        assert!(log.contains("cycle_check = cycle"));
-        assert_eq!(log.lines().filter(|s| s.starts_with("edge = ")).count(), 3);
-    }
-    let legal: Problem =
-        source.replace("Produce[3] -> Read[i]", "Produce[i] -> Read[i]").parse()?;
-    assert!(legal.diagnose_cycle(&Values::new(), 32)?.is_none());
-    Ok(())
-}
-
-#[test]
-fn symbolic_replay_observes_native_and_saved_failures() -> icosa::Result<()> {
-    let text = "domain=[N]->{A[]}\nback=[N]->{A[]->A[]:N=1}";
-    let json = save(&text.parse()?, Solver::default())?;
-    for input in [text, json.as_str()] {
-        let plain = replay(input, &[], false);
-        let diag = replay(input, &["--diagnose"], false);
-        let evidence = "diagnosis = cycle\nparameter = N=1\nedge = A[] -> A[] (back)\n";
-        assert!(diag.contains(evidence));
-        assert_eq!(plain, diag.replace(evidence, ""));
-        let clear = replay(input, &["--diagnose", "--param", "N=2"], false);
-        assert_eq!(plain, clear.replace("diagnosis = acyclic\n", ""));
-        let limited = replay(input, &["--diagnose", "--diagnostic-budget", "0"], false);
-        assert_eq!(plain, limited.replace("diagnosis = inconclusive\n", ""));
-    }
-    Ok(())
-}
-
-#[test]
-fn a_checked_clock_and_a_cycle_proof_use_independent_budgets() {
-    let legal = "domain={A[i]}\nnext={A[i]->A[i+1]}";
-    let diag = replay(legal, &["--diagnose", "--diagnostic-budget", "0"], true);
-    assert!(diag.contains("diagnosis = acyclic\n"));
-    assert_eq!(replay(legal, &[], true), diag.replace("diagnosis = acyclic\n", ""));
-    let interrupted =
-        replay(include_str!("../data/join_cycle.poly"), &["--limit", "0", "--diagnose"], false);
-    assert!(interrupted.contains("outcome = limit"));
-    assert!(interrupted.contains("diagnosis = cycle"));
-    assert!(interrupted.contains("work = 0\n"));
-}
-
-#[test]
-fn reduce_saves_a_new_solve_without_overwriting() {
-    let input = include_str!("../data/join_cycle.poly");
-    let file = std::env::temp_dir().join(format!("icosa-reduced-{}.json", std::process::id()));
-    let path = file.to_str().unwrap();
-    let diag = replay(input, &["--reduce", path], false);
-    assert!(diag.contains(&format!("reduced = {path}")));
-    let saved = std::fs::read_to_string(&file).unwrap();
-    let other = "domain={A[]}\nback={A[]->A[]}";
-    assert!(!replay(other, &["--reduce", path], false).contains("reduced ="));
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
-    std::fs::remove_file(file).unwrap();
-    let verified = replay(&saved, &["--check-cycle", "3"], false);
-    assert!(verified.contains("cycle_check = cycle"));
-    assert_eq!(verified.matches("edge = ").count(), 3);
 }
 
 /// Two unordered occurrences of `A`: tiled even instances, and odd instances.
@@ -583,7 +310,7 @@ fn a_schedule_file_is_checked_again() {
     let mut altered = file.clone();
     altered["entries"][1]["map"] = "{A[i]->[1,-i,0,i]:0<=i<8 and i%2=1}".into();
     let error = Schedule::from_json(&altered.to_string()).unwrap_err();
-    assert!(matches!(error, Error::Violation { rule, .. } if rule == nm("step")), "{error}");
+    assert!(matches!(&error, Error::Violation(w) if w.rule == Some(nm("step"))), "{error}");
 
     let places = ["", "/problem", "/problem/rules/0", "/entries/0", "/notes", "/notes/bands/0"];
     check_fields(&file, &places, assert_no_schedule);
@@ -622,21 +349,6 @@ fn another_file_format_is_named_before_its_fields() -> icosa::Result<()> {
             assert!(error.to_string().contains("format 2"), "{error}");
         }
     }
-    Ok(())
-}
-
-#[test]
-fn a_schedule_file_replays_without_a_search() -> icosa::Result<()> {
-    let map = Schedule::from_json(SPLIT)?.map()?;
-    let report = replay(SPLIT, &["--bands", "--schedule-map"], true);
-    assert!(report.starts_with("outcome = checked\nbands = [1, 1]\n"), "{report}");
-    assert!(report.ends_with(&format!("schedule_map = {map}\n")));
-    for flags in [&["--explain"][..], &["--diagnose"], &["--solver", "auto"]] {
-        assert!(replay(SPLIT, flags, false).contains("outcome = invalid_input"));
-    }
-    let mut broken = value(SPLIT);
-    broken["entries"][1]["map"] = "{A[i]->[1,-i,0,i]:0<=i<8 and i%2=1}".into();
-    assert!(replay(&broken.to_string(), &[], false).contains("outcome = violation"));
     Ok(())
 }
 

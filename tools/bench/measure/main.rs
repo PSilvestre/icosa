@@ -1,6 +1,6 @@
 //! Time one operation. Check its result after the timed samples.
 mod allocations;
-use icosa::{Int, Pluto, Polyhedron, Problem, Set, SharedOptions, Solver, Split, Values};
+use icosa::{AffineOptions, Int, Polyhedron, Problem, Set, SharedOptions, Solver, Split, Values};
 use std::collections::BTreeSet;
 use std::hint::black_box;
 use std::io::{self, Read};
@@ -98,7 +98,7 @@ fn scheduling(op: &str, input: [&str; 3], timing: (usize, usize)) -> Result<()> 
     let required = problem.channel(icosa::Kind::Before);
     let solver = match op {
         "pluto" => Solver::default(),
-        "feautrier" => Solver::Feautrier(Pluto::default()),
+        "feautrier" => Solver::Feautrier(AffineOptions::default()),
         _ => Solver::Shared(SharedOptions::default()),
     };
     let solve = || problem.solve(&solver);

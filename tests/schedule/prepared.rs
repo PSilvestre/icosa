@@ -257,7 +257,8 @@ fn single_pairs_match_a_finite_oracle_for_either_child_order() -> Result<()> {
             assert_eq!(orders[1].guarantees(&required)?, reason.is_none(), "{a}{i} {b}{j}");
             let (before, after) = (Point::new(a, [i]), Point::new(b, [j]));
             let parameters = Values::new();
-            let witness = reason.map(|reason| OrderWitness { before, after, parameters, reason });
+            let witness =
+                reason.map(|reason| OrderWitness { rule: None, before, after, parameters, reason });
             assert_eq!(orders[0].counterexample(&required)?, witness);
         }
     }

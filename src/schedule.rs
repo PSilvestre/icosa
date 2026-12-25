@@ -7,36 +7,28 @@
 //!   loops and [`Schedule::rust`] prints them.
 //! - To investigate a stall, use [`Problem::analyze_cycle`] to look for an
 //!   instance cycle. [`Case`] saves a solve for replay in Rust, Python or the CLI.
-//!
-//! - [`memory`] assigns reusable slots to a finite plan.
-//! - [`retention`] measures live storage under a supplied clock and layout.
-//! - [`objectives`] ranks schedules over a bounded parameter context.
 mod dependence;
-pub use dependence::{Accesses, Dependences, conditional, reduction};
+pub use dependence::{Accesses, Bound, Dependences, conditional, reduction};
 mod diagnostics;
 pub use diagnostics::{Conflict, ConflictKind, CycleAnalysis, CycleProof};
-mod execution;
 pub mod explain;
 mod goals;
-pub use goals::Goals;
 use goals::order;
+pub use goals::{Goals, SoftGoal};
 mod loops;
-pub mod memory;
-pub use execution::{objectives, timeline};
 pub use loops::{
     Anchor, Band, Clock, Edit, Entry, Fork, Level, LoopIndex, LoopNode, LoopRange, Mark, Notes,
-    OrderFailure, OrderWitness, Rewrite, Schedule, Split, Times, Transformation, rust,
+    Rewrite, Schedule, Split, Times, rust,
 };
 mod pluto;
-pub use pluto::{Fusion, Hyperplane, Pluto};
+pub use pluto::{AffineOptions, Fusion, Hyperplane};
 mod prepared;
 pub use prepared::{
     Donation, DonationCheck, Reuse, ReuseCheck, StorageAnalysis, last_reader_orders,
 };
 mod problem;
-pub use problem::{DependenceWitness, Kind, Problem, Rule};
+pub use problem::{DependenceWitness, Kind, OrderFailure, OrderWitness, Problem, Rule};
 use problem::{inside, required, scoped};
-pub mod retention;
 mod search;
 pub use search::{ClockChange, SharedCache, SharedOptions};
 mod solve;

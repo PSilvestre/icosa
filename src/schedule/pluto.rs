@@ -17,7 +17,7 @@ use super::{
 use crate::algebra::{PairView, Side, Sign, where_signs};
 use crate::name::Var;
 use crate::solver::{Bounds, Formula};
-use crate::{Affine, Error, Int, Result, Set, Values, invalid};
+use crate::{Affine, Error, Int, Result, Set, Values};
 use links::{Link, Table, distances, required, restrict};
 use std::sync::Arc;
 
@@ -39,7 +39,7 @@ pub enum Fusion {
 /// Per-solve settings for Pluto and Feautrier.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Pluto {
+pub struct AffineOptions {
     /// Override the default objectives for named soft rules.
     pub goals: Goals,
     pub fusion: Fusion,
@@ -54,7 +54,7 @@ pub struct Pluto {
     pub budget: usize,
 }
 
-impl Default for Pluto {
+impl Default for AffineOptions {
     fn default() -> Self {
         Self {
             goals: Goals::new(),
@@ -67,7 +67,7 @@ impl Default for Pluto {
     }
 }
 
-impl Pluto {
+impl AffineOptions {
     /// Whether every plane of a row stays within the configured bounds.
     fn accepts(&self, row: &[Hyperplane]) -> bool {
         row.iter().all(|h| {
@@ -246,17 +246,18 @@ pub(super) enum Rows {
 
 /// Search for rows and check them against the original rules. The check is not part of the
 /// recorded search.
-pub(super) fn synthesize(problem: &Problem, options: &Pluto, scheduler: Rows) -> Result<Schedule> {
-    if options.goals.weighted() {
-        return Err(invalid("only a shared clock accepts weights"));
-    }
+pub(super) fn synthesize(
+    problem: &Problem,
+    options: &AffineOptions,
+    scheduler: Rows,
+) -> Result<Schedule> {
     let Solved { rows, starts, ranks } = solve(problem, options, scheduler == Rows::Feautrier)?;
     explain::transition(None, Next::Done);
     let bands = rows::bands(&starts, rows.len())?;
     rows::checked(problem.clone(), &rows, bands, &ranks)
 }
 
-fn solve(problem: &Problem, options: &Pluto, feautrier: bool) -> Result<Solved> {
+fn solve(problem: &Problem, options: &AffineOptions, feautrier: bool) -> Result<Solved> {
     let (domain, ids) = (problem.domain(), &problem.0.ids);
     let goals::Resolved { objectives, priority } =
         options.goals.resolve(domain, problem.rules())?;

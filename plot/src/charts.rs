@@ -71,11 +71,10 @@ impl Axis<'_> {
         Ok(self.low.clone())
     }
 
+    /// Up to five integers from the low end, at equal distances.
     fn ticks(&self) -> Vec<Int> {
-        let span = self.high - self.low;
-        let mut ticks: Vec<_> = (0..=4).map(|i| self.low + &span * i / 4).collect();
-        ticks.dedup();
-        ticks
+        let step = ((self.high - self.low + 3) / 4).max(Int::from(1));
+        (0..=4).map(|i| self.low + &step * i).take_while(|tick| tick <= self.high).collect()
     }
 }
 

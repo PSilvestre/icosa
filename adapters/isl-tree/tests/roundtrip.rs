@@ -1,4 +1,4 @@
-use icosa::schedule::{Clock, Mark};
+use icosa::schedule::{Bound, Clock, Mark};
 use icosa::{Accesses, Edit, Error, Flow, Problem, Relation, Schedule, Split, Values};
 use icosa_isl_tree::{canonical, export, import, import_checked, import_staged};
 use std::io::Write;
@@ -189,7 +189,7 @@ fn root_expansion_retains_original_domain_after_edit() -> Result {
     let before = reads.analyze(p.domain(), old.times())?;
     let copies = Accesses { reads: "{E[i]->M[]:0<=i<2}".parse()?, ..reads };
     let after = copies.analyze(q.domain(), new.times())?;
-    let old = old.bind_effects(&before)?;
+    let old = Bound::new(old, before)?;
     let text = r#"{ domain: "{ A[] }", child: { contraction: "{ E[i] -> A[] }",
         expansion: "{ A[] -> E[i] : 0<=i<2 }", child: { schedule: "[{ E[i] -> [i] }]" } } }"#;
     let tree = import_staged(&old, text, &[], &q, &after)?;
@@ -197,7 +197,8 @@ fn root_expansion_retains_original_domain_after_edit() -> Result {
     let copy = tree.export()?;
     assert!(copy.contains("expansion") && copy.contains("copies"));
     check_loops(tree.schedule())?;
-    assert!(import_staged(&old, &copy, &[], &q, &after)?.schedule().has_effects());
+    let again = import_staged(&old, &copy, &[], &q, &after)?;
+    assert!(again.schedule().map()?.is_equal(&tree.schedule().map()?)?);
     assert!(import_staged(&old, &text.replace("0<=i<2", "0<=i<1"), &[], &q, &after).is_err());
     Ok(())
 }
@@ -213,8 +214,7 @@ fn root_extension_needs_the_inserted_effects_and_order() -> Result {
     let after = extended.analyze(q.domain(), new.times())?;
     let text = r#"{ domain: "{ A[] }", child: { extension: "{ [] -> S[] }",
         child: { sequence: [ { filter: "{ A[] }" }, { filter: "{ S[] }" } ] } } }"#;
-    assert!(import_staged(&old, text, &[], &q, &after).is_err());
-    let tree = import_staged(&old.bind_effects(&before)?, text, &[], &q, &after)?;
+    let tree = import_staged(&Bound::new(old, before)?, text, &[], &q, &after)?;
     assert!(tree.export()?.contains("extension"));
     assert!(tree.schedule().guarantees(&"{A[]->S[]}".parse()?)?);
     check_loops(tree.schedule())?;
@@ -235,7 +235,8 @@ fn expansion_in_a_set_keeps_the_original_filter_and_band() -> Result {
         entry: "{M[i]:0<=i<3}".parse()?,
         ..Accesses::default()
     };
-    let old = old.bind_effects(&reads.analyze(p.domain(), old.times())?)?;
+    let before = reads.analyze(p.domain(), old.times())?;
+    let old = Bound::new(old, before)?;
     let copies = Accesses { reads: "{E[i,j]->M[i]:0<=i<3 and 0<=j<2}".parse()?, ..reads };
     let after = copies.analyze(q.domain(), new.times())?;
     let text = r#"{ domain: "{ A[i]:0<=i<3; B[i]:0<=i<3 }", child: {
@@ -260,7 +261,8 @@ fn extension_after_expansion_uses_the_reachable_band_prefix() -> Result {
     let mid = Schedule::from_map(q.clone(), &"{E[i]->[i]:0<=i<3}".parse()?)?;
     let new = Schedule::from_map(r.clone(), &"{E[i]->[i,0]:0<=i<3; S[i]->[i,1]:0<=i<3}".parse()?)?;
     let empty = Accesses::default();
-    let old = old.bind_effects(&empty.analyze(p.domain(), old.times())?)?;
+    let before = empty.analyze(p.domain(), old.times())?;
+    let old = Bound::new(old, before)?;
     let renamed = empty.analyze(q.domain(), mid.times())?;
     let writes = Accesses { must_writes: "{S[i]->T[i]:0<=i<3}".parse()?, ..empty };
     let after = writes.analyze(r.domain(), new.times())?;
@@ -289,7 +291,7 @@ fn extension_in_a_sequence_counts_only_band_members() -> Result {
     let new =
         Schedule::from_map(q.clone(), &"{A[]->[0,2,0]; S[]->[0,2,1]; B[]->[1,0,0]}".parse()?)?;
     let before = Accesses::default().analyze(p.domain(), old.times())?;
-    let old = old.bind_effects(&before)?;
+    let old = Bound::new(old, before)?;
     let writes = Accesses { must_writes: "{S[]->T[]}".parse()?, ..Accesses::default() };
     let after = writes.analyze(q.domain(), new.times())?;
     let text = r#"{ domain: "{ A[]; B[] }", child: { sequence: [

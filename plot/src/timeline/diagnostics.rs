@@ -1,8 +1,8 @@
 use super::{panel, plan};
-use crate::draw::{Link, PURPLE, Panel, SLATE, TEAL, px, short};
+use crate::draw::{Link, PURPLE, Panel, SLATE, TEAL, px, short, short_point};
 use crate::{Error, Figure, Result, check_limit};
 use icosa::schedule::{Conflict, ConflictKind};
-use icosa::{Error as Failure, Kind, Name, Point, Problem, Values};
+use icosa::{Error as Failure, Kind, Name, OrderFailure, OrderWitness, Point, Problem, Values};
 
 struct Pair<'a> {
     rule: Name,
@@ -36,7 +36,7 @@ impl<'a> Pair<'a> {
         p.end();
         for (x, point, anchor) in [(390.0, self.from, "end"), (498.0, self.to, "start")] {
             p.point(point);
-            p.text(x, y + 5.0, short(point, 19), 13.0, anchor);
+            p.text(x, y + 5.0, short_point(point, 19), 13.0, anchor);
             p.end();
         }
     }
@@ -118,9 +118,15 @@ pub fn conflict(conflict: &Conflict, limit: usize) -> Result<Figure> {
 pub fn diagnostic(error: &Failure, limit: usize) -> Result<Figure> {
     check_limit(limit)?;
     let title = match error {
-        Failure::Violation { rule, before, after, parameters, unordered } => {
-            let pair = Pair::required(*rule, before, after, parameters);
-            let title = if *unordered { "Missing order" } else { "Order violation" };
+        Failure::Violation(pair) => {
+            let OrderWitness { rule, before, after, parameters, reason } = &**pair;
+            let rule = rule.unwrap_or(Name::ANONYMOUS);
+            let title = match reason {
+                OrderFailure::Reversed => "Order violation",
+                OrderFailure::Unordered => "Missing order",
+                OrderFailure::MissingClock => "Missing time",
+            };
+            let pair = Pair::required(rule, before, after, parameters);
             return pairs(title, std::iter::once(pair), limit, false);
         }
         Failure::Cycle(edges) => {

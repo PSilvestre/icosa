@@ -108,7 +108,7 @@ fn explicit_order_survives_privatization() -> Result<()> {
     let checked = reduction.privatize(&original, &map, &partials)?;
     assert!(matches!(
         banded(&checked, WAVES),
-        Err(Error::Violation { rule, .. }) if rule == "publish".into()
+        Err(Error::Violation(w)) if w.rule == Some("publish".into())
     ));
     Ok(())
 }

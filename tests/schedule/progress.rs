@@ -1,5 +1,5 @@
 use crate::nm;
-use icosa::{Error, Point, Problem, Relation, Request, Result, Set};
+use icosa::{Error, OrderFailure, Point, Problem, Relation, Request, Result, Set};
 
 #[test]
 fn publication_must_precede_each_decision_even_when_bodies_may_be_skipped() -> Result<()> {
@@ -9,18 +9,17 @@ fn publication_must_precede_each_decision_even_when_bodies_may_be_skipped() -> R
         .parse()?;
     let order: Relation = "[N] -> { Pub[i] -> Test[i] : 0 <= i < N }".parse()?;
     problem.check_order(&order)?;
-    for (candidate, tied) in [(Relation::default(), true), (order.reverse(), false)] {
-        let Err(Error::Violation { rule, before, after, parameters, unordered }) =
-            problem.check_order(&candidate)
-        else {
+    let candidates =
+        [(Relation::default(), OrderFailure::Unordered), (order.reverse(), OrderFailure::Reversed)];
+    for (candidate, reason) in candidates {
+        let Err(Error::Violation(pair)) = problem.check_order(&candidate) else {
             panic!("expected a publication witness")
         };
-        assert_eq!(rule, nm("publish"));
-        assert_eq!(unordered, tied);
-        let i = before.coordinates[0].clone();
-        assert!(i >= 0.into() && i < parameters[&nm("N")]);
-        assert_eq!(*before, Point::new("Pub", [i.clone()]));
-        assert_eq!(*after, Point::new("Test", [i]));
+        assert_eq!((pair.rule, pair.reason), (Some(nm("publish")), reason));
+        let i = pair.before.coordinates[0].clone();
+        assert!(i >= 0.into() && i < pair.parameters[&nm("N")]);
+        assert_eq!(pair.before, Point::new("Pub", [i.clone()]));
+        assert_eq!(pair.after, Point::new("Test", [i]));
     }
     Ok(())
 }

@@ -3,10 +3,10 @@ mod diagnostics;
 
 pub use dependences::dependences;
 
-use crate::draw::{BLUE, Panel, RED, SLATE, TEAL, px, short};
+use crate::draw::{BLUE, Panel, RED, SLATE, TEAL, px, short_point};
 use crate::{Error, Figure, Result, check_limit};
-use icosa::schedule::memory::{LiveRange, MemoryPlan};
 use icosa::schedule::{CheckedPlan, Step};
+use icosa_planning::memory::{LiveRange, MemoryPlan};
 
 pub use diagnostics::{conflict, diagnostic, problem};
 
@@ -70,7 +70,7 @@ pub fn plan(checked: &CheckedPlan, limit: usize) -> Result<Figure> {
             p.rect(x, y - 14.0, 114.0, 28.0, fill, outline);
             p.text(x + 16.0, y + 4.0, if parallel { group } else { group + j }, 11.0, "middle");
             p.line(x + 32.0, y - 14.0, x + 32.0, y + 14.0, "#aaa");
-            p.text(x + 73.0, y + 4.0, short(point, 9), 12.0, "middle");
+            p.text(x + 73.0, y + 4.0, short_point(point, 9), 12.0, "middle");
             p.end();
         }
         group += groups(step);
@@ -143,8 +143,8 @@ pub fn memory(plan: &MemoryPlan, limit: usize) -> Result<Figure> {
         p.titled(&format!("{point} · {bytes} B · groups {start}–{end}"));
         p.rect(x + inset, y - 13.0, span - inset * 2.0, 26.0, "#d9edfb", BLUE);
         if span >= 52.0 {
-            let label = if span >= 100.0 { short(point, 11) } else { short(point, 6) };
-            p.text(x + span / 2.0, y + 4.0, label, 12.0, "middle");
+            let room = if span >= 100.0 { 11 } else { 6 };
+            p.text(x + span / 2.0, y + 4.0, short_point(point, room), 12.0, "middle");
         }
         p.end();
         p.end();

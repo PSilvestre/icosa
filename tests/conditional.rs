@@ -1,8 +1,8 @@
 use icosa::schedule::conditional::{self, Conditional};
 use icosa::schedule::{Band, Entry};
 use icosa::{
-    Accesses, Affine, Edit, Error, Level, LoopIndex, Notes, Pluto, Problem, Relation, Result,
-    Reuse, ReuseCheck, Rule, Schedule, Solver, Times,
+    Accesses, Affine, AffineOptions, Edit, Error, Level, LoopIndex, Notes, Problem, Relation,
+    Result, Reuse, ReuseCheck, Rule, Schedule, Solver, Times,
 };
 
 /// One group of levels. Instances with equal times are unordered.
@@ -21,13 +21,13 @@ fn separate_condition_activates_only_adjacent_edges() -> Result<()> {
     }];
     let wrong = banded(&p, "{A[]->[0];B[]->[2];C[]->[1];D[]->[3]}")?;
     assert!(
-        matches!(conditional::check(&p,&wrong,&guards),Err(Error::Violation{rule,..}) if rule=="protect".into())
+        matches!(conditional::check(&p,&wrong,&guards),Err(Error::Violation(w)) if w.rule == Some("protect".into()))
     );
     let equal = banded(&p, "{A[]->[2];B[]->[2];C[]->[1];D[]->[3]}")?;
     conditional::check(&p, &equal, &guards)?;
     let good = banded(&p, "{A[]->[0];B[]->[1];C[]->[2];D[]->[3]}")?;
     conditional::check(&p, &good, &guards)?;
-    let solved = conditional::solve(&p, &Solver::Auto(Pluto::default()), &guards)?;
+    let solved = conditional::solve(&p, &Solver::Auto(AffineOptions::default()), &guards)?;
     let change = Edit::Split {
         path: vec![],
         depth: 0,

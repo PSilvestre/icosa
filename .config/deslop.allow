@@ -9,9 +9,14 @@ field-leak icosa::schedule::loops::partial::Schedule::problem
 field-leak icosa::schedule::loops::partial::Schedule::times
 # The timeline draws the edges that an analysis could not decide.
 field-leak icosa::schedule::dependence::Dependences::ambiguous
-# Sets, relations and their exact operations are one public type.
-shallow-module icosa::algebra::space
 # The Python classes return each other, as in `problem.solve().problem`.
-module-cycle icosa::analysis,icosa::builder,icosa::diagnostics,icosa::plot,icosa::scheduling
+module-cycle icosa::analysis,icosa::builder,icosa::diagnostics,icosa::inspection,icosa::plot,icosa::request,icosa::scheduling
+# A replay prints the tie order that a saved goal names.
+field-leak icosa::schedule::goals::Goals::ties
+# The timeline and the reports read a finished plan. Nothing outside it changes the slots.
+field-leak icosa_planning::memory::MemoryPlan::assignments
+field-leak icosa_planning::memory::MemoryPlan::checked
+# A step of the affine search can start a smaller search.
+module-cycle icosa::schedule::pluto::axes,icosa::schedule::pluto::cluster,icosa::schedule::pluto::coefficients,icosa::schedule::pluto::route,icosa::schedule::pluto::sinks,icosa::schedule::pluto::weighted
 # Ranking reports read the public choices. Only Frontier updates capacities and preferences.
-field-leak icosa::schedule::execution::objectives::frontier::Frontier::choices
+field-leak icosa_planning::objectives::frontier::Frontier::choices

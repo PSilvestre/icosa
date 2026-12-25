@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 icosa = { path = "..", default-features = false }
+icosa-planning = { path = "../planning", default-features = false }
 thiserror.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

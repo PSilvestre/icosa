@@ -33,8 +33,10 @@ fn caller_rules_extend_only_the_requested_problem() -> Result<()> {
     facts.check(&schedule)?;
     assert!(matches!(
         schedule.check(&extended),
-        Err(Error::Violation { rule, before, after, unordered: false, .. })
-            if rule == "next".into() && before.to_string() == "R[0]" && after.to_string() == "W[1]"
+        Err(Error::Violation(w))
+            if w.rule == Some("next".into())
+                && (w.before.to_string(), w.after.to_string()) == ("R[0]".into(), "W[1]".into())
+                && w.reason == icosa::OrderFailure::Reversed
     ));
     Ok(())
 }
@@ -93,7 +95,8 @@ fn sources_survive_by_location_at_reads_and_exit() -> Result<()> {
     let reversed = "{ B[] -> A[]; A[] -> R[]; B[] -> R[] }".parse()?;
     assert!(matches!(
         facts.problem()?.check_order(&reversed),
-        Err(Error::Violation { rule, unordered: false, .. }) if rule == "WAW".into()
+        Err(Error::Violation(w))
+            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("WAW".into())
     ));
     Ok(())
 }
@@ -111,7 +114,8 @@ fn anti_dependence_prevents_clobbering_a_live_value() -> Result<()> {
         .parse()?;
     assert!(matches!(
         facts.problem()?.check_order(&candidate),
-        Err(Error::Violation { rule, unordered: false, .. }) if rule == "WAR".into()
+        Err(Error::Violation(w))
+            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("WAR".into())
     ));
     Ok(())
 }
@@ -153,7 +157,10 @@ fn ambiguous_writers_cannot_be_resolved_by_a_solver_tie_break() -> Result<()> {
     assert!(facts.flow().must.is_empty()?);
     assert!(facts.raw().is_equal(&before)?);
     assert!(facts.ambiguous().is_equal(&"{ A[] -> B[]; B[] -> A[] }".parse()?)?);
-    assert!(matches!(facts.problem(), Err(Error::Violation { unordered: true, .. })));
+    assert!(matches!(
+        facts.problem(),
+        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Unordered
+    ));
     Ok(())
 }
 

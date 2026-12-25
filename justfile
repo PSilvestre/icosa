@@ -71,8 +71,8 @@ test:
 
 # Check the library without Rayon.
 serial:
-    cargo clippy -p icosa --no-default-features --all-targets --locked -- -D warnings
-    cargo nextest run -p icosa --no-default-features --all-targets --locked
+    cargo clippy -p icosa -p icosa-planning --no-default-features --all-targets --locked -- -D warnings
+    cargo nextest run -p icosa -p icosa-planning --no-default-features --all-targets --locked
 
 # Check the ISL schedule tree adapter. It needs a C++17 compiler and the ISL headers.
 adapter-test:
@@ -96,7 +96,7 @@ batches cap="15":
 
 # Solve a .poly problem or repeat a saved solve. Use --help for options.
 replay +args:
-    @cargo run --quiet --locked --bin icosa-replay -- "$@"
+    @cargo run --quiet --locked -p icosa-planning --bin icosa-replay -- "$@"
 
 # Run all Git hooks.
 prek:
@@ -120,7 +120,7 @@ ci-web: course-wheel
 # Check links, headings and private paths in the documentation, then the links of the API reference.
 docs:
     python3 -B tools/check_docs.py
-    RUSTDOCFLAGS="-D warnings" cargo doc -p icosa -p icosa-plot --no-deps --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc -p icosa -p icosa-planning -p icosa-plot --no-deps --locked
 
 # Force the backup counting method and compare it with a slower reference.
 diagnostics $RUSTFLAGS="--cfg icosa_diagnostics" $CARGO_TARGET_DIR="target/diagnostics":

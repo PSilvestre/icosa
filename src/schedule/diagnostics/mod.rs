@@ -159,7 +159,7 @@ impl Problem {
     fn family_conflict(&self, strategy: &SharedOptions) -> Result<Conflict> {
         // The original solve validated the objectives. Drop all of them,
         // including derived goals that could refer to a deleted hard rule.
-        let family = SharedOptions { goals: Goals::new(), ..strategy.clone() };
+        let family = SharedOptions { goals: Goals::new(), weights: Vec::new(), ..strategy.clone() };
         let mut core = self.orders(|_| true);
         let (mut witnesses, mut clocks) = (Vec::new(), Vec::new());
         let mut cache = SharedCache::default();

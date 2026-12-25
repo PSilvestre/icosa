@@ -1,10 +1,11 @@
 //! Choose a solver by value or by name. Every solver returns a checked schedule.
 mod file;
-use super::pluto::{self, Pluto, Rows};
-use super::{Goals, Problem, Schedule, SharedOptions, explain};
+use super::explain::{self, Next};
+use super::goals::Resolved;
+use super::pluto::{self, AffineOptions, Rows};
+use super::{Goals, Problem, Schedule, SharedOptions};
 use crate::{Error, Result, invalid, runtime};
 pub use file::Case;
-pub(in crate::schedule) use file::ProblemFile;
 
 /// A solver with its goals, limits and options.
 ///
@@ -15,14 +16,14 @@ pub(in crate::schedule) use file::ProblemFile;
 pub enum Solver {
     /// Statement-specific affine rows grouped into permutable bands. Greedy row selection can
     /// stall even if a different prefix would succeed.
-    Pluto(Pluto),
+    Pluto(AffineOptions),
     /// Prioritize carrying whole dependence pieces at each row. It scores soft rules only in
     /// explicit tiers, and rejects [`Goals::near`] and [`Goals::align`] without them.
-    Feautrier(Pluto),
-    /// Pluto, then Feautrier only on [`Error::Stalled`]. Each search has its own budget.
-    /// A [`crate::Request`] bounds the total work of both. The second search ignores the soft
-    /// rules that are not in a tier.
-    Auto(Pluto),
+    Feautrier(AffineOptions),
+    /// Pluto, then Feautrier if Pluto stalls or meets a limit of its own. Each search has its
+    /// own budget. A [`crate::Request`] bounds both, so its limits end the solve. The second
+    /// search ignores the soft rules that are not in a tier.
+    Auto(AffineOptions),
     /// One common slope with an offset per statement. [`Error::Exhausted`] rules out only
     /// the selected family.
     Shared(SharedOptions),
@@ -30,7 +31,7 @@ pub enum Solver {
 
 impl Default for Solver {
     fn default() -> Self {
-        Self::Pluto(Pluto::default())
+        Self::Pluto(AffineOptions::default())
     }
 }
 
@@ -38,9 +39,9 @@ impl Solver {
     /// Default options of `pluto`, `feautrier`, `auto` or `shared`.
     pub fn named(name: &str) -> Result<Self> {
         Ok(match name {
-            "pluto" => Self::Pluto(Pluto::default()),
-            "feautrier" => Self::Feautrier(Pluto::default()),
-            "auto" => Self::Auto(Pluto::default()),
+            "pluto" => Self::Pluto(AffineOptions::default()),
+            "feautrier" => Self::Feautrier(AffineOptions::default()),
+            "auto" => Self::Auto(AffineOptions::default()),
             "shared" => Self::Shared(SharedOptions::default()),
             _ => return Err(invalid(format!("unknown scheduler {name}"))),
         })
@@ -91,14 +92,22 @@ impl Solver {
     /// Reject goals that this solver cannot score.
     fn check_goals(&self) -> Result<()> {
         let goals = self.goals();
-        if goals.weighted() && !matches!(self, Self::Shared(_)) {
-            return Err(invalid("only a shared clock accepts weights"));
-        }
         let preferred = !goals.temporary()?.is_empty();
         if preferred && !goals.explicit() && matches!(self, Self::Feautrier(_)) {
             return Err(invalid("feautrier needs a tier that lists the near or align goal"));
         }
         Ok(())
+    }
+
+    /// The scored rules of `problem`.
+    fn resolve(&self, problem: &Problem) -> Result<Resolved> {
+        self.check_goals()?;
+        match self {
+            Self::Shared(options) => problem.shared_goals(options),
+            Self::Pluto(_) | Self::Feautrier(_) | Self::Auto(_) => {
+                self.goals().resolve(problem.domain(), problem.rules())
+            }
+        }
     }
 }
 
@@ -109,12 +118,13 @@ impl Problem {
     /// [`Self::analyze_cycle`]. A limit leaves the question undecided.
     ///
     /// ```
-    /// use icosa::{Goals, Pluto, Problem, Solver};
+    /// use icosa::{AffineOptions, Goals, Problem, Solver};
     /// let domain = "{ A[i] : 0 <= i < 4; B[] }".parse()?;
     /// let edges = "{ A[i] -> A[i+1] }".parse()?;
     /// let problem = Problem::from_dependencies(domain, edges)?;
     /// let goals = Goals::new().near("{ A[3] -> B[] }".parse()?).tie_break(["A", "B"]);
-    /// let schedule = problem.solve(&Solver::Pluto(Pluto { goals, ..Default::default() }))?;
+    /// let options = AffineOptions { goals, ..Default::default() };
+    /// let schedule = problem.solve(&Solver::Pluto(options))?;
     /// assert!(schedule.map()?.is_injective()?);
     /// # Ok::<(), icosa::Error>(())
     /// ```
@@ -124,17 +134,34 @@ impl Problem {
             match solver {
                 Solver::Pluto(options) => pluto::synthesize(self, options, Rows::Pluto),
                 Solver::Feautrier(options) => pluto::synthesize(self, options, Rows::Feautrier),
-                Solver::Auto(options) => match pluto::synthesize(self, options, Rows::Pluto) {
-                    Err(Error::Stalled) => {
-                        runtime::check()?;
-                        let next = explain::Next::Solver("feautrier");
-                        explain::transition(Some(&Error::Stalled), next);
-                        pluto::synthesize(self, options, Rows::Feautrier)
-                    }
-                    result => result,
-                },
+                Solver::Auto(options) => self.automatic(options),
                 Solver::Shared(options) => self.shared(options),
             }
         })
+    }
+
+    fn automatic(&self, options: &AffineOptions) -> Result<Schedule> {
+        let first = match pluto::synthesize(self, options, Rows::Pluto) {
+            Err(error) if open(&error) => error,
+            result => return result,
+        };
+        runtime::check()?;
+        explain::transition(Some(&first), Next::Solver("feautrier"));
+        let second = pluto::synthesize(self, options, Rows::Feautrier);
+        if let Err(error @ Error::Stalled) = &second {
+            // A limit leaves more to try than a stall, so it decides the error.
+            explain::transition(Some(error), Next::Done);
+            return Err(first);
+        }
+        second
+    }
+}
+
+/// Whether another search under the same request can still find a schedule.
+fn open(error: &Error) -> bool {
+    match error {
+        Error::Stalled => true,
+        Error::Limit(reason) => !reason.is_request_resource(),
+        _ => false,
     }
 }

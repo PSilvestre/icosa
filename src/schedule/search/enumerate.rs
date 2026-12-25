@@ -48,7 +48,7 @@ impl Search {
             loop {
                 *budget =
                     budget.checked_sub(1).ok_or(Error::Limit(LimitReason::ExecutionClocks))?;
-                crate::runtime::charge(crate::Work::Feasibility)?;
+                crate::runtime::charge(crate::Work::Feasibility, 1)?;
                 for (rank, &i) in order.iter().enumerate() {
                     ranks[ids[i]] = rank;
                 }

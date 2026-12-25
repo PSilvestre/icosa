@@ -15,8 +15,7 @@ pub(super) use clock::dot;
 pub use emit::rust;
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive};
-pub use order::{OrderFailure, OrderWitness};
-pub use partial::{Anchor, Band, Edit, Mark, Notes, Rewrite, Schedule, Transformation};
+pub use partial::{Anchor, Band, Edit, Mark, Notes, Rewrite, Schedule};
 pub use program::{LoopIndex, LoopNode, LoopRange, Split};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -381,7 +380,9 @@ impl Times {
         Ok(prefix)
     }
 
-    pub(in crate::schedule) fn map(&self, domain: &Set) -> Result<Relation> {
+    /// The map from each instance to all its levels, with the spaces and parameters of `domain`.
+    /// Instances that these times leave unordered can share a value.
+    pub fn map(&self, domain: &Set) -> Result<Relation> {
         self.prefix(domain, self.width())
     }
 

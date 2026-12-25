@@ -1,4 +1,4 @@
-use super::{DependenceWitness, Kind, Problem, Rule, order};
+use super::{DependenceWitness, Kind, OrderFailure, Problem, Rule, order};
 use crate::{Error, Int, Name, Point, Relation, Result, Values, invalid};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -105,20 +105,25 @@ impl CheckedPlan {
         &self.0.observations
     }
 
-    /// Event indices identify points even within an unordered step.
-    pub(super) fn events(&self) -> impl Iterator<Item = &Point> {
+    /// The events in plan order. Their positions here are the indices of
+    /// [`Self::dependencies`]. Events of an unordered step have indices too.
+    pub fn events(&self) -> impl Iterator<Item = &Point> {
         self.plan().0.iter().flat_map(Step::points)
     }
 
-    pub(super) fn parameters(&self) -> &Values {
+    /// The binding of this execution.
+    pub fn parameters(&self) -> &Values {
         &self.0.parameters
     }
 
-    pub(super) fn orders_from(&self, producer: Name) -> Result<&BTreeMap<Name, Edges>> {
+    /// The required pairs from each event of `producer` to a later one, by rule. A rule from this
+    /// statement without pairs at this binding has an empty list.
+    pub fn orders_from(&self, producer: Name) -> Result<&BTreeMap<Name, Vec<(usize, usize)>>> {
         self.0.orders.get(&producer).ok_or_else(|| invalid(format!("unknown producer {producer}")))
     }
 
-    pub(super) fn dependencies(&self) -> impl Iterator<Item = (usize, usize)> {
+    /// The pairs of every required rule. A pair of two rules occurs twice.
+    pub fn dependencies(&self) -> impl Iterator<Item = (usize, usize)> {
         self.0.orders.values().flat_map(|rules| rules.values().flatten().copied())
     }
 
@@ -240,9 +245,11 @@ impl<'a> Finite<'a> {
                 if rule.kind == Kind::Before {
                     let order = plan.compare(x, y);
                     if !order.is_lt() {
-                        let unordered = order.is_eq() && a != b;
+                        let tied = order.is_eq() && a != b;
+                        let reason =
+                            if tied { OrderFailure::Unordered } else { OrderFailure::Reversed };
                         let pair = (a.clone(), b.clone(), self.parameters.clone());
-                        return Err(DependenceWitness::new(rule.name, pair).violation(unordered));
+                        return Err(DependenceWitness::new(rule.name, pair).violation(reason));
                     }
                     let produced = orders.entry(a.space.name()).or_default();
                     produced.entry(rule.name).or_default().push((x.event, y.event));

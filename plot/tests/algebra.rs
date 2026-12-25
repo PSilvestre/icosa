@@ -87,3 +87,24 @@ fn parameterized_skew_preserves_correspondence() -> Result<()> {
     assert!(!svg.contains("B[1,0]"));
     Ok(())
 }
+
+#[test]
+fn long_names_give_way_before_coordinates() -> Result<()> {
+    let set = "{ PreconditionedConjugateGradientResidual[i,j,k] : 0<=i<2 and j=0 and k=7 }";
+    let map = "{ PreconditionedConjugateGradientResidual[i,j,k] -> OutputAccumulatorBuffer[i] }";
+    let (set, map) = (set.parse()?, map.parse::<Relation>()?);
+    let svg = relation(&map, Some(&set), &Values::new(), 4)?.svg();
+    for coordinates in ["…[0,0,7]<", "…[1,0,7]<"] {
+        assert_eq!(svg.matches(coordinates).count(), 1, "{coordinates}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_transformation_names_both_spaces() -> Result<()> {
+    let map = "{ A[i] -> B[i+1] : 0<=i<3 }".parse()?;
+    let svg = relation(&map, None, &Values::new(), 3)?.svg();
+    assert!(svg.contains("Source   /   A"));
+    assert!(svg.contains("Image   /   B"));
+    Ok(())
+}

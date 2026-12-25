@@ -39,3 +39,15 @@ fn charts_compare_exact_integers_and_remove_dominated_choices() -> Result<()> {
     assert!(curve.save("unsupported.invalid").is_err());
     Ok(())
 }
+
+#[test]
+fn chart_ticks_lie_at_equal_distances() -> Result<()> {
+    let samples: Vec<_> = (1..=12).map(|n| (Int::from(n), Int::from(5))).collect();
+    let svg = curve("cells", "n", &samples)?.svg();
+    let ticks = svg.split(r#"y="362" text-anchor="middle" font-size="13">"#).skip(1);
+    let label = |rest: &str| rest.split_once('<').unwrap().0.parse::<i32>().unwrap();
+    let ticks: Vec<_> = ticks.map(label).collect();
+    assert!(ticks.len() > 2);
+    assert!(ticks.windows(3).all(|t| t[1] - t[0] == t[2] - t[1]), "{ticks:?}");
+    Ok(())
+}

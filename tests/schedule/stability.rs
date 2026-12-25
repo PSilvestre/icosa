@@ -54,10 +54,12 @@ fn an_edited_order_has_a_replayable_witness() -> Result<()> {
         move={B[0]->A[0]}"
         .parse()?;
     let (new, change) = q.reschedule(&s, &old)?;
-    let ClockChange::Violation(edge) = change else { panic!() };
-    assert_eq!(edge.rule, icosa::Name::from("move"));
-    assert_eq!(edge.before, Point::new("B", [0]));
-    assert_eq!(edge.after, Point::new("A", [0]));
+    let ClockChange::Violation(pair) = change else { panic!() };
+    assert_eq!(pair.rule, Some("move".into()));
+    assert_eq!(pair.before, Point::new("B", [0]));
+    assert_eq!(pair.after, Point::new("A", [0]));
+    let error = q.check_clock(old.clone()).unwrap_err();
+    assert_eq!(error, Error::Violation(pair));
     assert!(new.guarantees(&"{B[0]->A[0]}".parse()?)?);
     let request = Request::new(Some(0), None);
     assert!(matches!(request.run(|| q.reschedule(&s, &old)), Err(Error::Limit(_))));

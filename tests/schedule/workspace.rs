@@ -1,6 +1,7 @@
 use crate::pluto;
 use icosa::{
-    Context, Error, Fusion, Goals, Kind, LimitReason, Pluto, Problem, Request, Result, Solver,
+    AffineOptions, Context, Error, Fusion, Goals, Kind, LimitReason, Problem, Request, Result,
+    Solver,
 };
 use std::fmt::Write;
 
@@ -16,7 +17,7 @@ fn joint_solve_accepts_a_wide_model_that_fits() -> Result<()> {
         write!(domain, "; S{i}[]").unwrap();
     }
     let p: Problem = format!("domain={{{domain}}}\norder={{S0[] -> A[i]}}").parse()?;
-    let opts = Pluto { fusion: Fusion::Joint, ..Pluto::default() };
+    let opts = AffineOptions { fusion: Fusion::Joint, ..AffineOptions::default() };
     let request = Request::default().with_workspace_limit(192 << 20);
     let schedule = request.run(|| pluto(&p, &opts))?;
     assert!(schedule.guarantees(&p.channel(Kind::Before))?);
@@ -27,7 +28,7 @@ fn joint_solve_accepts_a_wide_model_that_fits() -> Result<()> {
 #[test]
 fn peak_is_live_across_copies_and_released_after_each_solve() -> Result<()> {
     let p: Problem = GRID.parse()?;
-    let opts = Pluto { fusion: Fusion::Joint, ..Pluto::default() };
+    let opts = AffineOptions { fusion: Fusion::Joint, ..AffineOptions::default() };
     let pool = Context::new(1)?;
     let solve = || pool.run(|| pluto(&p, &opts));
     let first = Request::default();
@@ -60,7 +61,7 @@ fn automatic_decomposition_shares_the_work_limit() -> Result<()> {
     let p: Problem = GRID.parse()?;
     let pool = Context::new(if cfg!(feature = "parallel") { 2 } else { 1 })?;
     for goals in [Goals::new(), Goals::new().tier([("close", 1)])] {
-        let options = Pluto { goals, ..Pluto::default() };
+        let options = AffineOptions { goals, ..AffineOptions::default() };
         let request = |work| Request::new(work, None).with_workspace_limit(0);
         let solve = || pool.run(|| pluto(&p, &options));
         let full = request(None);
@@ -85,8 +86,11 @@ fn interrupts_take_priority_over_workspace_fallback() -> Result<()> {
     let p: Problem = GRID.parse()?;
     let cancelled = Request::default().with_workspace_limit(0);
     let expired = Request::new(None, Some(std::time::Instant::now())).with_workspace_limit(0);
-    assert!(matches!(expired.run(|| pluto(&p, &Pluto::default())), Err(Error::Deadline)));
+    assert!(matches!(expired.run(|| pluto(&p, &AffineOptions::default())), Err(Error::Deadline)));
     cancelled.cancel();
-    assert!(matches!(cancelled.run(|| pluto(&p, &Pluto::default())), Err(Error::Cancelled)));
+    assert!(matches!(
+        cancelled.run(|| pluto(&p, &AffineOptions::default())),
+        Err(Error::Cancelled)
+    ));
     Ok(())
 }

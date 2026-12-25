@@ -53,9 +53,6 @@ impl Schedule {
         contraction: &Relation,
         order: &[Name],
     ) -> Result<Self> {
-        if self.has_effects() {
-            return Err(Error::Unsupported("use expansion to pull back checked effects"));
-        }
         let ranks = problem.ranks(order)?;
         let contraction = completed(problem.domain(), self.problem.domain(), contraction)?;
         let rank = self.times.ranked_tail();
@@ -110,7 +107,6 @@ impl Schedule {
         &self,
         candidate: Self,
         contraction: &Relation,
-        original: &Problem,
         expanded: &Problem,
     ) -> Result<Self> {
         let reverse = contraction.reverse();
@@ -126,7 +122,7 @@ impl Schedule {
             anchors.push(Anchor { prefix: contraction.then(&anchor.prefix)?, ..anchor.clone() });
         }
         let pullback = |pairs: &Relation| contraction.then(pairs)?.then(&reverse);
-        candidate.retain(Some((self, original)), anchors, expanded, pullback)
+        candidate.retain(Some(self), anchors, expanded, pullback)
     }
 
     /// Insert new instances at a prescribed prefix. The placement relation
@@ -137,7 +133,6 @@ impl Schedule {
         candidate: Self,
         placement: &Relation,
         depth: usize,
-        original: &Problem,
         extended: &Problem,
     ) -> Result<Self> {
         let (domain, target) = (self.problem.domain(), candidate.problem.domain());
@@ -161,19 +156,19 @@ impl Schedule {
         let mut anchors = self.notes.anchors.clone();
         let prefix = prefix.union(&placement.reverse());
         anchors.push(Anchor { path: Vec::new(), depth, options: Vec::new(), prefix });
-        candidate.retain(Some((self, original)), anchors, extended, |pairs| Ok(pairs.clone()))
+        candidate.retain(Some(self), anchors, extended, |pairs| Ok(pairs.clone()))
     }
 
-    /// Check these times against their own rules, those of `next`, and the pulled back rules
-    /// of `old` and `original`.
+    /// Check these times against their own rules, those of `next` and the pulled back rules of
+    /// `previous`.
     fn retain(
         mut self,
-        previous: Option<(&Self, &Problem)>,
+        previous: Option<&Self>,
         anchors: Vec<Anchor>,
         next: &Problem,
         pullback: impl Fn(&Relation) -> Result<Relation>,
     ) -> Result<Self> {
-        if let Some((old, _)) = previous {
+        if let Some(old) = previous {
             for mark in &old.notes.marks {
                 let levels = super::group(self.times.entries(), &mark.path)?;
                 let expected = pullback(&old.filter(&mark.path)?.identity()?)?.domain()?;
@@ -195,8 +190,8 @@ impl Schedule {
         for rule in required(problem.rules()).chain(required(next.rules())) {
             orders.entry(rule.name()).or_default().push(rule.pairs().clone());
         }
-        if let Some((old, original)) = previous {
-            for rule in required(old.problem.rules()).chain(required(original.rules())) {
+        if let Some(old) = previous {
+            for rule in required(old.problem.rules()) {
                 orders.entry(rule.name()).or_default().push(pullback(rule.pairs())?);
             }
         }

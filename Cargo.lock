@@ -248,10 +248,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "icosa-planning"
+version = "0.22.2"
+dependencies = [
+ "icosa",
+ "num-traits",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "icosa-plot"
 version = "0.22.2"
 dependencies = [
  "icosa",
+ "icosa-planning",
  "resvg",
  "svg2pdf",
  "thiserror",
@@ -262,6 +273,7 @@ name = "icosa-python"
 version = "0.22.2"
 dependencies = [
  "icosa",
+ "icosa-planning",
  "icosa-plot",
  "num-bigint",
  "pyo3",

@@ -220,20 +220,22 @@ thread_local! {
     static ACTIVE: RefCell<Option<Request>> = const { RefCell::new(None) };
 }
 
-/// Work and high-water mark of the active request, without spending work.
-pub(crate) fn snapshot() -> (usize, usize) {
-    ACTIVE.with_borrow(|r| r.as_ref().map_or((0, 0), |r| (r.total(), r.peak_workspace_bytes())))
-}
-
-pub(crate) fn charge(work: Work) -> Result<()> {
-    charge_many(work, 1)
-}
-
 pub(crate) fn region() -> Result<()> {
-    charge(Work::Region)
+    charge(Work::Region, 1)
 }
 
-pub(crate) fn charge_many(work: Work, units: usize) -> Result<()> {
+/// Count work of a caller's own loop toward the active [`Request`], if any. Fails once the
+/// request is cancelled, late or out of work. Zero units only check that.
+///
+/// ```
+/// use icosa::{Error, LimitReason, Request, Work, runtime::charge};
+///
+/// let request = Request::new(Some(10), None);
+/// let result = request.run(|| (0..4).try_for_each(|_| charge(Work::MemoryEvent, 3)));
+/// assert_eq!(result, Err(Error::Limit(LimitReason::RequestWork)));
+/// assert_eq!(request.count(Work::MemoryEvent), 10);
+/// ```
+pub fn charge(work: Work, units: usize) -> Result<()> {
     ACTIVE.with_borrow(|r| r.as_ref().map_or(Ok(()), |r| r.charge(work, units)))
 }
 
@@ -412,7 +414,7 @@ impl Traversal {
         let pending = self.0 + visits % BLOCK;
         let units = visits / BLOCK + pending / BLOCK;
         self.0 = pending % BLOCK;
-        if units == 0 { Ok(()) } else { charge_many(Work::Traversal, units) }
+        if units == 0 { Ok(()) } else { charge(Work::Traversal, units) }
     }
 }
 
@@ -447,7 +449,7 @@ pub(crate) fn expansion(tests: usize) -> Result<()> {
     if tests < 32 {
         return Ok(());
     }
-    charge_many(Work::Expansion, tests / 32)
+    charge(Work::Expansion, tests / 32)
 }
 
 fn current() -> Option<Request> {

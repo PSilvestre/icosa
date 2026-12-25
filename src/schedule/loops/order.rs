@@ -5,33 +5,13 @@ use crate::algebra::{
 };
 use crate::name::{Assignment, Var};
 use crate::runtime::{self, Traversal};
-use crate::schedule::{DependenceWitness, Kind, Rule, required};
+use crate::schedule::{DependenceWitness, Kind, OrderFailure, OrderWitness, Rule, required};
 use crate::solver::{Formula, Test};
-use crate::{Affine, Name, Point, Relation, Result, Values, invalid};
+use crate::{Affine, Name, Relation, Result, invalid};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::borrow::Cow;
 use std::ops::Range;
-
-/// Why a required pair is not in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OrderFailure {
-    /// An end has no time.
-    MissingClock,
-    /// The later instance has the earlier time, or both ends are one instance.
-    Reversed,
-    /// The times leave the two instances in either order.
-    Unordered,
-}
-
-/// A required pair and one parameter assignment on which its order fails.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OrderWitness {
-    pub before: Point,
-    pub after: Point,
-    pub parameters: Values,
-    pub reason: OrderFailure,
-}
 
 /// The part of `points` in every scope. A clause inside a scope is not split.
 pub(super) fn clip<'p>(points: &'p Formula, scopes: &[Formula]) -> Result<Cow<'p, Formula>> {
@@ -323,7 +303,7 @@ impl Times {
         for &name in self.parameters.iter().chain(names) {
             parameters.entry(name).or_default();
         }
-        Some(OrderWitness { before, after, parameters, reason })
+        Some(OrderWitness { rule: None, before, after, parameters, reason })
     }
 
     /// Whether both ends of every pair have times and each pair is in order.
@@ -381,8 +361,7 @@ impl Times {
             runtime::first(rule.pairs().pair_views(), |pair| {
                 let found = self.misordered(pair, Some(Sign::Negative))?;
                 Ok(found.map(|(reason, point)| {
-                    let witness = rule.witness(pair.source, pair.target, &point);
-                    witness.violation(reason == OrderFailure::Unordered)
+                    rule.witness(pair.source, pair.target, &point).violation(reason)
                 }))
             })
         })?;

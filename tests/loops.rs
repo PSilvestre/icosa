@@ -5,8 +5,8 @@ mod traces;
 use compile::{compile, run};
 use icosa::schedule::{Clock, Step, rust};
 use icosa::{
-    Edit, Error, LoopNode, LoopRange, Name, Pluto, Problem, Schedule, SharedOptions, Solver, Split,
-    Times, Values,
+    AffineOptions, Edit, Error, LoopNode, LoopRange, Name, Problem, Schedule, SharedOptions,
+    Solver, Split, Times, Values,
 };
 use traces::{check_known, check_traces};
 
@@ -348,8 +348,8 @@ fn compiled_component_schedules_preserve_fused_and_distributed_order() -> Result
         links("~")
     )
     .parse()?;
-    compare(&p.solve(&Solver::Pluto(Pluto::default()))?, "components")?;
-    compare(&p.solve(&Solver::Feautrier(Pluto::default()))?, "distributed")
+    compare(&p.solve(&Solver::Pluto(AffineOptions::default()))?, "components")?;
+    compare(&p.solve(&Solver::Feautrier(AffineOptions::default()))?, "distributed")
 }
 
 #[test]
@@ -626,14 +626,21 @@ fn a_known_parameter_settles_the_guards_that_read_it() -> Result<()> {
 }
 
 #[test]
-fn a_level_without_a_floor_form_is_checked_but_not_lowered() -> Result<()> {
+fn a_level_without_a_floor_form_can_reverse_a_pair() -> Result<()> {
     let map = "{A[i]->[i%2,i]:0<=i<6}".parse()?;
     let chain: Problem = "domain={A[i]:0<=i<6}\nnext={A[i]->A[i+1]}".parse()?;
     let rejected = Schedule::from_map(chain, &map);
-    assert!(matches!(rejected, Err(Error::Violation { unordered: false, .. })));
+    assert!(matches!(
+        rejected,
+        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
+    ));
+    Ok(())
+}
 
+#[test]
+fn a_level_without_a_floor_form_is_checked_but_not_lowered() -> Result<()> {
     let p: Problem = "domain={A[i]:0<=i<6}\nstep={A[i]->A[i+2]}".parse()?;
-    let schedule = Schedule::from_map(p, &map)?;
+    let schedule = Schedule::from_map(p, &"{A[i]->[i%2,i]:0<=i<6}".parse()?)?;
     let tiled = schedule.edit(&[tile(&[2])])?;
     for schedule in [schedule, tiled] {
         let order = ["A[0]", "A[2]", "A[4]", "A[1]", "A[3]", "A[5]"];

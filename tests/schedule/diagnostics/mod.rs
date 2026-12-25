@@ -117,8 +117,8 @@ fn widening_the_clock_family_removes_the_conflict() -> Result<()> {
         reverse={ A[i] -> A[i-1] }
         impossible={ A[0] ~! A[2] }"
         .parse()?;
-    let goals = Goals::new().weigh("impossible", 0, 100);
-    let mut strategy = SharedOptions { goals, ..SharedOptions::default() };
+    let weights = vec![("impossible".into(), 0, 100)];
+    let mut strategy = SharedOptions { weights, ..SharedOptions::default() };
     let conflict = problem.diagnose(&strategy, &Values::new(), 3)?.unwrap();
     assert_eq!(conflict.kind(), ConflictKind::Exhausted);
     assert_eq!(conflict.rules(), [nm("reverse")]);

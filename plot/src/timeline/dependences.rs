@@ -1,5 +1,5 @@
 use super::panel;
-use crate::draw::{BLUE, Link, ORANGE, PURPLE, RED, px, short};
+use crate::draw::{BLUE, Link, ORANGE, PURPLE, RED, px, short_point};
 use crate::{Figure, Result, check_limit};
 use icosa::{Dependences, Point, Values};
 
@@ -48,7 +48,7 @@ fn diagram(title: &str, rows: &[(Point, Point, &str, Link)], limit: usize) -> Re
         p.end();
         for (x, point, anchor) in [(320.0, from, "end"), (580.0, to, "start")] {
             p.point(point);
-            p.text(x, y + 5.0, short(point, 29), 16.0, anchor);
+            p.text(x, y + 5.0, short_point(point, 29), 16.0, anchor);
             p.end();
         }
     }

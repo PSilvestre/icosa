@@ -1,6 +1,6 @@
 use crate::pluto;
 use icosa::schedule::{Clock, Step};
-use icosa::{Affine, Error, Name, Pluto, Point, Problem, Result, Set, Values};
+use icosa::{Affine, AffineOptions, Error, Name, Point, Problem, Result, Set, Values};
 
 #[test]
 fn select_negative_times_and_unbounded_parameter_ranges() -> Result<()> {
@@ -28,13 +28,13 @@ fn band_selection_preserves_inner_order_and_handles_scalars() -> Result<()> {
     let p: Problem = "domain={ S[i,j]: 0<=i<5 and 0<=j<3 }
     order={ S[i,j]->S[i,j-1]; S[i,j]->S[i+1,j] }"
         .parse()?;
-    let s = pluto(&p, &Pluto::default())?;
+    let s = pluto(&p, &AffineOptions::default())?;
     let times = "{[1];[3]}".parse()?;
     let full = s.instantiate(&Values::new(), 50)?;
     let plan = s.plan_at(&times, &Values::new(), 6)?;
     assert_eq!(plan.0, [full.plan().0[1].clone(), full.plan().0[3].clone()]);
     let p: Problem = "domain={A[]; B[]}\nedge={B[]->A[]}".parse()?;
-    let s = pluto(&p, &Pluto::default())?;
+    let s = pluto(&p, &AffineOptions::default())?;
     assert!(s.instances_at(&"{[0]}".parse()?)?.is_equal(p.domain())?);
     assert!(s.instances_at(&times)?.is_empty()?);
     Ok(())

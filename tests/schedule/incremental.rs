@@ -1,7 +1,7 @@
 use crate::{pluto, shared};
 use icosa::schedule::{Clock, SharedCache};
 use icosa::{
-    Error, Goals, LimitReason, Pluto, Problem, Request, Result, SharedOptions, Solver, Work,
+    AffineOptions, Error, Goals, LimitReason, Problem, Request, Result, SharedOptions, Solver, Work,
 };
 
 /// The clock of a solve that can reuse `cache`, equal to a fresh one, and its projections.
@@ -119,7 +119,8 @@ fn mirror_and_reorder_equal_cost_rules_without_changing_branching() -> Result<()
 #[test]
 fn reverse_proximity_is_the_same_objective_across_affine_engines() -> Result<()> {
     let mut results = vec![];
-    let options = Pluto { goals: Goals::new().tier([("pair", 2)]), ..Pluto::default() };
+    let options =
+        AffineOptions { goals: Goals::new().tier([("pair", 2)]), ..AffineOptions::default() };
     for pairs in ["A[i]~B[i+1]", "B[i+1]~A[i]", "A[i]~B[i+1];B[i+1]~A[i]"] {
         let p: Problem = format!(
             "domain={{A[i]:0<=i<=3; B[i]:0<=i<=3}}

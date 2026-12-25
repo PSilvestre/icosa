@@ -4,17 +4,13 @@
 mod band;
 mod edit;
 mod transform;
-mod variants;
 
 pub(in crate::schedule) use band::functions;
 pub use edit::{Edit, Rewrite};
-pub use variants::Transformation;
 
 use super::{Entry, Level, Times};
 use crate::algebra::Space;
-use crate::schedule::{
-    CheckedPlan, Clock, DependenceWitness, Dependences, Plan, Problem, explain, inside,
-};
+use crate::schedule::{CheckedPlan, Clock, DependenceWitness, Plan, Problem, explain, inside};
 use crate::solver::Formula;
 use crate::{Affine, Error, Int, Name, Point, Relation, Result, Set, Values, invalid};
 use serde::{Deserialize, Serialize};
@@ -193,7 +189,18 @@ pub struct Schedule {
     clock: Option<Clock>,
     /// The levels have no tail and leave no two instances tied. This is proved.
     total: bool,
-    effects: Option<std::sync::Arc<crate::schedule::Dependences>>,
+}
+
+impl Problem {
+    /// Check the clock symbolically for every parameter valuation.
+    pub fn check_clock(&self, clock: Clock) -> Result<Schedule> {
+        let order: Vec<_> = clock.order.iter().map(|&(name, _)| name).collect();
+        let times = clock.times(self, &self.ranks(&order)?)?;
+        let bands = vec![Band::new(Vec::new(), 0..1)];
+        let notes = Notes { order, bands, ..Notes::default() };
+        let schedule = Schedule::checked(self.clone(), times, notes, false)?;
+        Ok(Schedule { clock: Some(clock), ..schedule })
+    }
 }
 
 impl Schedule {
@@ -226,7 +233,7 @@ impl Schedule {
         }
         times.check(problem.rules())?;
         let claims = std::mem::take(&mut notes.bands);
-        let mut schedule = Self { problem, times, notes, clock: None, total, effects: None };
+        let mut schedule = Self { problem, times, notes, clock: None, total };
         for anchor in &schedule.notes.anchors {
             if !anchor.prefix.is_subset(&schedule.prefix(anchor.depth)?)? {
                 return Err(invalid("the levels before an anchor moved"));
@@ -284,15 +291,6 @@ impl Schedule {
         let total = times.width() > 0;
         let bands = vec![Band::new(Vec::new(), 0..width)];
         Self::checked(problem, times, Notes { bands, ..Notes::default() }, total)
-    }
-
-    pub(in crate::schedule) fn from_clock(problem: &Problem, clock: Clock) -> Result<Self> {
-        let order: Vec<_> = clock.order.iter().map(|&(name, _)| name).collect();
-        let times = clock.times(problem, &problem.ranks(&order)?)?;
-        let bands = vec![Band::new(Vec::new(), 0..1)];
-        let notes = Notes { order, bands, ..Notes::default() };
-        let schedule = Self::checked(problem.clone(), times, notes, false)?;
-        Ok(Self { clock: Some(clock), ..schedule })
     }
 
     pub fn problem(&self) -> &Problem {
@@ -382,7 +380,7 @@ impl Schedule {
         for entry in &mut times.entries {
             entry.levels.resize(width, Level::constant(0));
         }
-        Self { problem, times, notes, clock: None, total, effects: self.effects.clone() }
+        Self { problem, times, notes, clock: None, total }
     }
 
     fn permutable(&self, Band { path, levels, .. }: &Band) -> Result<bool> {
@@ -460,28 +458,5 @@ impl Schedule {
             keyed.push((time, 0, point));
         }
         Ok(Plan::timed(keyed))
-    }
-}
-
-impl Schedule {
-    /// Whether this schedule carries checked access facts across edits.
-    pub fn has_effects(&self) -> bool {
-        self.effects.is_some()
-    }
-
-    pub(in crate::schedule) fn check_effects(&self, effects: &Dependences) -> Result<()> {
-        if self.effects.as_deref().is_some_and(|old| old != effects) {
-            return Err(invalid("cannot replace the checked effects of a schedule"));
-        }
-        Ok(())
-    }
-
-    pub(in crate::schedule) fn record_effects(mut self, effects: &Dependences) -> Self {
-        self.effects = Some(std::sync::Arc::new(effects.clone()));
-        self
-    }
-
-    pub(in crate::schedule) fn effects(&self) -> Result<&Dependences> {
-        self.effects.as_deref().ok_or_else(|| invalid("bind effects before changing the domain"))
     }
 }

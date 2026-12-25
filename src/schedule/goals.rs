@@ -11,13 +11,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// only the listed preferences. Every required order still applies.
 ///
 /// ```
-/// use icosa::{Goals, Pluto, Problem, Solver};
+/// use icosa::{AffineOptions, Goals, Problem, Solver};
 /// let p: Problem = "domain={A[i]:0<=i<=3;B[0]}
 ///     order={A[i]->A[i+1]}
 ///     early={A[0]~B[0]}
 ///     late={A[3]~B[0]}".parse()?;
 /// let goals = Goals::new().tier([("early", 3), ("late", 1)]);
-/// let schedule = p.solve(&Solver::Pluto(Pluto { goals, ..Default::default() }))?;
+/// let schedule = p.solve(&Solver::Pluto(AffineOptions { goals, ..Default::default() }))?;
 /// # Ok::<(), icosa::Error>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -26,8 +26,6 @@ pub struct Goals {
     tiers: Vec<Tier>,
     ties: Vec<Name>,
     preferences: Vec<Rule>,
-    /// Name, priority and weight.
-    weights: Vec<(Name, u32, u32)>,
 }
 
 /// Named rules with their weights, and how each one is scored.
@@ -46,6 +44,19 @@ fn named(rules: impl IntoIterator<Item = (impl Into<Name>, u32)>) -> Vec<(Name, 
     rules.into_iter().map(|(name, weight)| (name.into(), weight)).collect()
 }
 
+/// One preference of a search, as [`Problem::soft_goals`](super::Problem::soft_goals) resolves it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoftGoal {
+    pub rule: Rule,
+    /// [`Kind::Near`] scores the worst distance and [`Kind::Align`] any miss. It differs from
+    /// the kind of the rule for a required order in [`Goals::lifetime`] or [`Goals::parallel`].
+    pub kind: Kind,
+    /// The lowest one wins.
+    pub priority: u32,
+    /// Positive.
+    pub weight: u32,
+}
+
 pub(super) type Objective = (Kind, Rule, (u32, u32));
 
 pub(super) struct Resolved {
@@ -54,11 +65,26 @@ pub(super) struct Resolved {
 }
 
 impl Resolved {
-    /// Keep mandatory orders and tie priorities for enumeration when the
-    /// caller scores the soft objectives on concrete executions.
-    pub(super) fn split(mut self) -> (Self, Vec<Objective>) {
-        let soft = self.objectives.extract_if(.., |(kind, ..)| *kind != Kind::Before).collect();
-        (self, soft)
+    /// Give each named soft rule its priority and weight. A zero weight drops the rule.
+    pub(super) fn reweigh(mut self, weights: &[(Name, u32, u32)]) -> Result<Self> {
+        let mut costs = BTreeMap::new();
+        for &(name, priority, weight) in weights {
+            if costs.insert(name, (priority, weight)).is_some() {
+                return Err(invalid(format!("duplicate weight for {name}")));
+            }
+        }
+        for (kind, rule, cost) in &mut self.objectives {
+            if *kind != Kind::Before
+                && let Some(weighed) = costs.remove(&rule.name)
+            {
+                *cost = weighed;
+            }
+        }
+        if let Some(name) = costs.keys().next() {
+            return Err(invalid(format!("no soft rule {name} for a weight")));
+        }
+        self.objectives.retain(|(.., (_, weight))| *weight > 0);
+        Ok(self)
     }
 }
 
@@ -118,15 +144,6 @@ impl Goals {
     #[must_use]
     pub fn tier(mut self, rules: impl IntoIterator<Item = (impl Into<Name>, u32)>) -> Self {
         self.tiers.push(Tier::Named(named(rules)));
-        self
-    }
-
-    /// Replace the default priority and weight of one soft rule. The lowest priority wins, and
-    /// a zero weight disables the rule. Only shared clocks accept weights, and only without
-    /// tiers.
-    #[must_use]
-    pub fn weigh(mut self, name: impl Into<Name>, priority: u32, weight: u32) -> Self {
-        self.weights.push((name.into(), priority, weight));
         self
     }
 
@@ -191,15 +208,8 @@ impl Goals {
         valid.then_some(&*self.preferences).ok_or_else(|| invalid("invalid temporary goal"))
     }
 
-    pub(super) fn weighted(&self) -> bool {
-        !self.weights.is_empty()
-    }
-
     /// Check every name against the rules and the domain.
     pub(super) fn resolve(&self, domain: &Set, rules: &[Rule]) -> Result<Resolved> {
-        if self.explicit() && self.weighted() {
-            return Err(invalid("choose either goal tiers or weights"));
-        }
         if self.preferences.iter().any(|rule| rule.kind == Kind::Before) {
             return Err(invalid("a preference cannot be a required order"));
         }
@@ -220,11 +230,6 @@ impl Goals {
                 }
             }
         }
-        for &(name, priority, weight) in &self.weights {
-            if weights.insert(name, (None, (priority, weight))).is_some() {
-                return Err(invalid(format!("duplicate weight for {name}")));
-            }
-        }
         let extra = scoped(domain, rules, self.preferences.iter().cloned())?;
         let mut result = Vec::with_capacity(rules.len() + extra.len());
         for r in rules.iter().chain(&extra) {
@@ -236,9 +241,7 @@ impl Goals {
                 if hard != derived.is_some() {
                     return Err(invalid(format!("wrong rule kind for goal {}", r.name)));
                 }
-                if cost.1 > 0 {
-                    result.push((derived.unwrap_or(r.kind), r.clone(), cost));
-                }
+                result.push((derived.unwrap_or(r.kind), r.clone(), cost));
             } else if !hard && !self.explicit() {
                 let priority = u32::from(r.kind == Kind::Near);
                 result.push((r.kind, r.clone(), (priority, 1)));

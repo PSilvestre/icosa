@@ -1,3 +1,4 @@
+use icosa::schedule::Bound;
 use icosa::{Accesses, Edit, Problem, Relation, Result, Rewrite, Schedule, Split, Values};
 
 fn schedule(problem: &str, map: &str) -> Result<Schedule> {
@@ -85,17 +86,13 @@ fn every_replica_obeys_the_original_edges() -> Result<()> {
     let reads =
         Accesses { reads: "{A[]->M[]}".parse()?, entry: "{M[]}".parse()?, ..Accesses::default() };
     let original = reads.analyze(old.problem().domain(), old.times())?;
-    let old = old.bind_effects(&original)?;
+    let old = Bound::new(old, original)?;
     let contraction: Relation = "{X[i]->A[]:0<=i<2;B[]->B[]}".parse()?;
     let access = Accesses { reads: contraction.then(&reads.reads)?, ..reads };
     let expand = |map| -> Result<_> {
         let candidate = schedule("domain={X[i]:0<=i<2;B[]}", map)?;
         let effects = access.analyze(candidate.problem().domain(), candidate.times())?;
-        old.rewrite(&[Rewrite::Expand {
-            candidate: Box::new(candidate),
-            contraction: contraction.clone(),
-            effects: Box::new(effects),
-        }])
+        old.expand(candidate, &contraction, &effects)
     };
     assert!(expand("{X[i]->[2*i]; B[]->[1]}").is_err());
     let expanded = expand("{X[i]->[i]; B[]->[2]}")?;
@@ -109,61 +106,59 @@ fn every_replica_obeys_the_original_edges() -> Result<()> {
     };
     let marked = expanded
         .edit(&[partition("{B[]}")?, Edit::Mark { path: vec![0], name: "after".into() }])?;
-    assert!(marked.has_effects());
-    assert!(marked.guarantees(&"{X[i]->B[]:0<=i<2}".parse()?)?);
-    marked.lower(&Values::new(), Split::Ordered)?;
-    assert!(marked.to_json().is_err());
+    assert!(marked.schedule().guarantees(&"{X[i]->B[]:0<=i<2}".parse()?)?);
+    marked.schedule().lower(&Values::new(), Split::Ordered)?;
     let extra =
         schedule("domain={X[i]:0<=i<2;B[];S[]}\ninit={B[]->S[]}", "{X[i]->[i];B[]->[2];S[]->[3]}")?;
     let effects = access.analyze(extra.problem().domain(), extra.times())?;
     let placement: Relation = "{[]->S[]}".parse()?;
-    let insert = |candidate| Rewrite::Extend {
-        candidate: Box::new(candidate),
-        placement: placement.clone(),
-        depth: 0,
-        effects: Box::new(effects.clone()),
-    };
-    assert!(marked.rewrite(&[insert(extra.clone())]).is_err());
-    let continued = marked.rewrite(&[insert(extra.edit(&[partition("{B[];S[]}")?])?)])?;
-    assert_eq!(continued.notes().marks, marked.notes().marks);
-    assert!(continued.has_effects());
-    assert!(continued.guarantees(&"{X[0]->B[];B[]->S[]}".parse()?)?);
+    assert!(marked.extend(extra.clone(), &placement, 0, &effects).is_err());
+    let split = extra.edit(&[partition("{B[];S[]}")?])?;
+    let continued = marked.extend(split, &placement, 0, &effects)?;
+    assert_eq!(continued.schedule().notes().marks, marked.schedule().notes().marks);
+    assert_eq!(continued.effects(), &effects);
+    assert!(continued.schedule().guarantees(&"{X[0]->B[];B[]->S[]}".parse()?)?);
     Ok(())
 }
 
 #[test]
-fn insertion_cannot_be_relabelled_after_an_edit() -> Result<()> {
+fn an_inserted_write_cannot_be_repeated_after_an_edit() -> Result<()> {
     let old = schedule("domain={A[]}", "{A[]->[0]}")?;
     let empty = Accesses::default().analyze(old.problem().domain(), old.times())?;
     let new = schedule("domain={A[];S[]}\ninit={A[]->S[]}", "{A[]->[0];S[]->[1]}")?;
     let scratch = Accesses { must_writes: "{S[]->T[]}".parse()?, ..Accesses::default() };
     let extended = scratch.analyze(new.problem().domain(), new.times())?;
-    let inserted = old.bind_effects(&empty)?.rewrite(&[Rewrite::Extend {
-        candidate: Box::new(new),
-        placement: "{[]->S[]}".parse()?,
-        depth: 0,
-        effects: Box::new(extended),
-    }])?;
+    let inserted = Bound::new(old, empty)?.extend(new, &"{[]->S[]}".parse()?, 0, &extended)?;
     let marked = inserted.edit(&[Edit::Mark { path: vec![], name: "scratch".into() }])?;
     let forged =
         Accesses { reads: "{S[]->T[]}".parse()?, entry: "{T[]}".parse()?, ..Accesses::default() };
-    let lie = forged.analyze(marked.problem().domain(), marked.times())?;
-    assert!(marked.bind_effects(&lie).is_err());
     let replicas = schedule("domain={A[];C[i]:0<=i<2}", "{A[]->[0];C[i]->[i+1]}")?;
     let contraction: Relation = "{A[]->A[];C[i]->S[]:0<=i<2}".parse()?;
     let copied = Accesses { reads: contraction.then(&forged.reads)?, ..forged };
     let after = copied.analyze(replicas.problem().domain(), replicas.times())?;
-    assert!(lie.expand(&marked, replicas.clone(), &contraction, &after).is_err());
-    assert!(
-        marked
-            .rewrite(&[Rewrite::Expand {
-                candidate: Box::new(replicas),
-                contraction,
-                effects: Box::new(after),
-            }])
-            .is_err()
-    );
-    assert!(marked.guarantees(&"{A[]->S[]}".parse()?)?);
+    assert!(marked.expand(replicas, &contraction, &after).is_err());
+    assert!(marked.schedule().guarantees(&"{A[]->S[]}".parse()?)?);
+    Ok(())
+}
+
+#[test]
+fn rewrites_keep_the_orders_of_inserted_instances() -> Result<()> {
+    let old = schedule("domain={A[]}", "{A[]->[0]}")?;
+    let empty = Accesses::default().analyze(old.problem().domain(), old.times())?;
+    let new = schedule("domain={A[];S[]}\ninit={A[]->S[]}", "{A[]->[0];S[]->[1]}")?;
+    let scratch = Accesses { must_writes: "{S[]->T[]}".parse()?, ..Accesses::default() };
+    let effects = scratch.analyze(new.problem().domain(), new.times())?;
+    let bound = Bound::new(old, empty)?;
+    let tile = Rewrite::TileBand { path: vec![], band: 0, sizes: vec![2] };
+    let mark = Rewrite::Group(Edit::Mark { path: vec![], name: "after".into() });
+    let tiled = bound.rewrite(&[tile])?;
+    let inserted = tiled.extend(new.clone(), &"{[]->S[]}".parse()?, 0, &effects)?;
+    assert!(tiled.extend(new, &"{[]->X[]}".parse()?, 0, &effects).is_err());
+    assert_eq!(bound.rewrite(&[])?, bound);
+    let marked = inserted.rewrite(&[mark])?;
+    assert_eq!(marked.effects(), &effects);
+    let saved = Schedule::from_json(&marked.schedule().to_json()?)?;
+    assert!(saved.guarantees(&"{A[]->S[]}".parse()?)?);
     Ok(())
 }
 

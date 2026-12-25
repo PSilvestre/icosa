@@ -3,10 +3,10 @@ mod cache;
 mod change;
 mod enumerate;
 use super::loops::{Clock, dot};
-use super::{Goals, Kind, Problem, Schedule, Times, explain, goals};
+use super::{Goals, Kind, Problem, Schedule, SoftGoal, Times, explain, goals};
 use crate::algebra::{Side, Sign, Space, lex_not_after, where_signs};
 use crate::solver::{Formula, Network};
-use crate::{Affine, Error, Int, LimitReason, Name, Result};
+use crate::{Affine, Error, Int, LimitReason, Name, Result, invalid};
 use cache::Projections;
 pub use cache::SharedCache;
 pub use change::ClockChange;
@@ -17,8 +17,8 @@ fn gap(coefficients: &[i64], a: &Space, b: &Space) -> Affine {
     dot(coefficients, Side::Output, b.arity()) - dot(coefficients, Side::Input, a.arity())
 }
 
-/// Search settings. Lower priority numbers win. Each preference contributes
-/// its weight once per missed alignment or per tick of worst-case distance.
+/// Search settings. Each preference contributes its weight once per missed alignment or per
+/// tick of worst-case distance.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SharedOptions {
@@ -26,11 +26,20 @@ pub struct SharedOptions {
     pub max_offset: u32,
     pub budget: usize,
     pub goals: Goals,
+    /// The name, priority and weight of soft rules, in place of their default ones. The lowest
+    /// priority wins, and a zero weight disables the rule. Tiers in `goals` exclude weights.
+    pub weights: Vec<(Name, u32, u32)>,
 }
 
 impl Default for SharedOptions {
     fn default() -> Self {
-        Self { coefficients: vec![vec![1]], max_offset: 4, budget: 100_000, goals: Goals::new() }
+        Self {
+            coefficients: vec![vec![1]],
+            max_offset: 4,
+            budget: 100_000,
+            goals: Goals::new(),
+            weights: Vec::new(),
+        }
     }
 }
 
@@ -120,7 +129,7 @@ impl Graph {
     }
 
     pub(super) fn solve(&self) -> Result<Option<Vec<i64>>> {
-        crate::runtime::charge(crate::Work::Feasibility)?;
+        crate::runtime::charge(crate::Work::Feasibility, 1)?;
         let Some(values) = self.network.solve() else { return Ok(None) };
         Ok(values.into_iter().map(|x| i64::try_from(x).ok().filter(|&v| v <= self.max)).collect())
     }
@@ -302,34 +311,78 @@ impl Search {
     }
 }
 
-/// Visit only clocks checked against the original scoped rules.
-pub(super) fn visit(
-    problem: &Problem,
-    strategy: &SharedOptions,
-    required: &goals::Resolved,
-    mut visit: impl FnMut(&Clock, &Times, &[usize]) -> Result<()>,
-) -> Result<()> {
-    let names = problem.clock_names();
-    let ids = goals::ranks(names.len(), &[], &required.priority).unwrap();
-    let mut budget = strategy.budget;
-    for slope in &strategy.coefficients {
-        let Some(search) =
-            problem.constraints(slope, strategy, required, &mut Projections::default())?
-        else {
-            continue;
-        };
-        search.visit(slope, &names, &ids, &mut budget, |clock, ranks| {
-            let times = clock.times(problem, ranks)?;
-            times.check(problem.rules())?;
-            visit(&clock, &times, ranks)
-        })?;
-    }
-    Ok(())
-}
-
 impl Problem {
+    /// Visit every legal clock of a finite family with its times, both checked against the
+    /// original rules. The slopes come in the order of `family`. The least offset is zero,
+    /// since a common shift changes no order. Soft goals do not select clocks.
+    ///
+    /// Each order of the statements at each offset takes one unit of `family.budget`.
+    /// [`Error::Limit`] when it runs out. An error of `visit` ends the walk.
+    ///
+    /// ```
+    /// use icosa::{Problem, SharedOptions};
+    ///
+    /// let problem: Problem = "domain={A[i]; B[i]}\nread={A[i]->B[i]}".parse()?;
+    /// let family = SharedOptions { max_offset: 1, ..SharedOptions::default() };
+    /// let mut clocks = Vec::new();
+    /// problem.shared_clocks(&family, |clock, _| {
+    ///     clocks.push(clock.order.clone());
+    ///     Ok(())
+    /// })?;
+    /// let clock = |b| vec![("A".into(), 0), ("B".into(), b)];
+    /// assert!(clocks.contains(&clock(0)) && clocks.contains(&clock(1)));
+    /// # Ok::<(), icosa::Error>(())
+    /// ```
+    pub fn shared_clocks(
+        &self,
+        family: &SharedOptions,
+        mut visit: impl FnMut(&Clock, &Times) -> Result<()>,
+    ) -> Result<()> {
+        let mut required = self.shared_goals(family)?;
+        required.objectives.retain(|(kind, ..)| *kind == Kind::Before);
+        let names = self.clock_names();
+        let ids = goals::ranks(names.len(), &[], &required.priority).unwrap();
+        let mut budget = family.budget;
+        for slope in &family.coefficients {
+            let Some(search) =
+                self.constraints(slope, family, &required, &mut Projections::default())?
+            else {
+                continue;
+            };
+            search.visit(slope, &names, &ids, &mut budget, |clock, ranks| {
+                let times = clock.times(self, ranks)?;
+                times.check(self.rules())?;
+                visit(&clock, &times)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The preferences that a search of `family` scores, with their priorities and weights.
+    /// [`Error::Invalid`] if a goal does not fit the rules.
+    ///
+    /// ```
+    /// use icosa::{Problem, SharedOptions};
+    /// let problem: Problem = "domain={A[]; B[]}\nflow={A[]->B[]}\nnear={A[]~B[]}".parse()?;
+    /// let weights = vec![("near".into(), 1, 3)];
+    /// let family = SharedOptions { weights, ..SharedOptions::default() };
+    /// let goals = problem.soft_goals(&family)?;
+    /// assert_eq!(goals.len(), 1);
+    /// assert_eq!((goals[0].priority, goals[0].weight), (1, 3));
+    /// # Ok::<(), icosa::Error>(())
+    /// ```
+    pub fn soft_goals(&self, family: &SharedOptions) -> Result<Vec<SoftGoal>> {
+        let scored = self.shared_goals(family)?.objectives.into_iter();
+        let soft = scored.filter(|(kind, ..)| *kind != Kind::Before);
+        let goal = |(kind, rule, (priority, weight))| SoftGoal { rule, kind, priority, weight };
+        Ok(soft.map(goal).collect())
+    }
+
     pub(super) fn shared_goals(&self, strategy: &SharedOptions) -> Result<goals::Resolved> {
-        strategy.goals.resolve(self.domain(), self.rules())
+        if strategy.goals.explicit() && !strategy.weights.is_empty() {
+            return Err(invalid("choose either goal tiers or weights"));
+        }
+        strategy.goals.resolve(self.domain(), self.rules())?.reweigh(&strategy.weights)
     }
 
     /// Optimize worst-case tick gaps over a finite family of shared clocks.

@@ -224,6 +224,17 @@ impl Decoder {
         self.checks.as_ref()?.current.as_ref()
     }
 
+    /// Decode a tree and prove its conditions and changes of the domain.
+    fn checked(
+        problem: &Problem,
+        input: &mut Lines<'_>,
+        checks: Checks,
+    ) -> Result<(Schedule, Checks)> {
+        let mut decoder = Self { checks: Some(checks), ..Self::default() };
+        let schedule = decoder.finish(problem, input)?;
+        Ok((schedule, decoder.checks.expect("the decoder keeps its checks")))
+    }
+
     fn finish(&mut self, problem: &Problem, input: &mut Lines<'_>) -> Result<Schedule> {
         let root = Place {
             active: self.current().unwrap_or(problem.domain()).clone(),
@@ -417,12 +428,8 @@ fn band_map(members: &[Member<'_>], levels: &Range<usize>) -> Result<Relation> {
 
 /// Write a checked schedule with the claims that hold. The levels that break ties become a band.
 pub fn export(schedule: &Schedule) -> Result<String> {
-    if schedule.has_effects()
-        || schedule.notes().anchors.iter().any(|anchor| anchor.options.is_empty())
-    {
-        return Err(Error::Unsupported(
-            "use the executable tree to preserve checked effects or prefix conditions",
-        ));
+    if schedule.notes().anchors.iter().any(|anchor| anchor.options.is_empty()) {
+        return Err(Error::Unsupported("use the executable tree to preserve prefix conditions"));
     }
     encode(schedule, schedule.problem().domain(), &[])
 }

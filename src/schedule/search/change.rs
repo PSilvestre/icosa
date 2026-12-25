@@ -1,6 +1,6 @@
 //! Keep a shared clock across an edit of its problem, or say why it changes.
 use super::{Clock, Cost, Problem, Schedule, Score, SharedOptions};
-use crate::schedule::DependenceWitness;
+use crate::schedule::OrderWitness;
 use crate::{Error, Int, Result};
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ pub enum ClockChange {
     /// The statement list, allowed slopes or offset box changed.
     OutsideFamily,
     /// The previous clock breaks this required pair.
-    Violation(Box<DependenceWitness>),
+    Violation(Box<OrderWitness>),
     /// The first strictly cheaper tier. A missing old cost denotes infinity.
     Improved {
         priority: u32,
@@ -70,10 +70,7 @@ impl Problem {
         }
         let old = match self.check_clock(previous.clone()) {
             Ok(schedule) => schedule,
-            Err(Error::Violation { rule, before, after, parameters, .. }) => {
-                let edge = DependenceWitness::new(rule, (*before, *after, parameters));
-                return Ok((selected, ClockChange::Violation(Box::new(edge))));
-            }
+            Err(Error::Violation(pair)) => return Ok((selected, ClockChange::Violation(pair))),
             Err(error) => return Err(error),
         };
         let offsets: BTreeMap<_, _> = previous.order.iter().copied().collect();

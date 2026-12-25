@@ -5,7 +5,8 @@ use crate::runtime::{self, Traversal};
 use crate::schedule::{explain, pluto, required};
 use crate::solver::{Atom, Formula};
 use crate::{
-    Closure, Error, Fusion, Kind, Name, Pluto, Point, Relation, Result, Rule, Set, Values, invalid,
+    AffineOptions, Closure, Error, Fusion, Kind, Name, Point, Relation, Result, Rule, Set, Values,
+    invalid,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -155,7 +156,8 @@ impl Problem {
     // Use all original scoped orders for validation, including edges between
     // components. A failed affine search is never a proof of a conflict.
     fn strict_ranking(&self, budget: usize) -> Result<bool> {
-        let options = Pluto { budget, fusion: Fusion::Separate, ..Pluto::default() };
+        let options =
+            AffineOptions { budget, fusion: Fusion::Separate, ..AffineOptions::default() };
         let ranked =
             explain::search(None, || pluto::synthesize(self, &options, pluto::Rows::Pluto));
         match ranked {

@@ -5,33 +5,12 @@ use super::Solver;
 use crate::name::Var;
 use crate::schedule::text::{read_format, write};
 use crate::schedule::{Anchor, Entry, Level, Notes, Problem, Rule, Schedule, Times};
-use crate::{Error, Relation, Request, Result, Set};
+use crate::{Error, Relation, Request, Result};
 
 /// The format of both files. Raise it when an older reader would misread or reject a new file.
 const FORMAT: u32 = 1;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHANGED: Error = Error::Unsupported("the file changes the stored algebra");
-
-/// The stored form of a [`Problem`]. A reader calls [`Problem::new`] outside serde, which would
-/// turn a limit into a text error.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::schedule) struct ProblemFile {
-    domain: Set,
-    rules: Vec<Rule>,
-}
-
-impl From<Problem> for ProblemFile {
-    fn from(problem: Problem) -> Self {
-        Self { domain: problem.domain().clone(), rules: problem.rules().to_vec() }
-    }
-}
-
-impl ProblemFile {
-    pub(in crate::schedule) fn problem(self) -> Result<Problem> {
-        Problem::new(self.domain, self.rules)
-    }
-}
 
 /// Whether two lists have the same rules in the same order.
 fn same_rules(a: &[Rule], b: &[Rule]) -> Result<bool> {
@@ -95,7 +74,7 @@ pub struct Case {
 struct CaseFile {
     format: u32,
     icosa: String,
-    problem: ProblemFile,
+    problem: Problem,
     solver: Solver,
     #[serde(deserialize_with = "Option::deserialize")]
     limit: Option<usize>,
@@ -125,7 +104,7 @@ impl Case {
         let text = write(&CaseFile {
             format: FORMAT,
             icosa: self.icosa.clone(),
-            problem: self.problem.clone().into(),
+            problem: self.problem.clone(),
             solver: self.solver.clone(),
             limit: self.limit,
             workspace_limit: self.workspace_limit,
@@ -141,9 +120,7 @@ impl Case {
     pub fn from_json(text: &str) -> Result<Self> {
         let file: CaseFile = read_format(text, FORMAT)?;
         let CaseFile { icosa, problem, solver, limit, workspace_limit, .. } = file;
-        let problem = problem.problem()?;
-        solver.check_goals()?;
-        solver.goals().resolve(problem.domain(), problem.rules())?;
+        solver.resolve(&problem)?;
         Ok(Self { icosa, problem, solver, limit, workspace_limit })
     }
 }
@@ -153,7 +130,7 @@ impl Case {
 struct ScheduleFile {
     format: u32,
     icosa: String,
-    problem: ProblemFile,
+    problem: Problem,
     entries: Vec<EntryFile>,
     notes: Notes,
 }
@@ -191,20 +168,17 @@ fn same_entry(saved: &Entry, entry: &Entry) -> Result<bool> {
 
 impl ScheduleFile {
     fn new(schedule: &Schedule) -> Result<Self> {
-        if schedule.has_effects() {
-            return Err(Error::Unsupported("schedule JSON cannot preserve bound effects"));
-        }
         Ok(Self {
             format: FORMAT,
             icosa: VERSION.into(),
-            problem: schedule.problem().clone().into(),
+            problem: schedule.problem().clone(),
             entries: schedule.times().occupied().map(EntryFile::new).collect::<Result<_>>()?,
             notes: schedule.notes().clone(),
         })
     }
 
     fn matches(self, schedule: &Schedule) -> Result<bool> {
-        if !same_problem(&self.problem.problem()?, schedule.problem())?
+        if !same_problem(&self.problem, schedule.problem())?
             || !same_notes(&self.notes, schedule.notes())?
         {
             return Ok(false);
@@ -218,12 +192,11 @@ impl ScheduleFile {
     }
 
     fn schedule(self) -> Result<Schedule> {
-        let problem = self.problem.problem()?;
         let mut entries = Vec::with_capacity(self.entries.len());
         for file in self.entries {
             entries.push(file.entry()?);
         }
-        Schedule::new(problem, Times::new(entries)?, self.notes)
+        Schedule::new(self.problem, Times::new(entries)?, self.notes)
     }
 }
 

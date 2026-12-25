@@ -67,10 +67,6 @@ mod guides {
     mod configuration {}
     #[doc = include_str!("../docs/dynamic-execution.md")]
     mod dynamic_execution {}
-    #[doc = include_str!("../docs/memory.md")]
-    mod memory {}
-    #[doc = include_str!("../docs/retention.md")]
-    mod retention {}
 }
 
 /// Integer sets, relations, expressions, interchange and symbolic analysis.
@@ -108,10 +104,10 @@ pub use name::{Name, Values};
 pub use parser::RationalSet;
 pub use polyhedron::{Generators, Polyhedron};
 pub use schedule::{
-    Accesses, Case, Dependences, Donation, DonationCheck, Edit, Fork, Fusion, Goals, Hyperplane,
-    Kind, Level, LoopIndex, LoopNode, LoopRange, Notes, OrderFailure, OrderWitness, Pluto, Problem,
-    Reuse, ReuseCheck, Rewrite, Rule, Schedule, SharedOptions, Solver, Split, StorageAnalysis,
-    Times, last_reader_orders,
+    Accesses, AffineOptions, Bound, Case, Dependences, Donation, DonationCheck, Edit, Fork, Fusion,
+    Goals, Hyperplane, Kind, Level, LoopIndex, LoopNode, LoopRange, Notes, OrderFailure,
+    OrderWitness, Problem, Reuse, ReuseCheck, Rewrite, Rule, Schedule, SharedOptions, Solver,
+    Split, StorageAnalysis, Times, last_reader_orders,
 };
 pub use solver::{Affine, Test};
 /// An exact fraction of two [`Int`] values, as linear programs report them.
@@ -146,8 +142,6 @@ pub enum LimitReason {
     MatrixCells,
     #[error("Presburger expansion")]
     PresburgerExpansion,
-    #[error("endpoint comparisons")]
-    EndpointComparisons,
     #[error("simplex pivots")]
     SimplexPivots,
     #[error("integer branches")]
@@ -226,14 +220,8 @@ pub enum Error {
     Exhausted,
     #[error("cannot extend the selected affine bands within the configured bounds")]
     Stalled,
-    #[error("{rule} requires {before} before {after} at {parameters:?}")]
-    Violation {
-        rule: Name,
-        before: Box<Point>,
-        after: Box<Point>,
-        parameters: Values,
-        unordered: bool,
-    },
+    #[error("{0}")]
+    Violation(Box<OrderWitness>),
     #[error("instance cycle: {}", cycle_text(.0))]
     Cycle(Vec<(Point, Name, Point)>),
 }
@@ -252,14 +240,14 @@ impl Error {
     /// The stable name of the category: `stalled`, `limit`, `cycle`, `exhausted`, `unordered`,
     /// `violation`, `cancelled`, `deadline`, `memory_budget`, `unbounded`, `unsupported`,
     /// `internal` or `invalid_input`.
-    pub const fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Stalled => "stalled",
             Self::Limit(_) => "limit",
             Self::Cycle(_) => "cycle",
             Self::Exhausted => "exhausted",
-            Self::Violation { unordered: true, .. } => "unordered",
-            Self::Violation { unordered: false, .. } => "violation",
+            Self::Violation(w) if matches!(w.reason, OrderFailure::Unordered) => "unordered",
+            Self::Violation(_) => "violation",
             Self::Cancelled => "cancelled",
             Self::Deadline => "deadline",
             Self::MemoryBudget { .. } => "memory_budget",

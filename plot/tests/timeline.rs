@@ -1,6 +1,6 @@
-use icosa::schedule::memory::{LiveRange, Memory};
 use icosa::schedule::{Plan, Step};
 use icosa::{Error, LimitReason, Point, Problem, SharedOptions, Values};
+use icosa_planning::memory::{LiveRange, Memory};
 use icosa_plot::{Result, conflict, diagnostic, memory, plan, problem};
 
 fn point(name: &str) -> Point {

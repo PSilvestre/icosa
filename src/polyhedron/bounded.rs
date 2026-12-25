@@ -59,7 +59,7 @@ impl Polyhedron {
             if free == n {
                 return Ok(Some((section, output)));
             }
-            runtime::charge(Work::Elimination)?;
+            runtime::charge(Work::Elimination, 1)?;
             region()?;
             runtime::expansion((n + 1).saturating_mul(free + 1))?;
             change.insert_column(free);

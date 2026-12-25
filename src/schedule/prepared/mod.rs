@@ -1,7 +1,7 @@
 //! Orders from external clocks, and the questions about storage that they answer.
 mod donation;
 mod storage;
-use super::loops::{Entry, OrderFailure, OrderWitness, Times};
+use super::{Entry, OrderFailure, OrderWitness, Times};
 use crate::algebra::{PairView, aligned};
 use crate::runtime::Traversal;
 use crate::solver::Formula;

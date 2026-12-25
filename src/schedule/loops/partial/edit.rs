@@ -28,7 +28,7 @@ pub enum Edit {
 }
 
 /// `floor(level / size)`.
-pub(super) fn tile(level: &Level, size: u32) -> Level {
+fn tile(level: &Level, size: u32) -> Level {
     Level { divisor: level.divisor.clone() * size, ..level.clone() }
 }
 
@@ -45,9 +45,7 @@ impl Draft {
 
     fn commit(self, parent: &Schedule) -> Result<Schedule> {
         let times = Times::new(self.entries)?.declare(parent.times.parameters());
-        let mut result = Schedule::new(parent.problem.clone(), times, self.notes)?;
-        result.effects.clone_from(&parent.effects);
-        Ok(result)
+        Schedule::new(parent.problem.clone(), times, self.notes)
     }
 
     /// The group at `path`, for an edit that moves its levels.

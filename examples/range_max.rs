@@ -1,5 +1,5 @@
 //! Infer interval dependences from the original row scan. Emit a wavefront.
-use icosa::{Accesses, Pluto, Relation, Result, Rule, Solver, Times};
+use icosa::{Accesses, AffineOptions, Relation, Result, Rule, Solver, Times};
 
 fn generate() -> Result<String> {
     let domain = "[N] -> { S[i,j] : 0 <= i <= j < N }".parse()?;
@@ -14,7 +14,7 @@ fn generate() -> Result<String> {
     };
     let facts = accesses.analyze(&domain, &Times::from_maps([&original])?)?;
     let align = Rule::align("wave", "{ S[i,j] -> S[i+1,j+1] }".parse()?);
-    let schedule = facts.problem_with([align])?.solve(&Solver::Auto(Pluto::default()))?;
+    let schedule = facts.problem_with([align])?.solve(&Solver::Auto(AffineOptions::default()))?;
     facts.check(&schedule)?;
     schedule.rust()
 }

@@ -1,0 +1,22 @@
+[package]
+name = "icosa-planning"
+description = "Storage plans, timed execution and ranked schedules for icosa problems"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+icosa = { path = "..", default-features = false }
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+
+[features]
+default = ["parallel"]
+parallel = ["icosa/parallel"]

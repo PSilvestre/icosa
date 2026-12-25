@@ -16,9 +16,9 @@ cargo test --locked -p icosa-isl-tree
   reachable prefixes. Its executable tree provides `schedule()`, `edit()` and
   `export()`. The schedule lowers using the occurrence statements.
 - `import_staged(original, text, intermediate, occurrences, effects)` accepts
-  expansions and extensions anywhere under the domain. First bind the original
-  effects with `Schedule::bind_effects`. Supply the occurrence problem and direct
-  effects. Expansion must invert the contraction and can only repeat pure reads.
+  expansions and extensions anywhere under the domain. `original` is a
+  `Bound` schedule, which holds its checked effects. Supply the occurrence problem
+  and direct effects. Expansion must invert the contraction and can only repeat pure reads.
   Each insertion needs a reachable band prefix and a required order.
   In tree traversal order, `intermediate` has one `(&Schedule, &Dependences)`
   pair after each change except the last, so none for a single change. Each pair

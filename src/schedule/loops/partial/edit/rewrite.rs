@@ -1,6 +1,5 @@
-//! Atomic tree rewrites. Domain changes check their own occurrence problem.
+//! Atomic rewrites of the tree on unchanged instances.
 use super::{Band, Draft, Edit, Entry, Level, Schedule, group, tile};
-use crate::schedule::Dependences;
 use crate::{Error, Relation, Result, Set, invalid, runtime};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,15 +30,6 @@ pub enum Rewrite {
     Guard { path: Vec<usize>, condition: Set },
     /// Prove a parameter condition for the whole domain.
     Context { condition: Set },
-    /// Use a finite contraction onto the current domain. Only pure reads may repeat.
-    Expand { candidate: Box<Schedule>, contraction: Relation, effects: Box<Dependences> },
-    /// Insert occurrences at the indicated prefix, with their own checked effects.
-    Extend {
-        candidate: Box<Schedule>,
-        placement: Relation,
-        depth: usize,
-        effects: Box<Dependences>,
-    },
 }
 
 fn active<'a>(entries: impl IntoIterator<Item = &'a Entry>, path: &[usize]) -> Result<Set> {
@@ -68,7 +58,12 @@ impl Schedule {
         active(self.times.entries(), path)?.align_params(&names)
     }
 
-    pub(in crate::schedule) fn rewrite_group(&self, edits: &[Rewrite]) -> Result<Self> {
+    /// Apply all changes to one draft, then check the result once. A failure leaves this
+    /// schedule as it is.
+    pub fn rewrite(&self, edits: &[Rewrite]) -> Result<Self> {
+        if edits.is_empty() {
+            return Ok(self.clone());
+        }
         let mut draft = Draft::start(self);
         for edit in edits {
             runtime::check()?;
@@ -137,7 +132,6 @@ impl Draft {
                 });
                 Ok(())
             }
-            Rewrite::Expand { .. } | Rewrite::Extend { .. } => unreachable!(),
         }
     }
 
@@ -337,12 +331,11 @@ impl Draft {
         if !active(&self.entries, path)?.is_equal(subtree.problem.domain())? {
             return Err(invalid("subtree must cover exactly the replaced instances"));
         }
-        if subtree.has_effects()
-            || !subtree.notes.anchors.is_empty()
+        if !subtree.notes.anchors.is_empty()
             || self.notes.marks.iter().any(|m| m.path.starts_with(path))
             || self.notes.anchors.iter().any(|a| a.path.starts_with(path))
         {
-            return Err(Error::Unsupported("cannot discard subtree metadata or effects"));
+            return Err(Error::Unsupported("cannot discard subtree metadata"));
         }
         let old = std::mem::take(&mut self.entries);
         for entry in old {

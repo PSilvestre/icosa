@@ -1,6 +1,6 @@
 use crate::pluto;
 use icosa::schedule::Clock;
-use icosa::{Edit, Error, Flow, Name, Pluto, Problem, Relation, Result, Schedule};
+use icosa::{AffineOptions, Edit, Error, Flow, Name, Problem, Relation, Result, Schedule};
 
 fn clock(names: &[&str]) -> Clock {
     Clock { coefficients: vec![1], order: names.iter().map(|&s| (s.into(), 0)).collect() }
@@ -62,7 +62,7 @@ fn discarding_a_required_tie_is_an_unordered_violation() -> Result<()> {
     let schedule = p.check_clock(clock(&["A", "B"]))?;
     assert!(matches!(
         unordered(&schedule, 0, &[&["A".into()], &["B".into()]]),
-        Err(Error::Violation { unordered: true, .. })
+        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Unordered
     ));
     Ok(())
 }
@@ -136,18 +136,22 @@ fn transformations_recheck_the_named_scoped_relation() -> Result<()> {
     inner={A[i,j]->A[i,j+1]}
     outer={A[i,j]->A[i+1,k]}"
         .parse()?;
-    let solved = pluto(&problem, &Pluto::default())?;
+    let solved = pluto(&problem, &AffineOptions::default())?;
     let tree = sequence(&solved, 0, &[&["A".into()], &["Z".into()]])?;
-    assert!(
-        matches!(interchange(&tree, "A"),Err(Error::Violation{rule,unordered:false,..}) if rule=="outer".into())
-    );
+    assert!(matches!(
+        interchange(&tree, "A"),
+        Err(Error::Violation(w))
+            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("outer".into())
+    ));
     let pipeline: Problem = "domain=[N]->{A[i]:0<=i<N;B[i]:0<=i<N}
     feed={A[i]->B[i]}"
         .parse()?;
     let order = pipeline.check_clock(clock(&["A", "B"]))?;
-    assert!(
-        matches!(sequence(&order,0,&[&["B".into()],&["A".into()]]),Err(Error::Violation{rule,unordered:false,..}) if rule=="feed".into())
-    );
+    assert!(matches!(
+        sequence(&order, 0, &[&["B".into()], &["A".into()]]),
+        Err(Error::Violation(w))
+            if w.reason == icosa::OrderFailure::Reversed && w.rule == Some("feed".into())
+    ));
     Ok(())
 }
 
@@ -156,7 +160,7 @@ fn interchangeable_bands_can_be_permuted_in_only_one_sibling() -> Result<()> {
     let problem: Problem = "domain={A[i,j]:0<=i<4 and 0<=j<4;B[i,j]:0<=i<4 and 0<=j<4}
     edges={A[i,j]->A[i,j+1]; A[i,j]->A[i+1,j-1]; B[i,j]->B[i,j+1]; B[i,j]->B[i+1,j-1]}"
         .parse()?;
-    let solved = pluto(&problem, &Pluto::default())?;
+    let solved = pluto(&problem, &AffineOptions::default())?;
     let tree = unordered(&solved, 0, &[&["A".into()], &["B".into()]])?;
     let changed = interchange(&tree, "A")?;
     let a = "{A[0,3]->A[1,0]}".parse()?;
@@ -170,7 +174,7 @@ fn interchangeable_bands_can_be_permuted_in_only_one_sibling() -> Result<()> {
 #[test]
 fn a_pullback_breaks_ties_in_the_given_order() -> Result<()> {
     let merged: Problem = "domain={S[i]:0<=i<4}\nstep={S[i]->S[i+1]}".parse()?;
-    let schedule = pluto(&merged, &Pluto::default())?;
+    let schedule = pluto(&merged, &AffineOptions::default())?;
     let contraction = "{A[i]->S[i]; B[i]->S[i]}".parse()?;
     let original: Problem = "domain={A[i]:0<=i<4; B[i]:0<=i<4}\nread={B[i]->A[i]}".parse()?;
     let order = ["B", "A"].map(Name::from);
@@ -179,7 +183,7 @@ fn a_pullback_breaks_ties_in_the_given_order() -> Result<()> {
     assert!(pulled.guarantees(&"{B[i]->A[i]:0<=i<4; A[i]->B[i+1]:0<=i<3}".parse()?)?);
     assert!(matches!(
         schedule.pullback(original, &contraction, &["A", "B"].map(Name::from)),
-        Err(Error::Violation { unordered: false, .. })
+        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
     ));
     Ok(())
 }

@@ -7,7 +7,7 @@ mod time;
 use icosa::algebra::{Relation, Set};
 use icosa::optimization::{Optimum, Simplex};
 use icosa::runtime::Request;
-use icosa::schedule::{ConflictKind, Kind, Pluto, Problem, SharedOptions, Solver};
+use icosa::schedule::{AffineOptions, ConflictKind, Kind, Problem, SharedOptions, Solver};
 use icosa::{Error, Goals, Result, Rule, Values};
 
 fn timestamps(domain: Set, dependencies: Relation) -> Result<Relation> {
@@ -128,8 +128,8 @@ fn solve_local_goals_match_scoped_rules_without_changing_the_problem() -> Result
     let base = p.solve(&Solver::default())?.map()?;
     let priorities = Goals::new().tier([("near", 2)]).tier([("align", 1)]).tie_break(["B", "A"]);
     let local = priorities.clone().near(near).align(align);
-    let affine = Pluto { goals: local.clone(), ..Pluto::default() };
-    let other = Pluto { goals: priorities.clone(), ..Pluto::default() };
+    let affine = AffineOptions { goals: local.clone(), ..AffineOptions::default() };
+    let other = AffineOptions { goals: priorities.clone(), ..AffineOptions::default() };
     let shared = SharedOptions { goals: local, ..SharedOptions::default() };
     let reference = SharedOptions { goals: priorities, ..SharedOptions::default() };
     for (solver, expected) in [
@@ -207,7 +207,7 @@ fn failure_classification_preserves_the_order_witness() -> Result<()> {
         let error = problem.check_order(&order).unwrap_err();
         assert_eq!(error.name(), name);
         assert!(
-            matches!(error, Error::Violation { rule, .. } if rule == icosa::Name::from("publish"))
+            matches!(error, Error::Violation(w) if w.rule == Some(icosa::Name::from("publish")))
         );
     }
     Ok(())

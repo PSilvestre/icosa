@@ -2,10 +2,10 @@ mod lattice;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use icosa::{DemandResult, DemandStatus, Point, Relation, Set, Values};
+use icosa::{DemandResult, DemandStatus, Point, Relation, Set, Space, Values};
 
 use self::lattice::Lattice;
-use crate::draw::{BLUE, Link, ORANGE, Panel, SLATE, TEAL, px, short};
+use crate::draw::{BLUE, Link, ORANGE, Panel, SLATE, TEAL, px, short, short_point};
 use crate::{Error, Figure, Result, check_limit};
 
 #[derive(Clone, Copy)]
@@ -65,9 +65,7 @@ fn spaces(points: &[Point], demand: Option<(&DemandResult, &BTreeSet<&Point>)>) 
     let mut views = Vec::new();
     for group in points.chunk_by(|a, b| a.space == b.space) {
         let space = &group[0].space;
-        let name = space.name().to_string();
-        let name = if name.is_empty() { "anonymous" } else { &name };
-        let heading = format!("{title}   /   {}", short(name, 36));
+        let heading = heading(title, space);
         let (mark, label) = match demand {
             None => (Mark::Solid, if group.len() == 1 { "member" } else { "members" }),
             Some((result, _)) => match result.status(space)? {
@@ -106,13 +104,19 @@ fn spaces(points: &[Point], demand: Option<(&DemandResult, &BTreeSet<&Point>)>) 
                 let y = 100.0 + px(row) * 24.0;
                 p.point(point);
                 style.draw(&mut p, 36.0, y);
-                p.text(51.0, y + 5.0, short(point, 76), 14.0, "start");
+                p.text(51.0, y + 5.0, short_point(point, 76), 14.0, "start");
                 p.end();
             }
         }
         views.push(p.finish()?);
     }
     Figure::stack(views)
+}
+
+fn heading(title: &str, space: &Space) -> String {
+    let name = space.name().to_string();
+    let name = if name.is_empty() { "anonymous" } else { &name };
+    format!("{title}   /   {}", short(name, 36))
 }
 
 /// Restrict the source of a map and show every pair. The limit applies
@@ -172,8 +176,10 @@ fn transformation(source: &Degrees<'_>, image: &Degrees<'_>) -> Option<Result<Fi
     let h = before.height(step).max(after.height(step));
     let middle = 104.0 + f64::from(h) / 2.0;
     let mut p = Panel::new("Transformation", 146 + u32::try_from(h).ok()?);
-    for (grid, center, label) in [(before, 226.0, "Source"), (after, 674.0, "Image")] {
-        p.text(center, 70.0, label, 14.0, "middle");
+    let views = [(before, 226.0, "Source", source), (after, 674.0, "Image", image)];
+    for (grid, center, side, points) in views {
+        let (point, _) = points.first_key_value()?;
+        p.text(center, 70.0, heading(side, &point.space), 14.0, "middle");
         grid.draw(&mut p, center, middle - f64::from(grid.height(step)) / 2.0, step);
     }
     p.arrow((418.0, middle), (482.0, middle), SLATE, "none");
@@ -192,7 +198,7 @@ fn column<'a>(
     for (row, (&point, &degree)) in points.iter().enumerate() {
         let y = 84.0 + 24.0 * f64::from(rows) * (px(row) + 0.5) / px(points.len());
         p.point(point);
-        p.text(label, y + 5.0, short(point, 26), 14.0, anchor);
+        p.text(label, y + 5.0, short_point(point, 26), 14.0, anchor);
         p.text(count, y + 5.0, degree, 14.0, "middle");
         let mark = if left { Mark::Solid } else { Mark::Image };
         mark.draw(p, dot, y);

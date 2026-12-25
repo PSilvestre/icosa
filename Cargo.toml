@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["plot", "python", "backends/c", "backends/cuda", "adapters/isl-tree"]
+members = ["planning", "plot", "python", "backends/c", "backends/cuda", "adapters/isl-tree"]
 default-members = ["."]
 
 [workspace.package]
@@ -46,10 +46,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
-
-[[bin]]
-name = "icosa-replay"
-path = "tools/icosa-replay.rs"
 
 # Benchmark workers. Lessons live in examples/.
 [[example]]

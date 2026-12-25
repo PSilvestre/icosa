@@ -1,10 +1,7 @@
 mod api;
 mod diagnostics;
-mod execution;
 mod incremental;
-mod lifetimes;
 mod lowering;
-mod memory;
 mod nested;
 mod prepared;
 mod progress;
@@ -15,8 +12,8 @@ mod workspace;
 
 use icosa::schedule::{Clock, Plan, Step};
 use icosa::{
-    Error, Goals, Kind, LimitReason, Name, Pluto, Point, Problem, Relation, Request, Result,
-    Schedule, SharedOptions, Solver, Values,
+    AffineOptions, Error, Goals, Kind, LimitReason, Name, OrderFailure, OrderWitness, Point,
+    Problem, Relation, Request, Result, Schedule, SharedOptions, Solver, Values,
 };
 use std::fmt::Write;
 
@@ -28,7 +25,7 @@ fn shared(problem: &Problem, options: &SharedOptions) -> Result<Schedule> {
     problem.solve(&Solver::Shared(options.clone()))
 }
 
-fn pluto(problem: &Problem, options: &Pluto) -> Result<Schedule> {
+fn pluto(problem: &Problem, options: &AffineOptions) -> Result<Schedule> {
     problem.solve(&Solver::Pluto(options.clone()))
 }
 
@@ -115,7 +112,8 @@ fn unordered_children() -> Result<()> {
     assert_eq!(steps[2], Step::Sequence(vec![forward(2), backward()]));
     steps[2] = Step::Unordered(vec![forward(2), backward()]);
     assert!(matches!(p.check_plan(Plan(steps.clone()),&Values::new(),100),
-        Err(Error::Violation{unordered:true,rule,..}) if rule==nm("progress")));
+        Err(Error::Violation(w))
+            if w.reason == OrderFailure::Unordered && w.rule == Some(nm("progress"))));
     let q: Problem = PIPELINE.replace("progress  =", "# progress =").parse()?;
     let checked = q.check_plan(Plan(steps.clone()), &Values::new(), 100)?;
     assert!(!checked.guarantees(&"{ F[2] -> B[0] }".parse()?)?);
@@ -154,10 +152,10 @@ fn symbolic_pipeline_and_counterexample() -> Result<()> {
     let mut bad = schedule.clock().unwrap();
     bad.order.reverse();
     let err = p.check_clock(bad).unwrap_err();
-    let Error::Violation { rule, before, after, parameters, .. } = err else { panic!("{err}") };
-    assert_eq!(rule, nm("progress"));
-    assert_eq!(before.coordinates[0], &after.coordinates[0] + 2);
-    assert!(parameters[&nm("M")] > before.coordinates[0]);
+    let Error::Violation(pair) = err else { panic!("{err}") };
+    assert_eq!(pair.rule, Some(nm("progress")));
+    assert_eq!(pair.before.coordinates[0], &pair.after.coordinates[0] + 2);
+    assert!(pair.parameters[&nm("M")] > pair.before.coordinates[0]);
     Ok(())
 }
 
@@ -181,8 +179,8 @@ fn preference_weights_and_priorities_change_the_winner() -> Result<()> {
         .parse()?;
     for (early, late, expected) in [((0, 3), (0, 2), 0), ((0, 2), (0, 3), 3), ((0, 1), (1, 100), 0)]
     {
-        let goals = Goals::new().weigh("early", early.0, early.1).weigh("late", late.0, late.1);
-        let strategy = SharedOptions { goals, ..SharedOptions::default() };
+        let weights = vec![(nm("early"), early.0, early.1), (nm("late"), late.0, late.1)];
+        let strategy = SharedOptions { weights, ..SharedOptions::default() };
         let checked = shared(&p, &strategy)?.instantiate(&Values::new(), 32)?;
         assert_eq!(checked.observations()[&nm("early")].gap, expected);
         assert!(checked.guarantees(p.rules()[0].pairs())?);
@@ -191,22 +189,26 @@ fn preference_weights_and_priorities_change_the_winner() -> Result<()> {
 }
 
 #[test]
-fn weights_name_each_goal_once_and_only_in_shared_clocks() -> Result<()> {
+fn weights_name_each_soft_rule_once_and_only_without_tiers() -> Result<()> {
     let p: Problem = "domain = { A[i] : 0<=i<=3; B[0] }
+    order = { A[i] -> A[i+1] }
     near = { A[0] ~ B[0] }"
         .parse()?;
-    let weighed = Goals::new().weigh("near", 0, 1);
-    shared(&p, &SharedOptions { goals: weighed.clone(), ..SharedOptions::default() })?;
-    let mixed = weighed.clone().tier([("near", 1)]);
-    for goals in [weighed.clone().weigh("near", 0, 1), Goals::new().weigh("far", 0, 1), mixed] {
-        let options = SharedOptions { goals, ..SharedOptions::default() };
-        assert!(matches!(shared(&p, &options), Err(Error::Invalid(_))));
+    let options = |names: &[&str], goals| SharedOptions {
+        weights: names.iter().map(|name| (nm(name), 0, 1)).collect(),
+        goals,
+        ..SharedOptions::default()
+    };
+    shared(&p, &options(&["near"], Goals::new()))?;
+    let tiers = Goals::new().tier([("near", 1)]);
+    for invalid in [
+        options(&["near", "near"], Goals::new()),
+        options(&["far"], Goals::new()),
+        options(&["order"], Goals::new()),
+        options(&["near"], tiers),
+    ] {
+        assert!(matches!(shared(&p, &invalid), Err(Error::Invalid(_))));
     }
-    let affine = Pluto { goals: weighed, ..Pluto::default() };
-    for solver in [Solver::Pluto(affine.clone()), Solver::Feautrier(affine.clone())] {
-        assert!(matches!(p.solve(&solver), Err(Error::Invalid(_))));
-    }
-    assert!(matches!(p.solve(&Solver::Auto(affine)), Err(Error::Invalid(_))));
     Ok(())
 }
 
@@ -329,8 +331,8 @@ fn optimal_cost_matches_exhaustive_offsets() -> Result<()> {
         pair={A[3] ~! C[0]}"
         .parse()?;
     for w in 1..=5 {
-        let goals = Goals::new().weigh("group", 0, w).weigh("closer", 0, 2).weigh("pair", 0, 3);
-        let strategy = SharedOptions { goals, ..SharedOptions::default() };
+        let weights = vec![(nm("group"), 0, w), (nm("closer"), 0, 2), (nm("pair"), 0, 3)];
+        let strategy = SharedOptions { weights, ..SharedOptions::default() };
         let schedule = shared(&p, &strategy)?;
         let cost = |a: i64, b: i64, c: i64| {
             i64::from(w) * (a + 2 - b).abs().max((b + 1 - c).abs())
@@ -358,8 +360,8 @@ fn unbounded_preference_does_not_erase_lower_priorities() -> Result<()> {
     infinite=[T]->{A[t] ~ B[0]}
     finite={A[2] ~ B[0]}"
         .parse()?;
-    let goals = Goals::new().weigh("infinite", 0, 1);
-    let strategy = SharedOptions { goals, ..SharedOptions::default() };
+    let weights = vec![(nm("infinite"), 0, 1)];
+    let strategy = SharedOptions { weights, ..SharedOptions::default() };
     let schedule = shared(&p, &strategy)?;
     let checked = schedule.instantiate(&Values::from([("T".into(), 8.into())]), 32)?;
     assert_eq!(checked.observations()[&nm("finite")].gap, 0);
@@ -398,13 +400,13 @@ fn first_violation_follows_rule_then_tuple_order() -> Result<()> {
     };
     assert_eq!(
         p.check_clock(clock).unwrap_err(),
-        Error::Violation {
-            rule: "z".into(),
-            before: Box::new(Point::new("S001", [0])),
-            after: Box::new(Point::new("S001", [0])),
+        Error::Violation(Box::new(OrderWitness {
+            rule: Some("z".into()),
+            before: Point::new("S001", [0]),
+            after: Point::new("S001", [0]),
             parameters: Values::new(),
-            unordered: false,
-        }
+            reason: OrderFailure::Reversed,
+        }))
     );
     Ok(())
 }
@@ -415,13 +417,11 @@ fn a_violation_binds_every_parameter_of_its_rule() -> Result<()> {
         data = [N] -> { A[i] -> B[i]; C[] -> D[] }"
         .parse()?;
     let error = p.check_order(&"[N] -> { A[i] -> B[i] : 0<=i<N }".parse()?).unwrap_err();
-    let Error::Violation { rule, before, after, parameters, unordered } = error else {
-        panic!("expected a violation, got {error:?}")
-    };
-    assert_eq!((rule, unordered), (nm("data"), true));
-    let pairs = p.rules()[0].pairs().pairs(&parameters, 32)?;
-    assert!(pairs.contains(&(*before, *after)));
-    assert!(parameters.contains_key(&nm("N")));
+    let Error::Violation(pair) = error else { panic!("expected a violation, got {error:?}") };
+    assert_eq!((pair.rule, pair.reason), (Some(nm("data")), OrderFailure::Unordered));
+    let pairs = p.rules()[0].pairs().pairs(&pair.parameters, 32)?;
+    assert!(pair.parameters.contains_key(&nm("N")));
+    assert!(pairs.contains(&(pair.before, pair.after)));
     Ok(())
 }
 
@@ -444,7 +444,8 @@ fn feautrier_rejects_preferences_that_it_would_ignore() -> Result<()> {
         next = { A[i] -> A[i+1] }"
         .parse()?;
     let near = Goals::new().near("{ A[3] -> B[] }".parse()?);
-    let options = |goals: &Goals| Pluto { goals: goals.clone(), ..Pluto::default() };
+    let options =
+        |goals: &Goals| AffineOptions { goals: goals.clone(), ..AffineOptions::default() };
     assert!(matches!(p.solve(&Solver::Feautrier(options(&near))), Err(Error::Invalid(_))));
     p.solve(&Solver::Auto(options(&near)))?;
     p.solve(&Solver::Feautrier(options(&near.tier([("near", 1)]))))?;

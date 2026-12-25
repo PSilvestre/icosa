@@ -1,7 +1,7 @@
 //! Choose the searches of one affine solve and try them in order. A search that stalls or meets
 //! a limit of its own gives way to the next one.
 use super::{
-    Fusion, Kind, Pluto, Row, Solved,
+    AffineOptions, Fusion, Kind, Row, Solved,
     explain::{self, Next},
     groups::{self, Group},
     links::{Link, required, restrict},
@@ -19,7 +19,7 @@ use std::sync::Arc;
 const DENSE_SIZE: usize = 48;
 /// The work units of a dense model that another attempt can follow.
 const DENSE_WORK: usize = 8_192;
-/// The work units of a dense model for each unit of [`Pluto::budget`] left.
+/// The work units of a dense model for each unit of [`AffineOptions::budget`] left.
 const BRANCH_WORK: usize = 1_024;
 /// The nesting of rows and components in a component search.
 pub(super) const DEPTH: usize = 64;
@@ -86,7 +86,7 @@ pub(super) struct Pass {
 
 /// One affine solve. All attempts spend the same trial budget.
 pub(super) struct Solver<'a> {
-    pub(super) opts: &'a Pluto,
+    pub(super) opts: &'a AffineOptions,
     pub(super) budget: usize,
     /// Carry as many required pieces as possible on each row.
     pub(super) carry: bool,
@@ -131,7 +131,12 @@ impl Misses {
 
 /// Find rows for `links`. If no search meets the required orders together with the preferences,
 /// find rows for the orders alone and fit the preferences to their directions.
-pub(super) fn solve(domain: &Set, links: Vec<Link>, opts: &Pluto, carry: bool) -> Result<Solved> {
+pub(super) fn solve(
+    domain: &Set,
+    links: Vec<Link>,
+    opts: &AffineOptions,
+    carry: bool,
+) -> Result<Solved> {
     if opts.budget == 0 {
         return Err(Error::Limit(LimitReason::AffineRows));
     }
@@ -158,7 +163,7 @@ fn plan(
     domain: &Set,
     dims: &[usize],
     links: &[Link],
-    opts: &Pluto,
+    opts: &AffineOptions,
     carry: bool,
 ) -> Result<Vec<(Search, bool)>> {
     let model = [(Search::Unit, true), (Search::Dense, true)];
@@ -230,7 +235,7 @@ impl Solver<'_> {
     pub(super) fn trial(&mut self) -> Result<()> {
         let left = self.budget.checked_sub(1);
         self.budget = left.ok_or(Error::Limit(LimitReason::ComponentDirections))?;
-        runtime::charge(Work::Direction)
+        runtime::charge(Work::Direction, 1)
     }
 
     /// The rows of the first search that finds any. `last`: nothing follows these searches.

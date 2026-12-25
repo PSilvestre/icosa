@@ -1,7 +1,7 @@
 use icosa::schedule::explain::Explanation;
 use icosa::{
-    Error, Fusion, Goals, Hyperplane, Kind, LimitReason, MatrixLimits, Name, Pluto, Point, Problem,
-    Relation, Request, Result, Rule, Schedule, SharedOptions, Solver, Values, Work,
+    AffineOptions, Error, Fusion, Goals, Hyperplane, Kind, LimitReason, MatrixLimits, Name, Point,
+    Problem, Relation, Request, Result, Rule, Schedule, SharedOptions, Solver, Values, Work,
 };
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -10,11 +10,11 @@ fn nm(name: &str) -> Name {
     Name::from(name)
 }
 
-fn pluto(problem: &Problem, options: &Pluto) -> Result<Schedule> {
+fn pluto(problem: &Problem, options: &AffineOptions) -> Result<Schedule> {
     problem.solve(&Solver::Pluto(options.clone()))
 }
 
-fn feautrier(problem: &Problem, options: &Pluto) -> Result<Schedule> {
+fn feautrier(problem: &Problem, options: &AffineOptions) -> Result<Schedule> {
     problem.solve(&Solver::Feautrier(options.clone()))
 }
 
@@ -33,7 +33,7 @@ fn starts_of(schedule: &Schedule) -> Vec<usize> {
 }
 
 /// Solve with Pluto and check the schedule against every required rule.
-fn solve(problem: &Problem, options: &Pluto) -> Result<Schedule> {
+fn solve(problem: &Problem, options: &AffineOptions) -> Result<Schedule> {
     let schedule = pluto(problem, options)?;
     assert!(schedule.guarantees(&problem.channel(Kind::Before))?);
     Ok(schedule)
@@ -67,7 +67,7 @@ fn statement_specific_slopes_can_align_a_strided_pipeline() -> Result<()> {
     data={A[i]->B[2*i]}
     reuse={A[i] ~ B[2*i]}"
         .parse()?;
-    let s = solve(&p, &Pluto::default())?;
+    let s = solve(&p, &AffineOptions::default())?;
     let row = &rows_of(&s)[0];
     assert_eq!(row[&nm("A")].coefficients, [2]);
     assert_eq!(row[&nm("B")].coefficients, [1]);
@@ -85,7 +85,7 @@ fn descending_pipeline_aligns_at_the_signed_coefficient_limits() -> Result<()> {
         order=[N]->{A[i]->A[i-1]; B[j]->B[j-1]; A[i]->B[2*i-4*N]}
         reuse=[N]->{A[i]~B[2*i-4*N]}"
         .parse()?;
-    let opts = Pluto { max_coefficient: Some(2), ..Pluto::default() };
+    let opts = AffineOptions { max_coefficient: Some(2), ..AffineOptions::default() };
     let schedule = solve(&problem, &opts)?;
     let row = &rows_of(&schedule)[0];
     for (name, slope, shift) in [("A", -2, 2), ("B", -1, -2)] {
@@ -111,13 +111,13 @@ fn streaming_blocks_keep_the_optimal_gap_with_bounded_work() -> Result<()> {
             width - 1
         )
         .parse()?;
-        let limited = Pluto { budget: 2, ..Pluto::default() };
+        let limited = AffineOptions { budget: 2, ..AffineOptions::default() };
         let short = Request::new(Some(WORK), None);
         assert!(matches!(short.run(|| pluto(&problem, &limited)), Err(Error::Limit(_))));
         assert!(short.count(Work::AffineNode) <= limited.budget);
 
         let request = Request::new(Some(WORK), None);
-        let schedule = request.run(|| pluto(&problem, &Pluto::default()))?;
+        let schedule = request.run(|| pluto(&problem, &AffineOptions::default()))?;
         assert_eq!(rows_of(&schedule).len(), 1);
         let required = problem.channel(Kind::Before);
         assert!(schedule.guarantees(&required)?);
@@ -138,7 +138,7 @@ fn disconnected_strides_share_one_budget_and_global_ties() -> Result<()> {
         let p: Problem =
             format!("domain=[N]->{{{domain}}}\norder={{{order}}}\nnear={{{near}}}").parse()?;
         let goals = Goals::new().tie_break(["A1", "A0"]);
-        let opts = Pluto { goals, ..Pluto::default() };
+        let opts = AffineOptions { goals, ..AffineOptions::default() };
         let request = Request::new(Some(WORK), None);
         let s = request.run(|| pluto(&p, &opts))?;
         assert!(s.guarantees(&p.channel(Kind::Before))?);
@@ -148,8 +148,8 @@ fn disconnected_strides_share_one_budget_and_global_ties() -> Result<()> {
         assert_eq!(plan.observations()[&nm("near")].gap, 0);
 
         let budget = request.count(Work::AffineNode);
-        pluto(&p, &Pluto { budget, ..opts.clone() })?;
-        let short = Pluto { budget: budget - 1, ..opts };
+        pluto(&p, &AffineOptions { budget, ..opts.clone() })?;
+        let short = AffineOptions { budget: budget - 1, ..opts };
         assert!(matches!(pluto(&p, &short), Err(Error::Limit(_))));
     }
     Ok(())
@@ -163,8 +163,8 @@ fn disconnected_groups_keep_the_shared_distance_bound() -> Result<()> {
         .parse()?;
     // The recurrence already costs two ticks. The strided pair can use
     // that slack to minimize its slopes instead of matching exactly.
-    let s = pluto(&p, &Pluto::default())?;
-    let joint = pluto(&p, &Pluto { fusion: Fusion::Joint, ..Pluto::default() })?;
+    let s = pluto(&p, &AffineOptions::default())?;
+    let joint = pluto(&p, &AffineOptions { fusion: Fusion::Joint, ..AffineOptions::default() })?;
     assert_eq!(s.rows(), joint.rows());
     assert_eq!(rows_of(&s)[0][&nm("A")].coefficients, [1]);
     assert_eq!(s.instantiate(&Values::new(), 16)?.observations()[&nm("near")].gap, 2);
@@ -177,7 +177,7 @@ fn independent_groups_keep_the_full_band_height() -> Result<()> {
         data={A[i]->A[i+1]; B[i,j]->B[i,j+1]}
         near={A[i]~A[i+1]}"
         .parse()?;
-    let s = solve(&p, &Pluto::default())?;
+    let s = solve(&p, &AffineOptions::default())?;
     assert_eq!(rows_of(&s)[0][&nm("A")].coefficients, [0]);
     assert_eq!(rows_of(&s)[1][&nm("A")].coefficients, [1]);
     Ok(())
@@ -195,7 +195,7 @@ fn bounded_window_fits_the_inner_row_under_a_work_limit() -> Result<()> {
         F[2,i]~C[i]; E[i]~A[i-1]; E[i]~E[i+1]}"
         .parse()?;
     let request = Request::new(Some(WORK), None).with_workspace_limit(1 << 20);
-    let s = request.run(|| pluto(&p, &Pluto::default()))?;
+    let s = request.run(|| pluto(&p, &AffineOptions::default()))?;
     assert!(s.guarantees(&p.channel(Kind::Before))?);
     assert_eq!(rows_of(&s).len(), 2);
     let plan = s.instantiate(&Values::from([("N".into(), 6.into())]), 128)?;
@@ -212,7 +212,7 @@ fn varying_loop_bounds_keep_the_recurrence_in_the_search() -> Result<()> {
         near={A[t]~H[t-3]}"
         .parse()?;
     // At T = 1 both the recurrence and the proximity rule disappear.
-    let s = Request::new(Some(WORK), None).run(|| pluto(&p, &Pluto::default()))?;
+    let s = Request::new(Some(WORK), None).run(|| pluto(&p, &AffineOptions::default()))?;
     assert!(s.guarantees(&p.channel(Kind::Before))?);
     Ok(())
 }
@@ -224,7 +224,7 @@ fn parameter_slices_preserve_every_conditional_edge() -> Result<()> {
         near=[N]->{A[i]~B[i-1]:N=1; A[i]~B[i-2]:N=2}"
         .parse()?;
     // No single binding retains both shifts. The clock must depend on N.
-    let opts = Pluto { max_offset: 0, ..Pluto::default() };
+    let opts = AffineOptions { max_offset: 0, ..AffineOptions::default() };
     let s = solve(&p, &opts)?;
     for n in [1, 2] {
         let plan = s.instantiate(&Values::from([("N".into(), n.into())]), 32)?;
@@ -242,14 +242,14 @@ fn negative_projected_offsets_retry_with_the_remaining_budget() -> Result<()> {
         .parse()?;
     // Signed offsets (-1, 0, 0) minimize the projection but cannot be returned.
     let request = Request::new(None, None);
-    let s = request.run(|| pluto(&p, &Pluto::default()))?;
+    let s = request.run(|| pluto(&p, &AffineOptions::default()))?;
     let row = &rows_of(&s)[0];
     assert_eq!(["A", "B", "C"].map(|name| row[&nm(name)].offset), [0, 1, 1]);
     assert!(s.guarantees(&p.channel(Kind::Before))?);
     let budget = request.count(Work::AffineNode);
-    let opts = Pluto { budget, ..Pluto::default() };
+    let opts = AffineOptions { budget, ..AffineOptions::default() };
     assert_eq!(s.rows(), pluto(&p, &opts)?.rows());
-    let short = Pluto { budget: budget - 1, ..opts };
+    let short = AffineOptions { budget: budget - 1, ..opts };
     assert!(matches!(pluto(&p, &short), Err(Error::Limit(_))));
     Ok(())
 }
@@ -262,7 +262,7 @@ fn parameter_slices_refine_fractional_vertices_and_respect_caps() -> Result<()> 
         .parse()?;
     // The projected segment ends at i = 5/2. Its last integer point is i = 2.
     for (cap, gap) in [(2, 0), (1, 2)] {
-        let opts = Pluto { max_coefficient: Some(cap), ..Pluto::default() };
+        let opts = AffineOptions { max_coefficient: Some(cap), ..AffineOptions::default() };
         let s = solve(&p, &opts)?;
         assert_eq!(rows_of(&s)[0][&nm("B")].coefficients, [i64::from(cap)]);
         let plan = s.instantiate(&Values::from([("N".into(), (-1).into())]), 16)?;
@@ -284,7 +284,7 @@ fn overlapping_windows_fit_offsets_with_bounded_work() -> Result<()> {
     for name in ["Project", "Transform"] {
         let problem: Problem = text.replace("Project", name).parse()?;
         let goals = Goals::new().tie_break(["Input", name, "Window", "Reduce", "Output"]);
-        let opts = Pluto { goals, ..Pluto::default() };
+        let opts = AffineOptions { goals, ..AffineOptions::default() };
         let request = Request::new(Some(WORK), None).with_workspace_limit(1 << 20);
         let schedule = request.run(|| pluto(&problem, &opts))?;
         assert_eq!(rows_of(&schedule).len(), 2);
@@ -305,7 +305,7 @@ fn parametric_windows_pay_for_every_required_direction() -> Result<()> {
         near={E[i]~A[i-1]; E[i]~D[i]; E[i]~E[i+1]}"
         .parse()?;
     let goals = Goals::new().tie_break(["A", "E", "D", "F"]);
-    let opts = Pluto { goals, ..Pluto::default() };
+    let opts = AffineOptions { goals, ..AffineOptions::default() };
     let schedule = Request::new(Some(WORK), None).run(|| pluto(&problem, &opts))?;
     assert_eq!(rows_of(&schedule).len(), 2);
     let required = problem.channel(Kind::Before);
@@ -327,7 +327,8 @@ fn offset_limit_applies_to_either_end_of_a_shift() -> Result<()> {
              near={{{early}[3]~{late}[0]; {early}[4]~{late}[0]}}"
         )
         .parse()?;
-        let opts = Pluto { fusion: Fusion::Joint, max_offset: 2, ..Pluto::default() };
+        let opts =
+            AffineOptions { fusion: Fusion::Joint, max_offset: 2, ..AffineOptions::default() };
         let schedule = solve(&problem, &opts)?;
         let row = &rows_of(&schedule)[0];
         assert_eq!((row[&nm(early)].offset, row[&nm(late)].offset), (0, 2));
@@ -341,7 +342,7 @@ fn skew_produces_two_independent_permutable_rows() -> Result<()> {
     stencil={S[i,j]->S[i,j+1]; S[i,j]->S[i+1,j-1]}
     reuse={S[i,j] ~ S[i,j+1]; S[i,j] ~ S[i+1,j-1]}"
         .parse()?;
-    let s = pluto(&p, &Pluto::default())?;
+    let s = pluto(&p, &AffineOptions::default())?;
     assert_eq!(starts_of(&s), [0]);
     assert_eq!(rows_of(&s)[0][&nm("S")].coefficients, [1, 0]);
     assert_eq!(rows_of(&s)[1][&nm("S")].coefficients, [1, 1]);
@@ -358,7 +359,7 @@ fn crossing_a_band_restricts_only_the_residual_pairs() -> Result<()> {
     inner={S[i,j]->S[i,j+1]}
     outer={S[i,j]->S[i+1,k]}"
         .parse()?;
-    let s = solve(&p, &Pluto::default())?;
+    let s = solve(&p, &AffineOptions::default())?;
     assert_eq!(starts_of(&s), [0, 1]);
     assert!(s.guarantees(&"{S[0,0]->S[-1,0]}".parse()?).is_err());
     Ok(())
@@ -370,15 +371,15 @@ fn budget_and_incompatible_dependences_are_distinct() -> Result<()> {
     reverse={S[t]->S[t-1]}"
         .parse()?;
     assert!(matches!(
-        pluto(&problem, &Pluto { budget: 1, ..Pluto::default() }),
+        pluto(&problem, &AffineOptions { budget: 1, ..AffineOptions::default() }),
         Err(Error::Limit(_))
     ));
-    let schedule = pluto(&problem, &Pluto::default())?;
+    let schedule = pluto(&problem, &AffineOptions::default())?;
     assert_eq!(rows_of(&schedule)[0][&nm("S")].coefficients, [-1]);
     let cycle: Problem = "domain={ X[]; Y[] }
     edges={X[]->Y[]; Y[]->X[]}"
         .parse()?;
-    assert!(matches!(pluto(&cycle, &Pluto::default()), Err(Error::Stalled)));
+    assert!(matches!(pluto(&cycle, &AffineOptions::default()), Err(Error::Stalled)));
     let linearize = || cycle.linearize(&Values::new(), 8);
     let (result, report) = Explanation::run(&Request::default(), linearize);
     assert!(matches!(result, Err(Error::Cycle(_))));
@@ -393,7 +394,7 @@ fn shared_distance_bound_can_grow_with_a_parameter() -> Result<()> {
     positive={ S[i,j]->S[i+1,j]; S[i,j]->S[i,j+1] }
     origin={ S[0,0] ~ S[i,j] }"
         .parse()?;
-    let s = pluto(&p, &Pluto::default())?;
+    let s = pluto(&p, &AffineOptions::default())?;
     // The j distance is bounded by N. The i distance needs 2N.
     assert_eq!(rows_of(&s)[0][&nm("S")].coefficients, [0, 1]);
     Ok(())
@@ -406,11 +407,11 @@ fn coincidence_is_tried_before_locality_and_relaxed_for_validity() -> Result<()>
     align={A[1] ~! B[0]}
     near={A[3] ~ B[0]}"
         .parse()?;
-    let checked = pluto(&p, &Pluto::default())?.instantiate(&Values::new(), 32)?;
+    let checked = pluto(&p, &AffineOptions::default())?.instantiate(&Values::new(), 32)?;
     assert_eq!(checked.observations()[&nm("align")].gap, 0);
     assert_eq!(checked.observations()[&nm("near")].gap, 2);
     let pipeline: Problem = include_str!("../examples/pipeline.poly").parse()?;
-    let schedule = pluto(&pipeline, &Pluto::default())?;
+    let schedule = pluto(&pipeline, &AffineOptions::default())?;
     let checked = schedule.instantiate(&Values::new(), 32)?;
     assert_eq!(checked.observations()[&nm("pair")].gap, 0);
     assert!(checked.guarantees(&pipeline.channel(Kind::Before))?);
@@ -418,7 +419,7 @@ fn coincidence_is_tried_before_locality_and_relaxed_for_validity() -> Result<()>
     chain={A[i]->A[i+1]}
     align={A[0] ~! A[3]}"
         .parse()?;
-    let checked = pluto(&conflict, &Pluto::default())?.instantiate(&Values::new(), 32)?;
+    let checked = pluto(&conflict, &AffineOptions::default())?.instantiate(&Values::new(), 32)?;
     assert_eq!(checked.observations()[&nm("align")].gap, 3);
     Ok(())
 }
@@ -432,7 +433,7 @@ fn arbitrary_stride_requires_no_direction_enumeration() -> Result<()> {
             near={{A[i]~B[{stride}*i]}}"
         )
         .parse()?;
-        let s = solve(&p, &Pluto::default())?;
+        let s = solve(&p, &AffineOptions::default())?;
         assert_eq!(rows_of(&s)[0][&nm("A")].coefficients, [stride]);
         assert_eq!(rows_of(&s)[0][&nm("B")].coefficients, [1]);
     }
@@ -445,7 +446,7 @@ fn feautrier_carries_whole_relations_then_orders_ties() -> Result<()> {
         outer={S[i,j]->S[i+1,k]}
         inner={S[i,j]->S[i,j+1]}"
         .parse()?;
-    let s = feautrier(&p, &Pluto::default())?;
+    let s = feautrier(&p, &AffineOptions::default())?;
     assert_eq!(rows_of(&s).len(), 2);
     assert!(s.guarantees(&p.channel(Kind::Before))?);
     s.instantiate(&Values::from([("N".into(), 4.into())]), 256)?;
@@ -458,7 +459,7 @@ fn parameter_offsets_align_shifted_domains_for_every_length() -> Result<()> {
     order=[N]->{A[i]->B[i+N]; B[j]->A[j-N+1]; B[j]->B[j+1]}
     reuse=[N]->{A[i]~B[i+N]}"
         .parse()?;
-    let s = pluto(&p, &Pluto::default())?;
+    let s = pluto(&p, &AffineOptions::default())?;
     for n in [1, 5, 13] {
         let params = Values::from([("N".into(), n.into())]);
         assert_eq!(s.instantiate(&params, 64)?.observations()[&nm("reuse")].gap, 0);
@@ -475,7 +476,7 @@ fn components_can_distribute_then_carry_with_different_axis_numbers() -> Result<
         copies(0..32, "C#[]->A[0,0]")
     )
     .parse()?;
-    solve(&p, &Pluto::default())?.instantiate(&Values::new(), 256)?;
+    solve(&p, &AffineOptions::default())?.instantiate(&Values::new(), 256)?;
     Ok(())
 }
 
@@ -489,7 +490,7 @@ fn aligned_recurrence_survives_disconnected_statements() -> Result<()> {
         }
         let problem: Problem = text.parse()?;
         let required = problem.channel(Kind::Before);
-        let schedule = pluto(&problem, &Pluto::default())?;
+        let schedule = pluto(&problem, &AffineOptions::default())?;
         assert!(schedule.guarantees(&required)?);
         assert!(schedule.instantiate(&Values::new(), 256)?.guarantees(&required)?);
     }
@@ -507,7 +508,7 @@ fn an_aligned_final_consumer_does_not_batch_the_pipeline() -> Result<()> {
              align={{A[i]~!B[i]; B[i]~!{end}}}"
         )
         .parse()?;
-        let s = solve(&p, &Pluto::default())?;
+        let s = solve(&p, &AffineOptions::default())?;
         let next: Relation = "{B[i]->A[i+1]}".parse()?;
         assert!(s.guarantees(&next.restrict(p.domain(), p.domain())?)?, "{end}");
     }
@@ -523,7 +524,7 @@ fn alignment_groups_respect_intervening_hard_dependences() -> Result<()> {
     pair={{A[]~!B[]}}"
     )
     .parse()?;
-    let checked = pluto(&p, &Pluto::default())?.instantiate(&Values::new(), 64)?;
+    let checked = pluto(&p, &AffineOptions::default())?.instantiate(&Values::new(), 64)?;
     assert_eq!(checked.observations()[&nm("pair")].gap, 0);
     assert!(checked.guarantees(&p.channel(Kind::Before))?);
     Ok(())
@@ -533,8 +534,10 @@ fn alignment_groups_respect_intervening_hard_dependences() -> Result<()> {
 fn releases_follow_both_readers_before_the_next_iteration() -> Result<()> {
     let source = include_str!("data/cleanup.poly");
     let order = source.lines().next().unwrap().strip_prefix("# tie_break = ").unwrap();
-    let opts =
-        Pluto { goals: Goals::new().tie_break(order.split_whitespace()), ..Default::default() };
+    let opts = AffineOptions {
+        goals: Goals::new().tie_break(order.split_whitespace()),
+        ..Default::default()
+    };
     for n in [4, 32] {
         let p: Problem = source.replace("i<4", &format!("i<{n}")).parse()?;
         let req = Request::new(None, None);
@@ -563,13 +566,13 @@ fn groups_can_share_an_outer_loop_on_different_axes() -> Result<()> {
     .parse()?;
     let next = "{ D[i,j]->A[i+1,0] : 0<=i<3 and 0<=j<8 }".parse()?;
     let req = Request::new(None, None);
-    let s = req.run(|| pluto(&p, &Pluto::default()))?;
+    let s = req.run(|| pluto(&p, &AffineOptions::default()))?;
     assert!(s.guarantees(&p.channel(Kind::Before))?);
     assert!(s.guarantees(&next)?);
-    let separate = Pluto { fusion: Fusion::Separate, ..Default::default() };
+    let separate = AffineOptions { fusion: Fusion::Separate, ..Default::default() };
     assert!(!pluto(&p, &separate)?.guarantees(&next)?);
     let short = Request::new(Some(req.total() - 1), None);
-    assert!(matches!(short.run(|| pluto(&p, &Pluto::default())), Err(Error::Limit(_))));
+    assert!(matches!(short.run(|| pluto(&p, &AffineOptions::default())), Err(Error::Limit(_))));
     Ok(())
 }
 
@@ -585,7 +588,7 @@ fn terminal_consumers_follow_nested_loops_after_earlier_readers() -> Result<()> 
              align={{A[i,j]~!B[i,j]; B[i,j]~!End[]}}"
         )
         .parse()?;
-        let s = solve(&p, &Pluto::default())?;
+        let s = solve(&p, &AffineOptions::default())?;
         let next = "{ F[i,j]->A[i,j+1] : 0<=i<4 and 0<=j<7 }".parse()?;
         assert_eq!(s.guarantees(&next)?, fused);
     }
@@ -603,9 +606,9 @@ fn a_large_recurrence_can_share_a_loop_with_its_consumer() -> Result<()> {
     )
     .parse()?;
     let next = "{ F[i]->S0[i+1]:0<=i<3 }".parse()?;
-    let s = pluto(&p, &Pluto::default())?;
+    let s = pluto(&p, &AffineOptions::default())?;
     assert!(s.guarantees(&next)?);
-    let separate = Pluto { fusion: Fusion::Separate, ..Default::default() };
+    let separate = AffineOptions { fusion: Fusion::Separate, ..Default::default() };
     assert!(!pluto(&p, &separate)?.guarantees(&next)?);
     Ok(())
 }
@@ -619,7 +622,7 @@ fn loop_fusion_respects_a_final_reader() -> Result<()> {
          near={{ R[i]~F[i] }}"
     )
     .parse()?;
-    assert!(solve(&p, &Pluto::default())?.guarantees(&"{ R[7]->F[0] }".parse()?)?);
+    assert!(solve(&p, &AffineOptions::default())?.guarantees(&"{ R[7]->F[0] }".parse()?)?);
     Ok(())
 }
 
@@ -633,7 +636,7 @@ fn distribution_keeps_independent_chains_close() -> Result<()> {
         copies(0..35, "S#[]->S@[]")
     )
     .parse()?;
-    let plan = pluto(&p, &Pluto::default())?.instantiate(&Values::new(), 64)?;
+    let plan = pluto(&p, &AffineOptions::default())?.instantiate(&Values::new(), 64)?;
     assert_eq!(plan.observations()[&nm("reuse")].gap, 0);
     Ok(())
 }
@@ -648,7 +651,7 @@ fn fusion_can_cross_an_unrelated_sibling_but_not_a_predecessor() -> Result<()> {
             reuse={{A[]~C[]}}"
         )
         .parse()?;
-        let plan = pluto(&p, &Pluto::default())?.instantiate(&Values::new(), 64)?;
+        let plan = pluto(&p, &AffineOptions::default())?.instantiate(&Values::new(), 64)?;
         assert!(plan.guarantees(&p.channel(Kind::Before))?);
         assert_eq!(plan.observations()[&nm("reuse")].gap, gap);
     }
@@ -666,7 +669,7 @@ fn spare_slack_closes_an_interior_gap_at_fixed_radius() -> Result<()> {
         middle={{X[]~C[]}}"
     )
     .parse()?;
-    let plan = pluto(&p, &Pluto::default())?.instantiate(&Values::new(), 64)?;
+    let plan = pluto(&p, &AffineOptions::default())?.instantiate(&Values::new(), 64)?;
     assert_eq!(plan.observations()[&nm("span")].gap, 4);
     assert_eq!(plan.observations()[&nm("middle")].gap, 0);
     assert_eq!(plan.observations()[&nm("tied")].gap, 0);
@@ -689,7 +692,7 @@ fn all_solvers_price_named_rules_and_preserve_required_order() -> Result<()> {
         (Goals::new().tier([("late", 1), ("align", 4)]), 0),
     ] {
         let clock = shared(&p, goals.clone())?;
-        let opts = Pluto { goals, ..Default::default() };
+        let opts = AffineOptions { goals, ..Default::default() };
         for schedule in [clock, pluto(&p, &opts)?, feautrier(&p, &opts)?] {
             let checked = schedule.instantiate(&Values::new(), 16)?;
             assert_eq!(checked.observations()[&nm("early")].gap, expected, "{opts:?}");
@@ -712,7 +715,7 @@ fn goals_validate_before_shortcuts() -> Result<()> {
         Goals::new().tier([("reuse", 0)]),
         Goals::new().tier(Vec::<(Name, u32)>::new()),
     ] {
-        let opts = Pluto { goals: goals.clone(), ..Default::default() };
+        let opts = AffineOptions { goals: goals.clone(), ..Default::default() };
         assert!(matches!(pluto(&p, &opts), Err(Error::Invalid(_))));
         assert!(matches!(feautrier(&p, &opts), Err(Error::Invalid(_))));
         assert!(matches!(shared(&p, goals), Err(Error::Invalid(_))));
@@ -726,18 +729,18 @@ fn affine_caps_apply_to_each_coefficient_and_to_shortcuts() -> Result<()> {
         chain={A[i]->B[3*i]; B[3*i]->A[i+1]; B[j]->B[j+1]}
         reuse={A[i]~B[3*i]}"
         .parse()?;
-    let opts = Pluto { max_coefficient: Some(2), ..Default::default() };
+    let opts = AffineOptions { max_coefficient: Some(2), ..Default::default() };
     assert!(matches!(pluto(&p, &opts), Err(Error::Stalled)));
     let unit: Problem = "domain={A[i]}\nchain={A[i]->A[i+1]}".parse()?;
-    let opts = Pluto { max_coefficient: Some(0), ..opts };
+    let opts = AffineOptions { max_coefficient: Some(0), ..opts };
     assert!(matches!(pluto(&unit, &opts), Err(Error::Stalled)));
     let shifted: Problem = "domain=[N]->{A[i]:0<=i<N; B[j]:N<=j<2*N}
         order=[N]->{A[i]->B[i+N];B[j]->B[j+1]}
         reuse=[N]->{A[i]~B[i+N]}"
         .parse()?;
-    let opts = Pluto { goals: Goals::new().tier([("reuse", 1)]), ..Default::default() };
+    let opts = AffineOptions { goals: Goals::new().tier([("reuse", 1)]), ..Default::default() };
     assert!(rows_of(&pluto(&shifted, &opts)?)[0].values().any(|h| !h.parameters.is_empty()));
-    let constant = solve(&shifted, &Pluto { parametric: false, ..opts })?;
+    let constant = solve(&shifted, &AffineOptions { parametric: false, ..opts })?;
     assert!(rows_of(&constant)[0].values().all(|h| h.parameters.is_empty()));
     Ok(())
 }
@@ -749,8 +752,10 @@ fn unsatisfiable_proximity_does_not_hide_lower_tiers() -> Result<()> {
         far={A[i]~B[0]}
         reuse={A[3]~B[0]}"
         .parse()?;
-    let opts =
-        Pluto { goals: Goals::new().tier([("far", 1)]).tier([("reuse", 1)]), ..Default::default() };
+    let opts = AffineOptions {
+        goals: Goals::new().tier([("far", 1)]).tier([("reuse", 1)]),
+        ..Default::default()
+    };
     for s in [pluto(&p, &opts)?, feautrier(&p, &opts)?] {
         let first = &rows_of(&s)[0];
         assert_eq!(
@@ -759,7 +764,7 @@ fn unsatisfiable_proximity_does_not_hide_lower_tiers() -> Result<()> {
         );
         assert!(s.guarantees(&p.channel(Kind::Before))?);
     }
-    assert!(matches!(pluto(&p, &Pluto { budget: 1, ..opts }), Err(Error::Limit(_))));
+    assert!(matches!(pluto(&p, &AffineOptions { budget: 1, ..opts }), Err(Error::Limit(_))));
     Ok(())
 }
 
@@ -771,7 +776,7 @@ fn one_rule_costs_once_across_tuple_spaces() -> Result<()> {
         early={A[0]~B[0]; A[0]~C[0]}
         late={A[3]~B[0]}"
         .parse()?;
-    let opts = Pluto {
+    let opts = AffineOptions {
         goals: Goals::new().tier([("tie", 1)]).tier([("early", 2), ("late", 3)]),
         ..Default::default()
     };
@@ -792,7 +797,7 @@ fn explicit_goals_do_not_silently_switch_to_unweighted_clustering() -> Result<()
         padding(260)
     )
     .parse()?;
-    let opts = Pluto { goals: Goals::new().tier([("reuse", 1)]), ..Default::default() };
+    let opts = AffineOptions { goals: Goals::new().tier([("reuse", 1)]), ..Default::default() };
     for s in [pluto(&p, &opts)?, feautrier(&p, &opts)?] {
         assert!(s.guarantees(&p.channel(Kind::Before))?);
         assert_eq!(s.instantiate(&Values::new(), 300)?.observations()[&nm("reuse")].gap, 0);
@@ -819,7 +824,7 @@ fn weighted_spacing_prices_one_worst_gap_across_a_large_graph() -> Result<()> {
         (Goals::new().tier([("together", 1)]).tier([("early", 4), ("late", 3)]), 0),
         (Goals::new().tier([("together", 1), ("early", 1)]).tier([("late", 99)]), 0),
     ] {
-        let opts = Pluto { goals, ..Default::default() };
+        let opts = AffineOptions { goals, ..Default::default() };
         for s in [pluto(&p, &opts)?, feautrier(&p, &opts)?] {
             let plan = s.instantiate(&Values::new(), 512)?;
             assert!(plan.guarantees(&p.channel(Kind::Before))?);
@@ -842,8 +847,10 @@ fn disconnected_pairs_share_the_same_goal_ceiling() -> Result<()> {
         padding(260)
     )
     .parse()?;
-    let opts =
-        Pluto { goals: Goals::new().tier([("early", 5), ("late", 1)]), ..Default::default() };
+    let opts = AffineOptions {
+        goals: Goals::new().tier([("early", 5), ("late", 1)]),
+        ..Default::default()
+    };
     for s in [pluto(&p, &opts)?, feautrier(&p, &opts)?] {
         assert_eq!(s.instantiate(&Values::new(), 300)?.observations()[&nm("late")].gap, 0);
     }
@@ -859,7 +866,7 @@ fn weighted_cycles_can_share_a_trailing_axis() -> Result<()> {
         copies(0..10, "A#[i,j]~B#[j]")
     )
     .parse()?;
-    let opts = Pluto { goals: Goals::new().tier([("reuse", 1)]), ..Default::default() };
+    let opts = AffineOptions { goals: Goals::new().tier([("reuse", 1)]), ..Default::default() };
     for s in [pluto(&p, &opts)?, feautrier(&p, &opts)?] {
         assert!(s.guarantees(&p.channel(Kind::Before))?);
         let row = &rows_of(&s)[0];
@@ -883,8 +890,10 @@ fn weighted_axes_share_ranges_until_a_prefix_changes_the_pairs() -> Result<()> {
         copies(0..STATEMENTS, "S#[i,j]~S#[i-1,j];S#[i,j]~S#[i+1,j]"),
     )
     .parse()?;
-    let opts =
-        Pluto { goals: Goals::new().tier([("reuse", 1), ("skip", 1)]), ..Default::default() };
+    let opts = AffineOptions {
+        goals: Goals::new().tier([("reuse", 1), ("skip", 1)]),
+        ..Default::default()
+    };
     for solve in [pluto, feautrier] {
         let request = Request::default();
         let schedule = request.run(|| solve(&p, &opts))?;
@@ -898,7 +907,7 @@ fn weighted_axes_share_ranges_until_a_prefix_changes_the_pairs() -> Result<()> {
 
 #[test]
 fn opposite_directions_share_one_distance_proof() -> Result<()> {
-    let opts = Pluto { fusion: Fusion::Separate, ..Default::default() };
+    let opts = AffineOptions { fusion: Fusion::Separate, ..Default::default() };
     let proofs = |next: &str| -> Result<usize> {
         let p: Problem = format!("domain={{S[i,j]}}\norder={{S[i,j]->S[{next},j]}}").parse()?;
         let request = Request::default();
@@ -918,7 +927,7 @@ fn parallel_is_a_preference_with_a_separate_proof() -> Result<()> {
         serial={S[i,j]->S[i+1,j]}
         reuse={S[i,j]~S[i,j+1]}"
         .parse()?;
-    let opts = Pluto {
+    let opts = AffineOptions {
         goals: Goals::new().parallel([("serial", 1)]).tier([("reuse", 100)]),
         ..Default::default()
     };
@@ -959,7 +968,7 @@ fn lifetime_preserves_producer_order() -> Result<()> {
         .parse()?;
     let goals = Goals::new().lifetime([("release", 1)]).tier([("late", 20)]);
     let clock = shared(&p, goals.clone())?;
-    let opts = Pluto { goals, ..Default::default() };
+    let opts = AffineOptions { goals, ..Default::default() };
     for (s, gap) in [(clock, 3), (pluto(&p, &opts)?, 3), (feautrier(&p, &opts)?, 2)] {
         assert_eq!(s.instantiate(&Values::new(), 20)?.observations()[&nm("late")].gap, gap);
         assert!(s.instantiate(&Values::new(), 20)?.guarantees(&p.channel(Kind::Before))?);
@@ -972,7 +981,7 @@ fn only_ready_statements_can_win_a_tie() -> Result<()> {
     let p: Problem = "domain={A[];B[];C[]}\nedge={A[]->C[]}".parse()?;
     let goals = Goals::new().tie_break(["C", "B"]);
     let clock = shared(&p, goals.clone())?;
-    let opts = Pluto { goals, ..Default::default() };
+    let opts = AffineOptions { goals, ..Default::default() };
     for s in [clock, pluto(&p, &opts)?, feautrier(&p, &opts)?] {
         assert!(s.instantiate(&Values::new(), 20)?.guarantees(&"{B[]->A[];A[]->C[]}".parse()?)?);
     }
@@ -981,7 +990,7 @@ fn only_ready_statements_can_win_a_tie() -> Result<()> {
         Goals::new().tie_break(["B", "B"]),
         Goals::new().lifetime([("X", 1)]),
     ] {
-        let opts = Pluto { goals, ..Default::default() };
+        let opts = AffineOptions { goals, ..Default::default() };
         assert!(matches!(pluto(&p, &opts), Err(Error::Invalid(_))));
     }
     Ok(())
@@ -989,8 +998,10 @@ fn only_ready_statements_can_win_a_tie() -> Result<()> {
 
 #[test]
 fn auto_keeps_parallel_iterations_on_both_sides_of_a_barrier() -> Result<()> {
-    let options =
-        Pluto { goals: Goals::new().near("[N]->{A[i]->B[i]}".parse()?), ..Default::default() };
+    let options = AffineOptions {
+        goals: Goals::new().near("[N]->{A[i]->B[i]}".parse()?),
+        ..Default::default()
+    };
     let domain: icosa::Set = "[N]->{A[i]:0<=i<N; B[i]:0<=i<N}".parse()?;
     for (extra, barrier) in [("; A[i]->B[j]", true), ("", false), ("; A[i]->B[j]:N=2", false)] {
         let edges = format!("[N]->{{A[i]->B[i]{extra}}}").parse()?;
@@ -1000,7 +1011,7 @@ fn auto_keeps_parallel_iterations_on_both_sides_of_a_barrier() -> Result<()> {
             assert!(!schedule.is_parallel(0)?);
             assert!(schedule.is_parallel(1)?);
         } else {
-            let joint = Pluto { fusion: Fusion::Joint, ..options.clone() };
+            let joint = AffineOptions { fusion: Fusion::Joint, ..options.clone() };
             assert_eq!(schedule.map()?, solve(&p, &joint)?.map()?);
         }
     }
@@ -1011,10 +1022,10 @@ fn auto_keeps_parallel_iterations_on_both_sides_of_a_barrier() -> Result<()> {
 fn separation_adds_a_serial_row_between_components() -> Result<()> {
     let p: Problem = "domain={A[i];B[i]}\ndata={A[i]->B[i]}\nreuse={A[i]~B[i]}".parse()?;
     let goals = Goals::new().tier([("reuse", 1)]);
-    let joint = Pluto { goals, fusion: Fusion::Joint, ..Default::default() };
+    let joint = AffineOptions { goals, fusion: Fusion::Joint, ..Default::default() };
     let fused = pluto(&p, &joint)?;
     assert!(fused.is_parallel(0)?);
-    let split = Pluto { fusion: Fusion::Separate, ..joint };
+    let split = AffineOptions { fusion: Fusion::Separate, ..joint };
     let separated = pluto(&p, &split)?;
     assert!(!separated.is_parallel(0)?);
     assert_eq!(starts_of(&separated), [0, 1]);
@@ -1026,14 +1037,14 @@ fn supplied_rows_are_checked_against_the_rules() -> Result<()> {
     let chain: Problem = "domain={ A[i] : 0<=i<4 }
     next={ A[i] -> A[i+1] }"
         .parse()?;
-    let s = pluto(&chain, &Pluto::default())?;
+    let s = pluto(&chain, &AffineOptions::default())?;
     let ranks = BTreeMap::from([(nm("A"), 0)]);
     let checked = Schedule::from_rows(chain.clone(), &rows_of(&s), &starts_of(&s), &ranks)?;
     assert_eq!(checked.rows(), s.rows());
     let reversed = vec![row("A", &[-1])];
     assert!(matches!(
         Schedule::from_rows(chain, &reversed, &[0], &ranks),
-        Err(Error::Violation { unordered: false, .. })
+        Err(Error::Violation(w)) if w.reason == icosa::OrderFailure::Reversed
     ));
     Ok(())
 }
@@ -1081,22 +1092,21 @@ fn rows_must_separate_required_instances_of_one_statement() -> Result<()> {
     // Row i ties S[i,j] with S[i,j+1]. Instance coordinates are no evidence.
     let tie = check_grid_rows(inner, &[[1, 0]]).unwrap_err();
     assert_eq!(tie.name(), "unordered");
-    let Error::Violation { rule, before, after, .. } = tie else { unreachable!() };
-    assert_eq!(rule, nm("inner"));
-    assert_ne!(before, after);
-    assert_eq!(before.coordinates[0], after.coordinates[0]);
+    let Error::Violation(pair) = tie else { unreachable!() };
+    assert_eq!(pair.rule, Some(nm("inner")));
+    assert_ne!(pair.before, pair.after);
+    assert_eq!(pair.before.coordinates[0], pair.after.coordinates[0]);
 
     let reversal = check_grid_rows(inner, &[[1, 0], [0, -1]]).unwrap_err();
     assert_eq!(reversal.name(), "violation");
 
     // One rule leaves some pairs tied and reverses others. Report a reversed pair.
     let mixed = "mixed={S[i,j]->S[i,j+1]:i=0; S[i,j]->S[i-1,j]:i=1}";
-    let Err(Error::Violation { before, after, unordered, .. }) = check_grid_rows(mixed, &[[1, 0]])
-    else {
+    let Err(Error::Violation(pair)) = check_grid_rows(mixed, &[[1, 0]]) else {
         panic!("expected a violation");
     };
-    assert!(!unordered);
-    assert!(before.coordinates[0] > after.coordinates[0]);
+    assert_eq!(pair.reason, icosa::OrderFailure::Reversed);
+    assert!(pair.before.coordinates[0] > pair.after.coordinates[0]);
     Ok(())
 }
 
@@ -1104,12 +1114,11 @@ fn rows_must_separate_required_instances_of_one_statement() -> Result<()> {
 fn strict_self_edges_are_violations_even_among_ties() {
     let again = "again={S[i,j]->S[i,k]:j<=k}";
     for rows in [&[[1, 0]][..], &[[1, 0], [0, 1]]] {
-        let Err(Error::Violation { before, after, unordered, .. }) = check_grid_rows(again, rows)
-        else {
+        let Err(Error::Violation(pair)) = check_grid_rows(again, rows) else {
             panic!("expected a violation");
         };
-        assert!(!unordered);
-        assert_eq!(before, after);
+        assert_eq!(pair.reason, icosa::OrderFailure::Reversed);
+        assert_eq!(pair.before, pair.after);
     }
 }
 
@@ -1138,7 +1147,7 @@ fn pullback_checks_the_original_statements() -> Result<()> {
     let solved: Problem = "domain={ G[i] : 0<=i<4 }
     next={ G[i] -> G[i+1] }"
         .parse()?;
-    let schedule = pluto(&solved, &Pluto::default())?;
+    let schedule = pluto(&solved, &AffineOptions::default())?;
     let contraction: Relation = "{ A[i] -> G[i]; B[i] -> G[i] }".parse()?;
     let pulled = schedule.pullback(original.clone(), &contraction, &[nm("A"), nm("B")])?;
     assert!(pulled.guarantees(&"{ A[i] -> B[i] : 0<=i<4 }".parse()?)?);
@@ -1169,7 +1178,7 @@ fn a_supplied_order_breaks_the_ties_of_a_pullback() -> Result<()> {
     let group: Problem = "domain={ G[i] : 0<=i<4 }".parse()?;
     let free: Problem = "domain={ A[i] : 0<=i<4; B[i] : 0<=i<4 }".parse()?;
     let contraction = "{ A[i] -> G[i]; B[i] -> G[i] }".parse()?;
-    let schedule = pluto(&group, &Pluto::default())?;
+    let schedule = pluto(&group, &AffineOptions::default())?;
     let pulled = schedule.pullback(free, &contraction, &[nm("B"), nm("A")])?;
     assert_eq!(pulled.notes().order, [nm("B"), nm("A")]);
     assert!(pulled.guarantees(&"{ B[i] -> A[i] : 0<=i<4 }".parse()?)?);
@@ -1182,15 +1191,15 @@ fn a_component_mixes_statements_that_follow_and_skip_a_direction() -> Result<()>
     // statements advance with the iteration, while one chain of per-iteration statements
     // must keep one time along that row. No shared direction orders the component.
     let problem: Problem = include_str!("data/mixed_direction.poly").parse()?;
-    pluto(&problem, &Pluto::default())?;
-    feautrier(&problem, &Pluto::default())?;
+    pluto(&problem, &AffineOptions::default())?;
+    feautrier(&problem, &AffineOptions::default())?;
     Ok(())
 }
 
 #[test]
 fn a_direction_follows_one_loop_across_axis_positions() -> Result<()> {
     let problem: Problem = include_str!("data/pipeline_window.poly").parse()?;
-    solve(&problem, &Pluto::default())?;
+    solve(&problem, &AffineOptions::default())?;
     Ok(())
 }
 
@@ -1205,8 +1214,10 @@ fn guarded_links_reveal_a_loop_across_different_axis_positions() -> Result<()> {
     ] {
         let p: Problem = text.parse()?;
         let order = text.lines().next().unwrap().strip_prefix("# tie_break = ").unwrap();
-        let opts =
-            Pluto { goals: Goals::new().tie_break(order.split_whitespace()), ..Default::default() };
+        let opts = AffineOptions {
+            goals: Goals::new().tie_break(order.split_whitespace()),
+            ..Default::default()
+        };
         let required = p.channel(Kind::Before);
         for s in [pluto(&p, &opts)?, feautrier(&p, &opts)?] {
             assert!(s.guarantees(&required)?);
@@ -1222,7 +1233,7 @@ fn overlapping_ranges_expose_a_loop_when_the_widest_seed_is_fixed() -> Result<()
     // at 0, so no loop motion is visible from Z's middle coordinate.
     let p: Problem = include_str!("data/overlapping_ranges.poly").parse()?;
     let required = p.channel(Kind::Before);
-    for s in [pluto(&p, &Pluto::default())?, feautrier(&p, &Pluto::default())?] {
+    for s in [pluto(&p, &AffineOptions::default())?, feautrier(&p, &AffineOptions::default())?] {
         assert!(s.guarantees(&required)?);
         assert!(s.instantiate(&Values::new(), 256)?.guarantees(&required)?);
     }
@@ -1239,7 +1250,7 @@ fn fused_scalar_groups_respect_hard_order_and_reject_cycles() -> Result<()> {
             [Rule::before("chain", required), Rule::near("reuse", chain.clone())],
         )
     };
-    let opts = Pluto { goals: Goals::new().tie_break(["P19", "P0"]), ..Default::default() };
+    let opts = AffineOptions { goals: Goals::new().tie_break(["P19", "P0"]), ..Default::default() };
     let p = make(chain.clone())?;
     let s = pluto(&p, &opts)?;
     assert!(s.guarantees(&chain)?);
@@ -1256,7 +1267,7 @@ fn a_fixed_parameter_adds_no_search_work() -> Result<()> {
     let solve = |text: &str| -> Result<_> {
         let problem: Problem = text.parse()?;
         let request = Request::default();
-        let schedule = request.run(|| pluto(&problem, &Pluto::default()))?;
+        let schedule = request.run(|| pluto(&problem, &AffineOptions::default()))?;
         assert!(schedule.guarantees(&problem.channel(Kind::Before))?);
         Ok((rows_of(&schedule), request.count(Work::Pivot)))
     };
@@ -1274,7 +1285,7 @@ fn a_pipeline_needs_a_skew_of_two_loops() -> Result<()> {
     // Reduced from a pipeline that replays the tokens of a microbatch before a later microbatch
     // starts: no loop alone orders the component, and neither does their plain sum.
     let problem: Problem = include_str!("data/skewed_pipeline.poly").parse()?;
-    solve(&problem, &Pluto { fusion: Fusion::Separate, ..Pluto::default() })?;
+    solve(&problem, &AffineOptions { fusion: Fusion::Separate, ..AffineOptions::default() })?;
     Ok(())
 }
 
@@ -1320,7 +1331,7 @@ fn a_coefficient_limit_applies_to_every_fusion_mode() -> Result<()> {
     let p: Problem =
         "domain={A[i]:0<=i<=5;B[j]:0<=j<=10}\nx={A[i]->B[2*i]}\ny={B[2*i]->A[i+1]}".parse()?;
     for fusion in [Fusion::Auto, Fusion::Separate, Fusion::Joint] {
-        let options = Pluto { fusion, max_coefficient: Some(1), ..Default::default() };
+        let options = AffineOptions { fusion, max_coefficient: Some(1), ..Default::default() };
         for result in [pluto(&p, &options), feautrier(&p, &options)] {
             let schedule = match result {
                 Ok(s) => s,
@@ -1340,13 +1351,13 @@ fn a_coefficient_limit_applies_to_every_fusion_mode() -> Result<()> {
 #[test]
 fn skew_trials_spend_the_solve_budget() -> Result<()> {
     let p: Problem = "domain={S[i,j]}\nx={S[i,j]->S[i+2,j-3]; S[i,j]->S[i-2,j+5]}".parse()?;
-    let options = Pluto { fusion: Fusion::Separate, ..Default::default() };
+    let options = AffineOptions { fusion: Fusion::Separate, ..Default::default() };
     let request = Request::default();
     request.run(|| solve(&p, &options))?;
     let budget = request.count(Work::Direction) + request.count(Work::AffineNode);
-    solve(&p, &Pluto { budget, ..options.clone() })?;
+    solve(&p, &AffineOptions { budget, ..options.clone() })?;
     let short = Request::default();
-    let options = Pluto { budget: budget - 1, ..options };
+    let options = AffineOptions { budget: budget - 1, ..options };
     assert!(matches!(short.run(|| pluto(&p, &options)), Err(Error::Limit(_))));
     assert!(short.count(Work::Direction) <= options.budget);
     Ok(())
@@ -1364,7 +1375,7 @@ fn check_stalled_attempts(report: &Explanation, request: &Request) {
 #[test]
 fn a_joint_stall_needs_only_one_attempt_at_the_exact_work_limit() -> Result<()> {
     let problem: Problem = include_str!("data/join_cycle.poly").parse()?;
-    let opts = Pluto { fusion: Fusion::Joint, ..Default::default() };
+    let opts = AffineOptions { fusion: Fusion::Joint, ..Default::default() };
     for solver in [Solver::Pluto(opts.clone()), Solver::Feautrier(opts)] {
         let solve = || problem.solve(&solver);
         let request = Request::default();
@@ -1388,7 +1399,7 @@ fn automatic_fallback_keeps_the_dense_limit_and_the_sparse_witness() -> Result<(
     let problem: Problem = include_str!("data/join_cycle.poly").parse()?;
     for workspace in [None, Some(0)] {
         let request = Request::default().with_workspace_limit(workspace);
-        let solve = || pluto(&problem, &Pluto::default());
+        let solve = || pluto(&problem, &AffineOptions::default());
         let (result, trace) = Explanation::run(&request, solve);
         let [dense, _, ..] = trace.attempts.as_slice() else { panic!("{trace:?}") };
         if workspace.is_some() {
@@ -1410,7 +1421,7 @@ fn an_inner_order_can_depend_on_the_outer_step() -> Result<()> {
     let steps: Vec<_> = (1..=48).map(|d| format!("step{d}={{A[i]->A[i+{d}]}}")).collect();
     let text = "domain={A[i]; B[i]}\nfirst={A[0]->B[0]}\nsecond={B[1]->A[1]}\n";
     let problem: Problem = (text.to_owned() + &steps.join("\n")).parse()?;
-    let opts = Pluto { fusion: Fusion::Separate, ..Default::default() };
+    let opts = AffineOptions { fusion: Fusion::Separate, ..Default::default() };
     let (result, trace) = Explanation::run(&Request::default(), || feautrier(&problem, &opts));
     assert!(result?.guarantees(&problem.channel(Kind::Before))?);
     assert!(trace.attempts.iter().any(|a| a.merge && a.outcome == "stalled"));
@@ -1426,7 +1437,7 @@ fn explanations_keep_original_links_when_components_renumber_statements() -> Res
         back={Y[]->X[]}
         forward={X[]->Y[]}"
         .parse()?;
-    let opts = Pluto { fusion: Fusion::Separate, ..Pluto::default() };
+    let opts = AffineOptions { fusion: Fusion::Separate, ..AffineOptions::default() };
     for solver in [Solver::Pluto(opts.clone()), Solver::Feautrier(opts)] {
         let request = Request::default();
         let (result, report) = Explanation::run(&request, || p.solve(&solver));
@@ -1471,14 +1482,14 @@ fn a_report_covers_the_last_solve_of_its_request() -> Result<()> {
     let p: Problem = "domain={S[i]:0<=i<=5}
         reverse={S[i]->S[i-1]}"
         .parse()?;
-    let limited = || pluto(&p, &Pluto { budget: 0, ..Default::default() });
+    let limited = || pluto(&p, &AffineOptions { budget: 0, ..Default::default() });
     let (result, report) = Explanation::run(&Request::default(), limited);
     assert!(matches!(result, Err(Error::Limit(LimitReason::AffineRows))));
     assert_eq!(report.outcome, "limit");
     assert_eq!(report.attempts.last().unwrap().outcome, "limit");
     let (result, report) = Explanation::run(&Request::default(), || {
         assert!(matches!(limited(), Err(Error::Limit(LimitReason::AffineRows))));
-        feautrier(&p, &Pluto::default())
+        feautrier(&p, &AffineOptions::default())
     });
     result?;
     assert_eq!(report.solver, Some("feautrier"));
@@ -1492,7 +1503,11 @@ fn stall_reports_ignore_empty_strict_links() -> Result<()> {
         live={S[i]->S[i+1]}
         empty={S[i]->S[i-1]:0=1}"
         .parse()?;
-    let limits = Pluto { fusion: Fusion::Joint, max_coefficient: Some(0), ..Pluto::default() };
+    let limits = AffineOptions {
+        fusion: Fusion::Joint,
+        max_coefficient: Some(0),
+        ..AffineOptions::default()
+    };
     let (result, trace) = Explanation::run(&Request::default(), || pluto(&problem, &limits));
     assert!(matches!(result, Err(Error::Stalled)));
     let last = trace.attempts.last().unwrap();
@@ -1508,7 +1523,7 @@ fn a_branch_cap_of_the_model_does_not_end_the_solve() -> Result<()> {
         r4=[N]->{ S0[i]~S2[] }"
         .parse()?;
     for goals in [Goals::new(), Goals::new().tier([("r4", 1)])] {
-        solve(&p, &Pluto { goals, ..Pluto::default() })?;
+        solve(&p, &AffineOptions { goals, ..AffineOptions::default() })?;
     }
     Ok(())
 }
@@ -1522,7 +1537,7 @@ fn a_named_goal_does_not_decide_whether_a_schedule_is_found() -> Result<()> {
         .parse()?;
     for fusion in [Fusion::Auto, Fusion::Separate] {
         for goals in [Goals::new(), Goals::new().tier([("near", 1)])] {
-            solve(&p, &Pluto { goals, fusion, ..Pluto::default() })?;
+            solve(&p, &AffineOptions { goals, fusion, ..AffineOptions::default() })?;
         }
     }
     Ok(())
@@ -1543,7 +1558,7 @@ fn unrelated_statements_do_not_stall_a_solvable_problem() -> Result<()> {
              last={{ B[i]->A[10] }}"
         )
         .parse()?;
-        solve(&p, &Pluto::default())?;
+        solve(&p, &AffineOptions::default())?;
     }
     Ok(())
 }
@@ -1559,7 +1574,7 @@ fn repeated_pairs_under_other_names_keep_the_rows() -> Result<()> {
             rules.join("\n")
         )
         .parse()?;
-        let schedule = solve(&p, &Pluto::default())?;
+        let schedule = solve(&p, &AffineOptions::default())?;
         Ok((rows_of(&schedule), starts_of(&schedule)))
     };
     let once = solved(1)?;
@@ -1577,11 +1592,11 @@ fn the_budget_bounds_the_integer_search_of_the_model() -> Result<()> {
         r3=[N]->{ S1[i]->S1[1]:i<=0 }"
         .parse()?;
     let goals = Goals::new().tier([("r1", 1), ("r2", 1)]);
-    let options = Pluto { goals, ..Pluto::default() };
+    let options = AffineOptions { goals, ..AffineOptions::default() };
     let schedule = Request::new(Some(WORK), None).run(|| pluto(&p, &options))?;
     assert!(schedule.guarantees(&p.channel(Kind::Before))?);
     // Without another search to turn to, a small budget still ends the model.
-    let joint = Pluto { fusion: Fusion::Joint, budget: 4, ..options };
+    let joint = AffineOptions { fusion: Fusion::Joint, budget: 4, ..options };
     let request = Request::new(Some(WORK), None);
     assert!(request.run(|| pluto(&p, &joint)).is_err_and(|e| e.name() == "limit"));
     assert!(request.total() < WORK);
@@ -1645,14 +1660,15 @@ fn generated(seed: u64) -> String {
 #[test]
 fn generated_problems_get_a_legal_schedule_or_no_answer() -> Result<()> {
     let params = Values::from([("N".into(), 3.into())]);
-    let named = Pluto { goals: Goals::new().tier([("near", 1)]), ..Pluto::default() };
-    let separate = Pluto { fusion: Fusion::Separate, ..Pluto::default() };
+    let named =
+        AffineOptions { goals: Goals::new().tier([("near", 1)]), ..AffineOptions::default() };
+    let separate = AffineOptions { fusion: Fusion::Separate, ..AffineOptions::default() };
     let solvers = [
         Solver::default(),
         Solver::Pluto(separate),
         Solver::Pluto(named.clone()),
         Solver::Feautrier(named),
-        Solver::Feautrier(Pluto::default()),
+        Solver::Feautrier(AffineOptions::default()),
     ];
     let mut solved = 0;
     for seed in 0..100 {
