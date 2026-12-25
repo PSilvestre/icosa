@@ -67,17 +67,7 @@ short distance. Brackets below group the operations in each step.
 [F0] [F1] [F2] [F3 B0]    violates retention at B[0] -> F[3]
 ```
 
-Compile and run the trace for this fixed input.
-
-```sh
-mkdir -p target
-just run --rust > target/pipeline-trace.rs
-rustc --edition=2024 target/pipeline-trace.rs -o target/pipeline-trace
-target/pipeline-trace
-```
-
-The emitted `run` calls a handler with the occupied step number, statement
-name and decimal coordinates. For variable bounds, [generate loops](#generate-rust-loops).
+For code that runs these steps, [generate loops](#generate-rust-loops).
 
 ## Build dependencies without text
 
@@ -201,8 +191,10 @@ Choose `auto` to try Feautrier only when Pluto stalls. Limits, interruptions and
 | Python | `problem.solve("auto")` |
 | CLI | `just replay tests/data/affine_retry.poly --solver auto --bands --explain` |
 
-Both searches use the same goals, priority and affine options. Each has
-its own search budget. Use a [request](#limit-one-request) to limit the
+Both searches use the same tiers, tie order and affine options. Without tiers
+the Feautrier retry scores no soft rule, so it ignores `align` and `near`.
+`Solver::Feautrier` itself rejects `Goals::near` and `Goals::align` unless a
+tier lists them. Each search has its own budget. Use a [request](#limit-one-request) to limit the
 combined work, including later queries. A [saved solve](replay.md)
 starts with Pluto even when Feautrier found the schedule.
 
@@ -268,7 +260,8 @@ fn main() -> icosa::Result<()> {
 
 Explicit tiers score only the listed objectives. Required order always holds.
 Give each name a positive weight and use it once. Empty `Goals` keeps each
-solver’s defaults. For shared clocks, choose either `weigh` or tiers.
+solver’s defaults: Pluto and shared clocks score every soft rule, and Feautrier
+scores none. For shared clocks, choose either `weigh` or tiers.
 
 Affine solvers score one row at a time. The available directions and
 objective model depend on problem size and fusion settings. See
@@ -287,7 +280,7 @@ fn main() -> icosa::Result<()> {
         .parallel([("data", 1)])
         .lifetime([("retention", 2)])
         .tie_break(["F", "B"]);
-    let options = Pluto { goals, maximize_band_depth: true, ..Default::default() };
+    let options = Pluto { goals, ..Default::default() };
     let schedule = problem.solve(&Solver::Pluto(options))?;
     println!("Outer row parallel? {}", schedule.is_parallel(0)?);
     Ok(())
@@ -303,15 +296,17 @@ still applies.
 
 `Pluto.fusion` controls which statements share a loop. `Fusion::Auto`
 adapts to problem size, `Joint` requests a dense model and `Separate`
-orders dependent components separately. On small problems with default
+orders dependent components separately. If no search meets the preferences,
+`Auto` and `Separate` solve the required orders alone and then fit the
+preferences to those rows. `budget` counts branches and trials over all
+attempts. On small problems with default
 goals, Pluto can separate two phases when every producer iteration must
 finish before any consumer starts. Each phase can then run in parallel.
 A pointwise dependence alone still allows fusion. This choice is independent
 of the [solver retry](#retry-a-stalled-affine-search).
 
-For a fixed row order, `maximize_band_depth` finds the longest legal first
-band, then repeats on the remaining rows. `is_parallel(i)` proves that no required pair equal
-on earlier rows advances on row i. Use `schedule.carried_dependence(i)?` for one
+`is_parallel(i)` proves that no required pair equal on earlier rows advances
+on row i. Use `schedule.carried_dependence(i)?` for one
 such pair, its rule and parameter values, or `None` if the row is parallel.
 The caller supplies all required dependencies.
 
@@ -347,7 +342,7 @@ fn main() -> icosa::Result<()> {
 
 `diagnose_cycle` enumerates a finite domain at a complete binding.
 For partial bindings or symbolic domains, use
-[`analyze_cycle`](design.md#symbolic-cycle-analysis).
+[`analyze_cycle`](#symbolic-cycle-analysis).
 
 To [replay a failure](replay.md#check-for-a-cycle) from a checkout, run
 `just replay tests/data/join_cycle.poly --diagnose`. The command exits
@@ -372,6 +367,101 @@ It scores the old clock under the new objectives and checks the current rules.
 `ClockChange` distinguishes a better score, an explicit tie order, an excluded
 clock and a concrete violation. Run `cargo run --locked --example sensitivity` to
 inspect the effects of small edits on fresh and cached solves.
+
+### Search diagnostics
+
+```rust
+use icosa::schedule::explain::Explanation;
+use icosa::{Problem, Request, Solver};
+
+let p: Problem = "domain={S[i]:0<=i<=5}\nprev={S[i]->S[i-1]}".parse()?;
+let request = Request::default();
+let (result, report) = Explanation::run(&request, || {
+    let schedule = p.solve(&Solver::default())?;
+    schedule.is_parallel(0)?;
+    Ok(schedule)
+});
+let schedule = result?;
+assert_eq!(report.carried[0].witness.rule, "prev".into());
+# Ok::<(), icosa::Error>(())
+```
+
+Wrap one solve. The report's `solver`
+names the requested policy. Each attempt's `solver` names the concrete
+algorithm. With `Solver::Auto`, a Pluto stall ends the current phase
+and starts Feautrier from the original scoped rules. The report observes
+the actual search, including retries. An attempt can produce a candidate
+before the original rules have been checked. The outer result includes
+the check and any later query. `carried` holds one required pair for each
+level that `is_parallel` found serial inside the call.
+
+Work is the change during each phase, including preliminary heuristics and
+visits to sibling components. Peak bytes are the request high-water mark at
+that point. The strategy names the main route through a phase.
+
+| Strategy | Route |
+|---|---|
+| `directions` | Try fixed slopes |
+| `model` | Search the coefficients |
+| `scalar` | Order statements before their loops |
+| `clocks` | Try the listed slopes of a shared clock |
+
+A stalled component lists strict links still under consideration, with
+original statement names. Its row count is local to that component.
+These links can include unrelated or infeasible edges. To check for an instance cycle
+at one binding, call `problem.diagnose_cycle(&params, limit)`
+separately. A missing cycle leaves affine feasibility open.
+
+### Symbolic cycle analysis
+
+```rust
+use icosa::schedule::CycleAnalysis;
+use icosa::{Case, Problem, Request, Solver, Values};
+
+let p: Problem = "domain=[N]->{A[]}\nback=[N]->{A[]->A[]:N=1}".parse()?;
+let result = p.analyze_cycle(&Values::new(), CycleAnalysis::DEFAULT_BUDGET)?;
+let CycleAnalysis::Cycle(proof) = result else { panic!("missing self edge") };
+assert_eq!(proof.witnesses()[0].parameters[&"N".into()], 1.into());
+let case = Case::new(proof.problem()?, Solver::default(), &Request::default());
+let json = case.to_json()?;
+# Ok::<(), icosa::Error>(())
+```
+
+`Problem::analyze_cycle` fixes any supplied parameters. It ignores
+preferences and searches the scoped strict rules for either proof.
+
+| Result | Meaning |
+|---|---|
+| `Cycle` | One binding and a checked closed walk disprove feasibility. |
+| `Acyclic` | No matching binding has a strict cycle. An affine schedule need not exist. |
+| `Inconclusive` | Neither proof was recovered. |
+
+Only edges inside a strongly connected component can lie on a cycle.
+Icosa drops pieces covered by another piece of the same edge within a
+comparison budget. It tests all returns at each depth before extending
+the paths. Each step has fresh local variables. All steps share one
+parameter binding. Icosa checks each witness against the original named rules.
+
+If needed, the affine scheduler looks for a ranking without locality,
+alignment or tie preferences. A strict increase on every required pair
+rules out a cycle. Icosa checks the ranking against all scoped orders,
+including edges between components. If synthesis stalls, longer walks
+and symbolic reachability can still resolve the remaining components.
+
+Replay without `--param` reuses a checked schedule as proof of acyclicity.
+Otherwise `--diagnostic-budget` (default 65,536) limits total diagnostic
+work and bounds expansion. The original solve retains its own budget.
+In Rust and Python an enclosing `Request` also charges the analysis.
+Its limit takes precedence on ties. Exhausting a smaller local allowance
+returns `Inconclusive` and leaves the request usable. A fixed solver cap, such
+as simplex pivots or the solver workspace, returns `Error::Limit`.
+
+`CycleProof::problem` keeps exactly the named point pairs on the cycle.
+Removing any one of them breaks that reduced cycle. The original problem
+may have others. The reduced problem has no parameters and reproduces the
+contradiction. Keep the original [saved solve](replay.md) to reproduce search
+decisions, tie order and limits. For finite inputs, `diagnose_cycle` can instead
+minimize by whole rule name at a complete binding.
 
 ## Check an external schedule
 
@@ -473,7 +563,7 @@ Bind the original direct accesses with `bind_effects` before changing
 the domain. An expansion needs a finite contraction onto the original
 instances. Only pure reads may repeat. An extension needs a placement for
 each added instance and explicit orders. Both operations take the new
-candidate and its access facts. Legacy edits preserve the checked facts.
+candidate and its access facts. `Rewrite::Group` applies an `Edit` and preserves the checked facts.
 Schedule JSON cannot carry bound effects and rejects such schedules.
 
 ## Generate Rust loops
@@ -509,9 +599,9 @@ such as `{ A[i] -> [i % 2, i] }`, can be checked, edited and saved, but
 
 The generated `run` accepts `&BTreeMap<String, i128>` and a callback
 `FnMut(&str, &[i128])`. It reads every parameter and
-[selects checked i64 or i128 arithmetic](design.md#scan-arithmetic)
-before the first callback. It returns an error on overflow and on a missing
-parameter, even if no iteration needs that parameter. The
+[selects plain i64 or checked i128 arithmetic](design.md#scan-arithmetic).
+An overflow or a missing parameter is an error before the first callback,
+even if no iteration needs that parameter. The
 [execution tests](../tests/loops.rs) compare complete traces
 from compiled code with checked plans.
 
@@ -531,6 +621,10 @@ the largest `lower` to the smallest `upper` and keeps the values equal to
 `phase` modulo `step`. Round each lower bound up and every other floor down,
 including for negative values.
 
+`Scan::level` is the level of the schedule that a loop runs over.
+`schedule.mark_parallel(&mut nodes)?` sets `parallel` on each scan whose level
+carries no required pair. A node prints as pseudocode.
+
 `LoopIndex::terms(&form)` reads the variables of a form. A `Coordinate` belongs
 to the statement, an `Outer` index is a level of the schedule and a `Floor`
 is an intermediate value. Each is bound by an enclosing `Let` or `Scan`. A
@@ -539,8 +633,8 @@ is an intermediate value. Each is bound by an enclosing `Let` or `Scan`. A
 ### C and CUDA
 
 The [C backend](../backends/c) consumes the same nodes.
-Use `icosa_c::emit(&schedule.lower(&known, Split::Ordered)?)?` for a C11 callback
-loop with checked 64-bit arithmetic. Rust supports wider integer ranges.
+Use `icosa_c::emit(&schedule.lower(&known, Split::Ordered)?, &Options::default())?`
+for a C11 callback loop in 64-bit arithmetic, with optional OpenMP. Rust supports wider integer ranges.
 
 The [CUDA backend](../backends/cuda) also needs the operation and buffer
 layout. It checks which lanes can run together and emits CUDA C++ for

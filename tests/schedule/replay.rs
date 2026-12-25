@@ -45,7 +45,7 @@ fn ranking_replay_preserves_duplicate_key_errors() {
 fn a_solver_name_selects_its_default_options() -> icosa::Result<()> {
     for name in ["auto", "pluto", "feautrier", "shared"] {
         let mut solver = Solver::named(name)?;
-        assert_eq!((solver.name(), *solver.budget_mut()), (name, 100_000));
+        assert_eq!((solver.name(), solver.budget()), (name, 100_000));
         *solver.budget_mut() = 7;
         assert_eq!(value(&save(&"domain={A[]}".parse()?, solver)?)["solver"][name]["budget"], 7);
     }
@@ -54,22 +54,21 @@ fn a_solver_name_selects_its_default_options() -> icosa::Result<()> {
 }
 
 #[test]
-fn guarded_cases_reproduce_explicit_timestamps_and_work() -> icosa::Result<()> {
+fn guarded_cases_reproduce_the_schedule_map_and_work() -> icosa::Result<()> {
     for input in [
         include_str!("../data/guarded_original.poly"),
         include_str!("../data/guarded_nested.poly"),
         include_str!("../data/guarded_shared.poly"),
     ] {
-        let (header, body) = input.split_once('\n').unwrap();
-        let order = header.strip_prefix("# tie_break = ").unwrap();
-        let problem: Problem = body.parse()?;
+        let order = input.lines().next().unwrap().strip_prefix("# tie_break = ").unwrap();
+        let problem: Problem = input.parse()?;
         let goals = Goals::new().tie_break(order.split_whitespace());
         let solver = Solver::Pluto(Pluto { goals, ..Pluto::default() });
         let request = Request::default();
         let expected = request.run(|| problem.solve(&solver)?.map())?;
-        let report = replay(input, &["--timestamps"], true);
+        let report = replay(input, &["--tie-break", order, "--schedule-map"], true);
         assert!(report.contains(&format!("tie_break = {order}\n")));
-        assert!(report.ends_with(&format!("timestamps = {expected}\n")));
+        assert!(report.ends_with(&format!("schedule_map = {expected}\n")));
         assert!(report.contains(&format!("work = {}\n", request.total())));
         for (name, count) in request.counts().filter(|&(_, n)| n > 0) {
             assert!(report.contains(&format!("{name} = {count}\n")));
@@ -79,19 +78,12 @@ fn guarded_cases_reproduce_explicit_timestamps_and_work() -> icosa::Result<()> {
 }
 
 #[test]
-fn malformed_or_invalid_priorities_never_replay_with_defaults() {
-    for header in [
-        "# tie_break B A",
-        "# tie_break =",
-        "# tie_break == B A",
-        "# tie_break = B B",
-        "# tie_break = X",
-        "# tie_break = A\n# tie_break = B",
-        "# ordinary comment\n# tie_break = B A",
-    ] {
-        let input = format!("{header}\ndomain = {{ A[]; B[] }}");
-        assert!(input.parse::<Problem>().is_ok());
-        assert!(replay(&input, &[], false).contains("outcome = invalid_input"));
+fn an_unknown_or_repeated_priority_is_invalid() {
+    let input = "domain = { A[]; B[] }";
+    assert!(replay(input, &["--tie-break", "B A"], true).contains("tie_break = B A\n"));
+    for order in ["B B", "X"] {
+        let report = replay(input, &["--tie-break", order], false);
+        assert!(report.contains("outcome = invalid_input"));
     }
 }
 
@@ -111,7 +103,7 @@ fn solver_and_request_limits_are_independent() {
         let limited = replay(input, &["--solver", solver, "--limit", &short], false);
         assert!(limited.contains(&format!("work = {short}\n")));
         assert!(limited.contains("outcome = limit"));
-        assert!(!limited.contains("timestamps ="));
+        assert!(!limited.contains("outcome = checked"));
     }
     let limited = replay(input, &["--solver", "shared", "--budget", "0"], false);
     assert!(limited.contains("budget = 0\n"));
@@ -135,10 +127,10 @@ fn a_saved_solve_keeps_rule_scope_order_and_work() -> icosa::Result<()> {
         goals: goals.clone(),
         fusion: Fusion::Separate,
         max_coefficient: Some(3),
-        max_norm: 5,
+
         max_offset: 7,
         parametric: false,
-        maximize_band_depth: true,
+
         budget: 12345,
     };
     let shared = SharedOptions {
@@ -216,6 +208,7 @@ fn a_saved_solve_rejects_missing_and_unknown_fields_and_overrides() -> icosa::Re
 
     for flags in [
         &["--solver", "shared"][..],
+        &["--tie-break", "B F"],
         &["--budget", "7"],
         &["--limit", "7"],
         &["--workspace-limit", "7"],
@@ -223,12 +216,8 @@ fn a_saved_solve_rejects_missing_and_unknown_fields_and_overrides() -> icosa::Re
     ] {
         assert!(replay(&text, flags, false).contains("outcome = invalid_input"));
     }
-    let saved = replay(&text, &["--timestamps"], true);
-    assert!(saved.contains("outcome = checked"));
-    assert_eq!(
-        replay(&text, &["--schedule-map"], true),
-        saved.replace("timestamps = ", "schedule_map = ")
-    );
+    let saved = replay(&text, &["--schedule-map"], true);
+    assert!(saved.contains("outcome = checked\nschedule_map = "));
     Ok(())
 }
 
@@ -354,6 +343,7 @@ fn invalid_options_explain_the_problem_before_reading_input() {
         (&["--diagnose", "--check-cycle", "30"], "--check-cycle cannot be combined"),
         (&["--budget", "-1"], "--budget expects a nonnegative integer"),
         (&["--budget", "--bands"], "--budget requires a value"),
+        (&["--tie-break", " "], "--tie-break expects statement names"),
         (&["--param", "N=x"], "--param expects NAME=INTEGER"),
         (&["--param", "N=4", "--param", "N=7"], "more than once"),
         (&["--param", "N=3"], "--param requires"),
@@ -377,17 +367,15 @@ fn explanation(text: &str) -> Value {
 
 #[test]
 fn automatic_replay_preserves_both_searches() -> icosa::Result<()> {
-    for (text, checked) in [
-        (include_str!("../data/affine_retry.poly"), true),
-        (include_str!("../data/join_cycle.poly"), false),
+    let flags = ["--solver", "auto", "--bands", "--explain"];
+    let tied = [flags.as_slice(), &["--tie-break", "A B"]].concat();
+    for (text, ties, flags, checked) in [
+        (include_str!("../data/affine_retry.poly"), &["A", "B"][..], tied.as_slice(), true),
+        (include_str!("../data/join_cycle.poly"), &[], &flags, false),
     ] {
-        let options = if checked {
-            Pluto { goals: Goals::new().tie_break(["A", "B"]), ..Pluto::default() }
-        } else {
-            Pluto::default()
-        };
-        let json = save(&text.parse()?, Solver::Auto(options))?;
-        let direct = replay(text, &["--solver", "auto", "--bands", "--explain"], checked);
+        let goals = Goals::new().tie_break(ties.iter().copied());
+        let json = save(&text.parse()?, Solver::Auto(Pluto { goals, ..Pluto::default() }))?;
+        let direct = replay(text, flags, checked);
         let saved = replay(&json, &["--bands", "--explain"], checked);
         let trace = explanation(&direct);
         assert_eq!(trace, explanation(&saved));
@@ -489,6 +477,7 @@ fn reduce_saves_a_new_solve_without_overwriting() {
 
 /// Two unordered occurrences of `A`: tiled even instances, and odd instances.
 const SPLIT: &str = r#"{
+  "format": 1,
   "icosa": "0.20.0",
   "problem": {
     "domain": "{ A[i] : 0 <= i < 8 }",
@@ -617,6 +606,38 @@ fn a_schedule_file_is_checked_again() {
         *file.pointer_mut(place).unwrap() = bad;
         assert_no_schedule(&file);
     }
+}
+
+#[test]
+fn another_file_format_is_named_before_its_fields() -> icosa::Result<()> {
+    let case = value(&save(&stepped()?, Solver::default())?);
+    for mut file in [case, value(SPLIT)] {
+        assert_eq!(file["format"], 1);
+        file["format"] = 2.into();
+        file["later"] = true.into();
+        let text = file.to_string();
+        for error in [Case::from_json(&text).unwrap_err(), Schedule::from_json(&text).unwrap_err()]
+        {
+            assert!(matches!(error, Error::Invalid(_)));
+            assert!(error.to_string().contains("format 2"), "{error}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_schedule_file_replays_without_a_search() -> icosa::Result<()> {
+    let map = Schedule::from_json(SPLIT)?.map()?;
+    let report = replay(SPLIT, &["--bands", "--schedule-map"], true);
+    assert!(report.starts_with("outcome = checked\nbands = [1, 1]\n"), "{report}");
+    assert!(report.ends_with(&format!("schedule_map = {map}\n")));
+    for flags in [&["--explain"][..], &["--diagnose"], &["--solver", "auto"]] {
+        assert!(replay(SPLIT, flags, false).contains("outcome = invalid_input"));
+    }
+    let mut broken = value(SPLIT);
+    broken["entries"][1]["map"] = "{A[i]->[1,-i,0,i]:0<=i<8 and i%2=1}".into();
+    assert!(replay(&broken.to_string(), &[], false).contains("outcome = violation"));
+    Ok(())
 }
 
 #[test]

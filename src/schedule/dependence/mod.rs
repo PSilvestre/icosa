@@ -4,13 +4,51 @@ pub mod reduction;
 mod sites;
 
 use super::{
-    Accesses, DependenceWitness, Dependences, Entry, Problem, Reuse, ReuseCheck, Rewrite, Rule,
-    Schedule, Times, inside,
+    DependenceWitness, Entry, Problem, Reuse, ReuseCheck, Rewrite, Rule, Schedule, Times, inside,
 };
 use crate::algebra::ConflictOrder;
+use crate::schedule::problem::bound;
 use crate::{Error, Flow, Relation, Result, Set, Space, invalid};
 use sites::Sites;
 use std::sync::Arc;
+
+/// Access events mapped to storage locations. Give aliases the same coordinates.
+/// By default an event is a statement instance and reads precede its modifications.
+///
+/// For explicit access sites supply both `sites` and `phases`. Events then carry
+/// the site names, e.g. `Load[i] -> A[i]` with `Load[i] -> S[i]` and
+/// `Load[i] -> [1]`. Phases compare lexicographically inside each instance.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Accesses {
+    pub reads: Relation,
+    pub must_writes: Relation,
+    pub may_writes: Relation,
+    pub kills: Relation,
+    /// Locations defined at program entry.
+    pub entry: Set,
+    /// Locations observed after all events.
+    pub exit: Set,
+    /// Each named event mapped to its owning statement instance.
+    pub sites: Relation,
+    /// Each named event mapped to its phase inside that instance.
+    pub phases: Relation,
+}
+
+/// Original access facts. Event identities survive in the flow and boundary
+/// results. Scheduling requirements refer to distinct statement instances.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dependences {
+    domain: Set,
+    accesses: Accesses,
+    flow: Flow,
+    /// Read after write, write after read and write after write.
+    rules: [Rule; 3],
+    live_out: Relation,
+    killed_exit: Set,
+    missing_entry: Set,
+    ambiguous: Relation,
+    visited_pairs: usize,
+}
 
 impl Accesses {
     /// Analyze the program that runs its domain at the original `times`. They must cover
@@ -135,24 +173,26 @@ impl Dependences {
         self.check_sources()?;
         let mut problem = Problem::for_domain(self.domain.clone())?;
         let known = |space: &Space| self.domain.points_in(space).is_some();
-        if let Some(rule) = self.rules.iter().find(|rule| !rule.known_endpoints(known)) {
-            return Err(invalid(format!("unknown endpoint in {}", rule.name())));
-        }
+        self.rules.iter().try_for_each(|rule| rule.check_endpoints(known))?;
         Arc::make_mut(&mut problem.0).rules = self.rules.to_vec();
         problem.with_rules(rules)
     }
 
     fn check_sources(&self) -> Result<()> {
         if let Some(pair) = self.ambiguous.sample()? {
-            return Err(DependenceWitness::new("unordered accesses".into(), pair).violation(true));
+            let rule = "unordered accesses".into();
+            return Err(DependenceWitness::sampled(rule, &self.ambiguous, pair).violation(true));
         }
         if let Some((read, cell, params)) = self.flow.killed.sample()? {
+            let params = bound(params, self.flow.killed.parameters());
             return Err(invalid(format!("{read} may read killed {cell} at {params:?}")));
         }
         if let Some((cell, params)) = self.killed_exit.sample()? {
+            let params = bound(params, self.killed_exit.parameters());
             return Err(invalid(format!("exit may observe killed {cell} at {params:?}")));
         }
         if let Some((cell, params)) = self.missing_entry.sample()? {
+            let params = bound(params, self.missing_entry.parameters());
             return Err(invalid(format!("missing entry value for {cell} at {params:?}")));
         }
         Ok(())

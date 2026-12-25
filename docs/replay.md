@@ -17,8 +17,9 @@ also get one for a solve that fails.
 
 | Input | What replay uses |
 |---|---|
-| `.poly` | Domain, named rules and an optional first line such as `# tie_break = B A`. Pluto is the default [solver](scheduling.md#solver-names). |
+| `.poly` | Domain and named rules. Pluto is the default [solver](scheduling.md#solver-names). `--tie-break "B A"` prefers `B` over `A` at a tie. |
 | Saved solve | The saved solver, options, goals, tie order and limits. Flags cannot override them. |
+| [Saved schedule](#save-a-schedule) | The stored levels, checked again without a search. Accepts only `--schedule-map` and `--bands`. |
 | [Objective ranking](objectives.md) | A baseline and alternatives with a shared cost model. Prints a JSON ranking with checked schedule maps. With `call.improve`, prints one best assessment and the edits that led to it. |
 
 For a `.poly` input, `--budget` bounds each search and `--limit` bounds the
@@ -28,10 +29,9 @@ the peak reservation. A saved `auto` solve starts with Pluto on every
 replay, even when Feautrier found the original schedule.
 
 The report shows the outcome and the work counters. The outcome is `checked`
-or an [error name](configuration.md#error-names). Two flags ask for more and work with both kinds of solve.
+or an [error name](configuration.md#error-names). Two flags ask for more.
 
-- `--schedule-map` prints the schedule map under `schedule_map`. Use
-  `--timestamps` instead for the same map under the older label `timestamps`.
+- `--schedule-map` prints the schedule map under `schedule_map`.
 - `--bands` prints the first level of each band and one parallel flag per level.
 
 Icosa computes both on request, inside the request. They add to the printed
@@ -60,14 +60,14 @@ between releases. To test the boundary, replay the same call with
 With `--bands`, `--explain` includes a required pair for each serial level.
 Without it no level is tested. A stalled attempt
 can list remaining strict links without proving a cycle.
-See [search diagnostics](design.md#search-diagnostics).
+See [search diagnostics](scheduling.md#search-diagnostics).
 
 ## Check for a cycle
 
 A stalled solve alone cannot prove a conflict. Use `--diagnose` to
 look for a cycle and a parameter binding that makes every edge hold.
 Add `--param N=4` to fix one parameter and let Icosa find the rest.
-Use `--reduce` to save a standalone [cycle reproducer](design.md#symbolic-cycle-analysis).
+Use `--reduce` to save a standalone [cycle reproducer](scheduling.md#symbolic-cycle-analysis).
 
 ```sh
 just replay tests/data/join_cycle.poly --diagnose --reduce target/cycle.json
@@ -130,6 +130,7 @@ This is a complete saved solve.
 
 ```json
 {
+  "format": 1,
   "icosa": "0.22.2",
   "problem": {
     "domain": "{ A[]; B[] }",
@@ -152,10 +153,10 @@ This is a complete saved solve.
   text back and returns an error if one of them would change its meaning.
 - An unknown field, a missing field and a repeated name are errors. Reading
   scopes the rules to the domain again and checks every goal.
-- `icosa` names the version that wrote the file. There is no format number, so
-  a file can fail to load in another release. Keep the `.poly` input for
-  long-term storage.
-- A schedule file has `icosa`, `problem`, `entries` and `notes`. Each entry
+- `icosa` names the version that wrote the file. `format` counts the changes of
+  the file layout. A release reads one format and names both numbers when they
+  differ. Keep the `.poly` input for long-term storage.
+- A schedule file has `format`, `icosa`, `problem`, `entries` and `notes`. Each entry
   holds a `map` to levels, the positions of its `unordered` levels and
   `branches`, and the start of its `tail`, the levels that only break ties.
 

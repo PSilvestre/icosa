@@ -67,7 +67,7 @@ pub fn solve<'a>(
             }
             let stronger = Problem::new(problem.domain().clone(), rules)?;
             let retry = stronger.solve(solver).map_err(|error| match error {
-                Error::Cycle(_) | Error::Exhausted => Error::Stalled,
+                Error::Exhausted => Error::Stalled,
                 other => other,
             })?;
             let retry = retry.serial();

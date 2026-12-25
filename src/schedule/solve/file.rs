@@ -3,48 +3,14 @@
 //! are errors.
 use super::Solver;
 use crate::name::Var;
+use crate::schedule::text::{read_format, write};
 use crate::schedule::{Anchor, Entry, Level, Notes, Problem, Rule, Schedule, Times};
-use crate::{Error, Int, Name, Relation, Request, Result, Set, invalid, runtime};
-use serde::de::{Deserialize, DeserializeOwned, Deserializer, Error as _};
-use serde::{Serialize, Serializer};
+use crate::{Error, Relation, Request, Result, Set};
 
+/// The format of both files. Raise it when an older reader would misread or reject a new file.
+const FORMAT: u32 = 1;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHANGED: Error = Error::Unsupported("the file changes the stored algebra");
-
-macro_rules! text_form {
-    ($($type:ty),*) => {$(
-        impl Serialize for $type {
-            fn serialize<S: Serializer>(&self, output: S) -> std::result::Result<S::Ok, S::Error> {
-                output.collect_str(self)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $type {
-            fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
-                String::deserialize(input)?.parse().map_err(D::Error::custom)
-            }
-        }
-    )*};
-}
-text_form!(Int, Name, Set, Relation);
-
-impl Serialize for crate::Point {
-    fn serialize<S: Serializer>(&self, out: S) -> std::result::Result<S::Ok, S::Error> {
-        out.collect_str(self)
-    }
-}
-
-/// Read a file. A stopped request returns its own error, also from inside the algebra text.
-pub(in crate::schedule) fn read<T: DeserializeOwned>(text: &str) -> Result<T> {
-    serde_json::from_str(text).or_else(|error| {
-        runtime::check()?;
-        Err(invalid(format!("invalid file: {error}")))
-    })
-}
-
-fn write(file: &impl Serialize) -> Result<String> {
-    serde_json::to_string_pretty(file).map_err(|error| invalid(error.to_string()))
-}
 
 /// The stored form of a [`Problem`]. A reader calls [`Problem::new`] outside serde, which would
 /// turn a limit into a text error.
@@ -111,7 +77,7 @@ fn same_notes(a: &Notes, b: &Notes) -> Result<bool> {
 /// assert!(saved.solve()?.map()?.is_equal(&case.solve()?.map()?)?);
 /// # Ok::<(), icosa::Error>(())
 /// ```
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug)]
 pub struct Case {
     /// The version that wrote the file.
     pub icosa: String,
@@ -124,9 +90,10 @@ pub struct Case {
 }
 
 /// The stored form of a [`Case`].
-#[derive(serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CaseFile {
+    format: u32,
     icosa: String,
     problem: ProblemFile,
     solver: Solver,
@@ -155,7 +122,14 @@ impl Case {
 
     /// Fails if reading the text would change the stored algebra.
     pub fn to_json(&self) -> Result<String> {
-        let text = write(self)?;
+        let text = write(&CaseFile {
+            format: FORMAT,
+            icosa: self.icosa.clone(),
+            problem: self.problem.clone().into(),
+            solver: self.solver.clone(),
+            limit: self.limit,
+            workspace_limit: self.workspace_limit,
+        })?;
         let saved = Self::from_json(&text)?;
         let goals = |case: &Self| case.solver.goals().temporary().map(<[Rule]>::to_vec);
         let same = same_problem(&saved.problem, &self.problem)?
@@ -165,14 +139,11 @@ impl Case {
 
     /// Checks the rules against the domain and the goals against the rules.
     pub fn from_json(text: &str) -> Result<Self> {
-        let CaseFile { icosa, problem, solver, limit, workspace_limit } = read(text)?;
+        let file: CaseFile = read_format(text, FORMAT)?;
+        let CaseFile { icosa, problem, solver, limit, workspace_limit, .. } = file;
         let problem = problem.problem()?;
-        let goals = solver.goals();
-        goals.temporary()?;
-        if goals.weighted() && !matches!(solver, Solver::Shared(_)) {
-            return Err(invalid("only a shared clock accepts weights"));
-        }
-        goals.resolve(problem.domain(), problem.rules())?;
+        solver.check_goals()?;
+        solver.goals().resolve(problem.domain(), problem.rules())?;
         Ok(Self { icosa, problem, solver, limit, workspace_limit })
     }
 }
@@ -180,6 +151,7 @@ impl Case {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScheduleFile {
+    format: u32,
     icosa: String,
     problem: ProblemFile,
     entries: Vec<EntryFile>,
@@ -223,6 +195,7 @@ impl ScheduleFile {
             return Err(Error::Unsupported("schedule JSON cannot preserve bound effects"));
         }
         Ok(Self {
+            format: FORMAT,
             icosa: VERSION.into(),
             problem: schedule.problem().clone().into(),
             entries: schedule.times().occupied().map(EntryFile::new).collect::<Result<_>>()?,
@@ -259,12 +232,12 @@ impl Schedule {
     /// would change them.
     pub fn to_json(&self) -> Result<String> {
         let text = write(&ScheduleFile::new(self)?)?;
-        let saved: ScheduleFile = read(&text)?;
+        let saved: ScheduleFile = read_format(&text, FORMAT)?;
         saved.matches(self)?.then_some(text).ok_or(CHANGED)
     }
 
     /// Checks the schedule again, also when this library wrote the file.
     pub fn from_json(text: &str) -> Result<Self> {
-        read::<ScheduleFile>(text)?.schedule()
+        read_format::<ScheduleFile>(text, FORMAT)?.schedule()
     }
 }

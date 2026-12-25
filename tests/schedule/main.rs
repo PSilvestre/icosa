@@ -410,6 +410,48 @@ fn first_violation_follows_rule_then_tuple_order() -> Result<()> {
 }
 
 #[test]
+fn a_violation_binds_every_parameter_of_its_rule() -> Result<()> {
+    let p: Problem = "domain = [N] -> { A[i] : 0<=i<N; B[i] : 0<=i<N; C[]; D[] }
+        data = [N] -> { A[i] -> B[i]; C[] -> D[] }"
+        .parse()?;
+    let error = p.check_order(&"[N] -> { A[i] -> B[i] : 0<=i<N }".parse()?).unwrap_err();
+    let Error::Violation { rule, before, after, parameters, unordered } = error else {
+        panic!("expected a violation, got {error:?}")
+    };
+    assert_eq!((rule, unordered), (nm("data"), true));
+    let pairs = p.rules()[0].pairs().pairs(&parameters, 32)?;
+    assert!(pairs.contains(&(*before, *after)));
+    assert!(parameters.contains_key(&nm("N")));
+    Ok(())
+}
+
+#[test]
+fn an_unknown_endpoint_names_its_statement_and_rule() -> Result<()> {
+    let domain: icosa::Set = "{ A[i] : 0<=i<4; B[] }".parse()?;
+    for (pairs, statement) in [("{ A[i] -> X[] }", "X"), ("{ B[i,j] -> A[i] }", "B")] {
+        let rule = icosa::Rule::before("read", pairs.parse()?);
+        let error = Problem::new(domain.clone(), [rule]).unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)));
+        let text = error.to_string();
+        assert!(text.contains("read") && text.contains(statement), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn feautrier_rejects_preferences_that_it_would_ignore() -> Result<()> {
+    let p: Problem = "domain = { A[i] : 0<=i<4; B[] }
+        next = { A[i] -> A[i+1] }"
+        .parse()?;
+    let near = Goals::new().near("{ A[3] -> B[] }".parse()?);
+    let options = |goals: &Goals| Pluto { goals: goals.clone(), ..Pluto::default() };
+    assert!(matches!(p.solve(&Solver::Feautrier(options(&near))), Err(Error::Invalid(_))));
+    p.solve(&Solver::Auto(options(&near)))?;
+    p.solve(&Solver::Feautrier(options(&near.tier([("near", 1)]))))?;
+    Ok(())
+}
+
+#[test]
 fn wide_distances_cancel_before_clipping_to_the_offset_box() -> Result<()> {
     for distance in ["9223372036854775807", "1208925819614629174706176"] {
         let problem: Problem =

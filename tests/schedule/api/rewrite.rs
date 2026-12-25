@@ -28,7 +28,7 @@ fn split_and_tile_only_the_second_band() -> Result<()> {
 #[test]
 fn children_follow_draft_paths_and_only_final_orders_commit() -> Result<()> {
     let plain = schedule("domain={A[i]:0<=i<3}\nchain={A[i]->A[i+1]}", "{A[i]->[i]}")?;
-    let split = Rewrite::Legacy(Edit::Split {
+    let split = Rewrite::Group(Edit::Split {
         path: vec![],
         depth: 0,
         unordered: false,
@@ -132,7 +132,7 @@ fn every_replica_obeys_the_original_edges() -> Result<()> {
 }
 
 #[test]
-fn insertion_cannot_be_relabelled_after_a_legacy_edit() -> Result<()> {
+fn insertion_cannot_be_relabelled_after_an_edit() -> Result<()> {
     let old = schedule("domain={A[]}", "{A[]->[0]}")?;
     let empty = Accesses::default().analyze(old.problem().domain(), old.times())?;
     let new = schedule("domain={A[];S[]}\ninit={A[]->S[]}", "{A[]->[0];S[]->[1]}")?;
@@ -172,7 +172,7 @@ fn spliced_branches_must_share_the_band_being_tiled() -> Result<()> {
     let plain = schedule("domain={A[i]:0<=i<2}", "{A[i]->[i]}")?;
     let second = schedule("domain={A[1]}", "{A[1]->[0]}")?;
     let edits = [
-        Rewrite::Legacy(Edit::Split {
+        Rewrite::Group(Edit::Split {
             path: vec![],
             depth: 1,
             unordered: false,

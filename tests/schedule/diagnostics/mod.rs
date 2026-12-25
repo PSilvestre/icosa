@@ -14,7 +14,7 @@ fn prove_cycle(problem: &Problem, fixed: &Values) -> Result<CycleProof> {
 }
 
 fn replay(problem: &Problem, conflict: &Conflict) -> Result<()> {
-    for edge in conflict.witnesses() {
+    for (i, edge) in conflict.witnesses().iter().enumerate() {
         let rule = problem.rules().iter().find(|r| r.name() == edge.rule).unwrap();
         assert_eq!(rule.kind(), Kind::Before);
         let pairs = rule.pairs().pairs(&edge.parameters, 32)?;
@@ -23,7 +23,7 @@ fn replay(problem: &Problem, conflict: &Conflict) -> Result<()> {
             r.name() != edge.rule && conflict.rules().iter().any(|&name| name == r.name())
         });
         let reduced = Problem::new(problem.domain().clone(), others.cloned())?;
-        if let Some(clock) = &edge.clock {
+        if let Some(clock) = conflict.clocks().get(i) {
             let schedule = reduced.check_clock(clock.clone())?;
             assert!(!schedule.guarantees(rule.pairs())?);
         } else {
@@ -50,8 +50,8 @@ fn named_cycle_keeps_each_instance_of_a_recurrence() -> Result<()> {
     assert_eq!(edges.len(), 3);
     for (i, edge) in edges.iter().enumerate() {
         assert_eq!(edge.after, edges[(i + 1) % edges.len()].before);
-        assert!(edge.clock.is_none());
     }
+    assert_eq!(conflict.clocks(), []);
     check_rendering(&conflict);
     replay(&problem, &conflict)
 }
@@ -105,7 +105,7 @@ fn different_parameter_values_do_not_make_a_cycle() -> Result<()> {
     let [forward, backward] = conflict.witnesses() else { panic!("expected two witnesses") };
     assert_eq!(forward.parameters[&nm("N")], 0.into());
     assert_eq!(backward.parameters[&nm("N")], 1.into());
-    assert!(forward.clock.is_some() && backward.clock.is_some());
+    assert_eq!(conflict.clocks().len(), 2);
     assert!(conflict.dot().contains("at {N: 1}"));
     assert!(conflict.sre().contains(r#"A[] = f_A(B[])  // ["backward"] at {N: 1}"#));
     replay(&problem, &conflict)

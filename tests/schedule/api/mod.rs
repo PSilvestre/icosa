@@ -81,11 +81,12 @@ fn schedule_preserves_validation_stalls_and_limits() -> Result<()> {
 
 #[test]
 fn grouped_and_flat_imports_share_types() -> Result<()> {
-    let mut workspace: icosa::SimplexWorkspace = Simplex::new(1).into_workspace();
-    workspace.constrain(&[(-1).into(), 2.into()])?;
+    let mut lp: icosa::Simplex = Simplex::new(1);
+    lp.constrain(&[(-1).into(), 2.into()])?;
     let request: icosa::Request = Request::default();
-    let result = request.run(|| workspace.maximize_integer(&[1.into()]))?;
-    assert_eq!(result, Optimum::Finite { value: 2.into(), point: vec![2.into()] });
+    let result = request.run(|| lp.maximize(&[1.into()]))?;
+    let two = icosa::Rational::from_integer(2.into());
+    assert_eq!(result, Optimum::Finite { value: two.clone(), point: vec![two] });
     Ok(())
 }
 

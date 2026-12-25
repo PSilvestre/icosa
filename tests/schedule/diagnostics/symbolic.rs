@@ -15,7 +15,9 @@ fn each_tile_follows_its_items_and_precedes_the_next_eight() -> Result<()> {
         align={ Tile[j] ~! Item[8*j] }
         near={ Item[i+1] ~ Item[i] }"
         .parse()?;
-    let (result, report) = Explanation::run(|| problem.analyze_cycle(&Values::new(), BUDGET));
+    let request = Request::default();
+    let (result, report) =
+        Explanation::run(&request, || problem.analyze_cycle(&Values::new(), BUDGET));
     assert_eq!(result?, CycleAnalysis::Acyclic);
     assert_eq!(report.solver, None);
     assert_eq!(report.attempts.len(), 0);

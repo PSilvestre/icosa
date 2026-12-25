@@ -47,7 +47,7 @@
 //! | Transform a schedule, generate loops or save it | [`Schedule::edit`], [`Schedule::lower`], [`Schedule::to_json`], [`Case`] |
 //! | Prove buffer donations and reuse | [`StorageAnalysis`], [`Donation::check`], [`Times::check_reuse`] |
 //! | Limit work or handle a failure | [`Request`], [`runtime::with_budget`], [`Error::name`], [`LimitReason`] |
-//! | Exchange constraints or solve [linear programs](mod@optimization) | [`BasicView`], [`ConstraintMatrices`], [`Polyhedron`], [`Simplex`] |
+//! | Exchange constraints or solve [linear programs](mod@optimization) | [`BasicView`], [`SparseConstraintMatrices`], [`Polyhedron`], [`Simplex`] |
 
 #[cfg(doctest)]
 mod guides {
@@ -65,8 +65,6 @@ mod guides {
     mod accesses {}
     #[doc = include_str!("../docs/configuration.md")]
     mod configuration {}
-    #[doc = include_str!("../docs/design.md")]
-    mod design {}
     #[doc = include_str!("../docs/dynamic-execution.md")]
     mod dynamic_execution {}
     #[doc = include_str!("../docs/memory.md")]
@@ -93,26 +91,22 @@ mod solver;
 
 /// Exact linear optimization and the underlying matrix and polyhedron types.
 pub mod optimization {
-    pub use crate::{
-        Generators, Matrix, Optimum, Polyhedron, RationalSet, Simplex, SimplexWorkspace,
-    };
+    pub use crate::{Generators, Matrix, Optimum, Polyhedron, RationalSet, Simplex};
 }
 
 pub use algebra::{
-    AxisBounds, BasicPiece, BasicView, Builder, Closure, Condition, ConstraintMatrices, Demand,
-    DemandResult, DemandStatus, Dim, Expr, FiberStride, Floor, Flow, Hull, Key, LinearForm,
-    MatrixLimits, ParametricVertex, Piece, Piecewise, PiecewisePolynomial, Point, Polynomial,
-    Predicate, PreparedComparison, QuasiFold, QuasiPolynomial, Relation, Scope, Set, Space,
-    SpaceError, SparseConstraintMatrices, Stride, Tuple, Union, Wrapped, set, tuple,
+    AxisBounds, BasicPiece, BasicView, Builder, Closure, Condition, Demand, DemandResult,
+    DemandStatus, Dim, Expr, FiberStride, Floor, Flow, Key, LinearForm, MatrixLimits,
+    ParametricVertex, Piece, Piecewise, PiecewisePolynomial, Point, Polynomial, Predicate,
+    PreparedComparison, QuasiFold, QuasiPolynomial, Relation, Scope, Set, Space, SpaceError,
+    SparseConstraintMatrices, Stride, Tuple, Union, Wrapped, set, tuple,
 };
 pub use int::{Int, OutOfRange};
-pub use linear::{Optimum, Simplex, SimplexWorkspace};
+pub use linear::{Optimum, Simplex};
 pub use matrix::Matrix;
 pub use name::{Name, Values};
 pub use parser::RationalSet;
 pub use polyhedron::{Generators, Polyhedron};
-#[doc(hidden)]
-pub use schedule::tie_break_line;
 pub use schedule::{
     Accesses, Case, Dependences, Donation, DonationCheck, Edit, Fork, Fusion, Goals, Hyperplane,
     Kind, Level, LoopIndex, LoopNode, LoopRange, Notes, OrderFailure, OrderWitness, Pluto, Problem,
@@ -130,8 +124,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 ///
 /// [`RequestWork`](Self::RequestWork), [`Workspace`](Self::Workspace) and
 /// [`Allocation`](Self::Allocation) are resources of the whole request. No
-/// set or relation operation absorbs them. Among the schedulers only
-/// [`Fusion::Auto`] answers a workspace limit, by decomposing the model.
+/// set or relation operation absorbs them. Every fusion mode but
+/// [`Fusion::Joint`] can answer a workspace limit with components.
 /// Every other reason names a fixed cap of one algorithm or a limit passed as
 /// an argument. An operation may absorb the caps it expects and try another
 /// proof, so such a reason reaches the caller only when no alternative remains.
@@ -240,7 +234,7 @@ pub enum Error {
         parameters: Values,
         unordered: bool,
     },
-    #[error("instance cycle: {0:?}")]
+    #[error("instance cycle: {}", cycle_text(.0))]
     Cycle(Vec<(Point, Name, Point)>),
 }
 
@@ -275,6 +269,12 @@ impl Error {
             Self::Invalid(_) | Self::Missing(_) => "invalid_input",
         }
     }
+}
+
+/// The edges of a cycle in traversal order.
+fn cycle_text(edges: &[(Point, Name, Point)]) -> String {
+    let edges = edges.iter().map(|(before, rule, after)| format!("{before} -> {after} ({rule})"));
+    edges.collect::<Vec<_>>().join(", ")
 }
 
 impl From<SpaceError> for Error {

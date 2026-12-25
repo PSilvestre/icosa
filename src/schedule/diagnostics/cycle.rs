@@ -2,11 +2,16 @@
 use super::{DependenceWitness, Problem};
 use crate::algebra::{Pair, Side, Walk, WalkSearch, bind, coordinates};
 use crate::runtime::{self, Traversal};
-use crate::schedule::required;
+use crate::schedule::{explain, pluto, required};
 use crate::solver::{Atom, Formula};
-use crate::{Closure, Kind, Name, Point, Relation, Result, Rule, Set, Values, invalid};
+use crate::{
+    Closure, Error, Fusion, Kind, Name, Pluto, Point, Relation, Result, Rule, Set, Values, invalid,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+/// The first walks tried in every component, in edges.
+const SHORT_WALK: usize = 4;
 
 /// A statement graph can be cyclic even when its instances are ordered.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +130,7 @@ impl Problem {
         // the allowance on a ranking or deeper paths in any one component.
         for block in &blocks {
             let mut search = WalkSearch::new(block, budget)?;
-            match search.advance(4)? {
+            match search.advance(SHORT_WALK)? {
                 found @ Walk::Cycle(..) => return Ok(found),
                 Walk::Inconclusive => pending.push((block, search)),
                 Walk::Acyclic => (),
@@ -145,6 +150,19 @@ impl Problem {
             }
         }
         Ok(result)
+    }
+
+    // Use all original scoped orders for validation, including edges between
+    // components. A failed affine search is never a proof of a conflict.
+    fn strict_ranking(&self, budget: usize) -> Result<bool> {
+        let options = Pluto { budget, fusion: Fusion::Separate, ..Pluto::default() };
+        let ranked =
+            explain::search(None, || pluto::synthesize(self, &options, pluto::Rows::Pluto));
+        match ranked {
+            Ok(_) => Ok(true),
+            Err(error) if ranking_gave_up(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn check_cycle(&self, points: &[Point], params: &Values) -> Result<CycleProof> {
@@ -174,6 +192,22 @@ impl Problem {
                 return Ok(rule.name());
             }
         }
-        Err(invalid(format!("no required order from {before} to {after} at {params:?}")))
+        Err(Error::Internal("a cycle uses an edge of no required order"))
     }
+}
+
+// A ranking search that stops inside the affine family or on its own `budget`
+// decides nothing, and the caller can try another proof. Every other limit
+// still fails the call. This covers the request allowance, simplex pivots,
+// integer branches, the solver workspace and Presburger expansion.
+fn ranking_gave_up(error: &Error) -> bool {
+    use crate::LimitReason as Reason;
+    const CAPS: &[Reason] = &[
+        Reason::AffineRows,
+        Reason::AffineRankBranches,
+        Reason::ComponentDirections,
+        Reason::ComponentRecursion,
+    ];
+    matches!(error, Error::Stalled | Error::Exhausted | Error::Unsupported(_))
+        || error.hit_cap(CAPS)
 }

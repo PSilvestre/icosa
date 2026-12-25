@@ -11,7 +11,7 @@ fn first_success_preserves_pluto_and_its_cost() -> Result<()> {
     let plain = Request::default();
     let expected = plain.run(|| pluto(&p, &opts))?;
     let request = Request::new(Some(plain.total()), None);
-    let (result, trace) = Explanation::run(|| request.run(|| p.solve(&Solver::Auto(opts))));
+    let (result, trace) = Explanation::run(&request, || p.solve(&Solver::Auto(opts)));
     let checked = result?;
     assert_eq!(checked.rows(), expected.rows());
     assert_eq!(checked.notes(), expected.notes());
@@ -36,7 +36,7 @@ fn retry_and_output_share_the_request() -> Result<()> {
     let total = first.total() + second.total();
     let solve = || output(&Solver::Auto(opts.clone()));
     let exact = Request::new(Some(total), None);
-    let (result, trace) = Explanation::run(|| exact.run(solve));
+    let (result, trace) = Explanation::run(&exact, solve);
     let actual = result?;
     assert!(actual.2.guarantees(&p.channel(Kind::Before))?);
     assert!(actual.0.is_equal(&map)?);
@@ -56,13 +56,13 @@ fn only_a_stalled_search_can_start_the_second_solver() -> Result<()> {
     let opts = Pluto { fusion: Fusion::Joint, ..Default::default() };
     let auto = Solver::Auto(opts.clone());
     for req in [Request::new(Some(1), None), Request::default().with_workspace_limit(0)] {
-        let (result, trace) = Explanation::run(|| req.run(|| p.solve(&auto)));
+        let (result, trace) = Explanation::run(&req, || p.solve(&auto));
         assert!(matches!(result, Err(Error::Limit(_))));
         assert_eq!(trace.outcome, "limit");
         assert!(trace.attempts.iter().all(|a| a.solver == "pluto"));
     }
     let invalid = Solver::Auto(Pluto { goals: Goals::new().tie_break(["unknown"]), ..opts });
-    let (result, trace) = Explanation::run(|| p.solve(&invalid));
+    let (result, trace) = Explanation::run(&Request::default(), || p.solve(&invalid));
     assert!(matches!(result, Err(Error::Invalid(_))));
     assert_eq!(trace.attempts.len(), 1);
     Ok(())

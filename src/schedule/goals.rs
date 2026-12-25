@@ -4,7 +4,7 @@ use crate::algebra::{PairView, swap};
 use crate::{Name, Relation, Result, Set, invalid};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Lexicographic tiers of named soft rules. Costs add within a tier.
 /// An empty plan keeps the scheduler's defaults. An explicit plan scores
@@ -94,24 +94,6 @@ fn ordered_spaces(pairs: &Relation) -> Cow<'_, Relation> {
     Cow::Owned(Relation::derived(pieces, pairs.parameters()))
 }
 
-/// The names in the optional first line `# tie_break = B A`.
-pub fn tie_break_line(text: &str) -> Result<Vec<&str>> {
-    let mut order = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let Some(comment) = line.trim_start().strip_prefix('#') else { continue };
-        let Some(header) = comment.trim_start().strip_prefix("tie_break") else { continue };
-        if index != 0 {
-            return Err(invalid("tie_break must occur once on the first line"));
-        }
-        let names = header.trim_start().strip_prefix('=').unwrap_or_default();
-        if names.trim().is_empty() || names.contains('=') {
-            return Err(invalid("expected # tie_break = NAME ..."));
-        }
-        order.extend(names.split_whitespace());
-    }
-    Ok(order)
-}
-
 impl Goals {
     pub fn new() -> Self {
         Self::default()
@@ -169,6 +151,11 @@ impl Goals {
     pub fn tie_break(mut self, names: impl IntoIterator<Item = impl Into<Name>>) -> Self {
         self.ties = names.into_iter().map(Into::into).collect();
         self
+    }
+
+    /// The statements of [`Self::tie_break`].
+    pub fn ties(&self) -> &[Name] {
+        &self.ties
     }
 
     fn tie_order(&self, domain: &Set) -> Result<Vec<usize>> {
@@ -271,5 +258,42 @@ pub(super) fn ranks(
 ) -> Option<Vec<usize>> {
     let key = |i: usize| (priority.get(i).copied().unwrap_or_default(), i);
     let edges: Vec<_> = ties.iter().map(|&(a, b)| (key(a), key(b))).collect();
-    super::order((0..count).map(key), &edges).ok().map(|v| v.into_iter().map(|(_, i)| i).collect())
+    order((0..count).map(key), &edges).ok().map(|v| v.into_iter().map(|(_, i)| i).collect())
+}
+
+// Kahn's algorithm. On failure, follow remaining predecessors to a concrete cycle.
+pub(super) fn order<T: Ord + Clone>(
+    nodes: impl IntoIterator<Item = T>,
+    edges: &[(T, T)],
+) -> std::result::Result<Vec<T>, Vec<T>> {
+    let mut incoming: BTreeMap<_, usize> = nodes.into_iter().map(|p| (p, 0)).collect();
+    let mut outgoing = BTreeMap::new();
+    for (a, b) in edges {
+        outgoing.entry(a).or_insert_with(Vec::new).push(b);
+        *incoming.get_mut(b).unwrap() += 1;
+    }
+    let mut ready: BTreeSet<_> =
+        incoming.iter().filter(|(_, n)| **n == 0).map(|(p, _)| p.clone()).collect();
+    let mut result = Vec::new();
+    while let Some(p) = ready.pop_first() {
+        for q in outgoing.get(&p).into_iter().flatten() {
+            let degree = incoming.get_mut(*q).unwrap();
+            *degree -= 1;
+            if *degree == 0 {
+                ready.insert((*q).clone());
+            }
+        }
+        result.push(p);
+    }
+    let Some((mut p, _)) = incoming.iter().find(|(_, n)| **n > 0) else { return Ok(result) };
+    let mut path = Vec::new();
+    loop {
+        if let Some(i) = path.iter().position(|x| x == p) {
+            path.push(p.clone());
+            path[i..].reverse();
+            return Err(path.split_off(i));
+        }
+        path.push(p.clone());
+        p = &edges.iter().find(|(a, b)| b == p && incoming[a] > 0).unwrap().0;
+    }
 }

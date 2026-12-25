@@ -1,13 +1,15 @@
 //! Search affine outer clocks. Check the result against the original pairs.
 mod cache;
+mod change;
 mod enumerate;
 use super::loops::{Clock, dot};
-use super::{Goals, Kind, Problem, Schedule, Times, goals};
+use super::{Goals, Kind, Problem, Schedule, Times, explain, goals};
 use crate::algebra::{Side, Sign, Space, lex_not_after, where_signs};
 use crate::solver::{Formula, Network};
-use crate::{Affine, Error, Int, LimitReason, Name, Result, invalid};
+use crate::{Affine, Error, Int, LimitReason, Name, Result};
 use cache::Projections;
 pub use cache::SharedCache;
+pub use change::ClockChange;
 use num_traits::Zero;
 use std::collections::BTreeMap;
 
@@ -240,15 +242,14 @@ impl Search {
         offsets: &[i64],
         names: &[Name],
         priority: &[usize],
-    ) -> Result<(Score, Option<Clock>)> {
+    ) -> (Score, Option<Clock>) {
         let score = self.score(&self.realized(offsets));
         if priority.is_empty() {
-            return Ok((score, None));
+            return (score, None);
         }
-        let order = self.order(names, offsets, priority);
-        let order = order.ok_or_else(|| invalid("checked clock has cyclic ties"))?;
+        let order = self.order(names, offsets, priority).expect("a checked clock orders its ties");
         let retied = Clock { coefficients: clock.coefficients.clone(), order };
-        Ok((score, (retied.order != clock.order).then_some(retied)))
+        (score, (retied.order != clock.order).then_some(retied))
     }
 
     // Feasibility is monotone in the vector of per-rule cost ceilings.
@@ -337,8 +338,20 @@ impl Problem {
         Ok(self.best_shared(options, &self.shared_goals(options)?, None)?.0)
     }
 
+    /// Solve with [`Solver::Shared`](super::Solver::Shared) and a reusable working set of
+    /// exact distance ranges.
+    pub fn shared_clock_cached(
+        &self,
+        options: &SharedOptions,
+        cache: &mut SharedCache,
+    ) -> Result<Schedule> {
+        explain::search(Some("shared"), || {
+            Ok(self.best_shared(options, &self.shared_goals(options)?, Some(cache))?.0)
+        })
+    }
+
     /// The checked optimum with its score. A failure leaves the cache as it is.
-    pub(super) fn best_shared(
+    fn best_shared(
         &self,
         options: &SharedOptions,
         goals: &goals::Resolved,
@@ -415,7 +428,7 @@ impl Problem {
         best.map(|(score, clock)| (clock, projections.next, score)).ok_or(Error::Exhausted)
     }
 
-    pub(super) fn rescore(
+    fn rescore(
         &self,
         strategy: &SharedOptions,
         goals: &goals::Resolved,
@@ -424,7 +437,7 @@ impl Problem {
     ) -> Result<(Score, Option<Clock>)> {
         let search = self
             .constraints(&clock.coefficients, strategy, goals, &mut Projections::default())?
-            .ok_or_else(|| invalid("checked clock excluded by its order constraints"))?;
-        search.rescore(clock, offsets, &self.clock_names(), &goals.priority)
+            .expect("a checked clock satisfies its order constraints");
+        Ok(search.rescore(clock, offsets, &self.clock_names(), &goals.priority))
     }
 }

@@ -1,7 +1,9 @@
 //! Explain failures in terms of the caller's scoped, named orders.
 mod cycle;
-use super::{DependenceWitness, Goals, Kind, Problem, Rule, Schedule, SharedCache, SharedOptions};
-use crate::{Error, Int, Name, Point, Result, Values, invalid};
+use super::{
+    Clock, DependenceWitness, Goals, Kind, Problem, Rule, Schedule, SharedCache, SharedOptions,
+};
+use crate::{Error, Name, Point, Result, Values};
 pub use cycle::{CycleAnalysis, CycleProof};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -22,6 +24,7 @@ pub struct Conflict {
     kind: ConflictKind,
     rules: Vec<Name>,
     witnesses: Vec<DependenceWitness>,
+    clocks: Vec<Clock>,
 }
 
 impl Conflict {
@@ -38,6 +41,12 @@ impl Conflict {
     /// Counterexamples can come from different parameter assignments.
     pub fn witnesses(&self) -> &[DependenceWitness] {
         &self.witnesses
+    }
+
+    /// For exhaustion, one clock per witness. It satisfies the other core rules but not that
+    /// pair. A cycle has none.
+    pub fn clocks(&self) -> &[Clock] {
+        &self.clocks
     }
 
     /// Graphviz reduced dependence graph. Show one example per named
@@ -136,7 +145,7 @@ impl Problem {
                 DependenceWitness::new(rule, (before, after, parameters.clone()))
             })
             .collect();
-        Ok(Some(core.conflict(ConflictKind::Cycle, witnesses)))
+        Ok(Some(core.conflict(ConflictKind::Cycle, witnesses, Vec::new())))
     }
 
     fn find_cycle(&self, parameters: &Values, limit: usize) -> Result<Option<Path>> {
@@ -152,17 +161,18 @@ impl Problem {
         // including derived goals that could refer to a deleted hard rule.
         let family = SharedOptions { goals: Goals::new(), ..strategy.clone() };
         let mut core = self.orders(|_| true);
-        let mut witnesses = Vec::new();
+        let (mut witnesses, mut clocks) = (Vec::new(), Vec::new());
         let mut cache = SharedCache::default();
         core.reduce(|trial, removed| match trial.shared_clock_cached(&family, &mut cache) {
             Err(Error::Exhausted) => Ok(true),
             Err(error) => Err(error),
             Ok(schedule) => {
                 witnesses.push(rejection(&schedule, removed)?);
+                clocks.push(schedule.clock().expect("a shared schedule has a clock"));
                 Ok(false)
             }
         })?;
-        Ok(core.conflict(ConflictKind::Exhausted, witnesses))
+        Ok(core.conflict(ConflictKind::Exhausted, witnesses, clocks))
     }
 
     /// The required rules that `keep` selects, on the same domain.
@@ -187,9 +197,14 @@ impl Problem {
         Ok(())
     }
 
-    fn conflict(&self, kind: ConflictKind, witnesses: Vec<DependenceWitness>) -> Conflict {
+    fn conflict(
+        &self,
+        kind: ConflictKind,
+        witnesses: Vec<DependenceWitness>,
+        clocks: Vec<Clock>,
+    ) -> Conflict {
         let rules = self.rules().iter().map(Rule::name).collect();
-        Conflict { kind, rules, witnesses }
+        Conflict { kind, rules, witnesses, clocks }
     }
 }
 
@@ -198,50 +213,7 @@ type Path = Vec<(Point, Name, Point)>;
 
 /// One pair of `removed` that the clock of `schedule` does not order.
 fn rejection(schedule: &Schedule, removed: &Rule) -> Result<DependenceWitness> {
-    let Some(edge) = schedule.times().counterexample(removed.pairs())? else {
-        return Err(invalid("clock satisfies the supposedly exhausted rules"));
-    };
-    let pair = (edge.before, edge.after, edge.parameters);
-    let edge = DependenceWitness::new(removed.name, pair);
-    Ok(DependenceWitness { clock: schedule.clock(), ..edge })
-}
-
-/// The first reason to replace a previous shared clock after an edit.
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum ClockChange {
-    Retained,
-    /// The statement list, allowed slopes or offset box changed.
-    OutsideFamily,
-    /// A required order no longer holds.
-    Violation(Box<DependenceWitness>),
-    /// The first strictly cheaper tier. A missing old cost denotes infinity.
-    Improved {
-        priority: u32,
-        before: Option<Int>,
-        after: Int,
-    },
-    /// The caller requested a different ready order at the same cost.
-    TieOrder,
-}
-
-impl ClockChange {
-    pub(super) fn improvement(
-        old: super::search::Score,
-        score: &super::search::Score,
-    ) -> Result<Option<Self>> {
-        use super::search::Cost;
-        for (priority, (_, before)) in old {
-            let (before, after) = match (before, &score[&priority].1) {
-                (before, after) if before == *after => continue,
-                (Cost::Infinite, Cost::Finite(after)) => (None, after),
-                (Cost::Finite(before), Cost::Finite(after)) if before > *after => {
-                    (Some(before), after)
-                }
-                _ => return Err(invalid("previous clock beats the computed optimum")),
-            };
-            return Ok(Some(Self::Improved { priority, before, after: after.clone() }));
-        }
-        Ok(None)
-    }
+    let edge = schedule.times().counterexample(removed.pairs())?;
+    let edge = edge.expect("the exhausted rule rejects every clock of the family");
+    Ok(DependenceWitness::new(removed.name, (edge.before, edge.after, edge.parameters)))
 }

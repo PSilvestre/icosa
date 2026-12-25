@@ -1,6 +1,6 @@
 //! Observe a solve without changing its search, budget or error.
 use crate::schedule::DependenceWitness;
-use crate::{Error, Name, Result, runtime};
+use crate::{Error, Name, Request, Result};
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -23,7 +23,7 @@ pub struct Carried {
 /// The fields of the witness stand beside the row. Points and integers are text.
 impl Serialize for Carried {
     fn serialize<S: Serializer>(&self, out: S) -> std::result::Result<S::Ok, S::Error> {
-        let DependenceWitness { rule, before, after, parameters, .. } = &self.witness;
+        let DependenceWitness { rule, before, after, parameters } = &self.witness;
         let mut fields = out.serialize_struct("Carried", 5)?;
         fields.serialize_field("row", &self.row)?;
         fields.serialize_field("rule", rule)?;
@@ -40,8 +40,9 @@ impl Serialize for Carried {
 pub struct Attempt {
     /// Concrete solver running this phase, including under the automatic policy.
     pub solver: &'static str,
-    /// The main route: `directions` places fixed slopes, `model` searches the coefficients
-    /// and `scalar` separates statements before their loops.
+    /// The main route: `directions` places fixed slopes, `model` searches the coefficients,
+    /// `scalar` separates statements before their loops and `clocks` tries the listed slopes
+    /// of a shared clock.
     pub strategy: &'static str,
     /// Allow a common inner order across outer iterations.
     pub merge: bool,
@@ -70,17 +71,18 @@ pub struct Explanation {
     pub carried: Vec<Carried>,
 }
 
-// A waiting worker can execute other jobs. Bind the report to the
-// runtime scope that enters synthesis, which may be inside Request::run.
-#[derive(Default)]
+/// The report of the operation that runs under `request`.
 struct Recording {
-    depth: usize,
+    request: Request,
+    /// A recorded solve is running, and the solves that it starts are its own.
+    open: bool,
     report: Explanation,
 }
 
 impl Recording {
+    /// A waiting worker can execute a job of another request.
     fn active(&self) -> bool {
-        self.report.solver.is_none() || self.depth == runtime::scope_depth()
+        self.request.is_active()
     }
 }
 
@@ -96,13 +98,41 @@ impl Drop for Restore {
     }
 }
 
+/// A recorded solve. Later solves are recorded again after it, also after a panic.
+struct Open;
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        REPORT.with_borrow_mut(|report| {
+            if let Some(current) = report {
+                current.open = false;
+            }
+        });
+    }
+}
+
 impl Explanation {
-    /// Observe one solve or replay on this thread. When using a worker
-    /// pool, call this inside `Context::run`. Counters require a request.
-    pub fn run<T>(operation: impl FnOnce() -> Result<T>) -> (Result<T>, Self) {
-        let _restore = Restore(REPORT.replace(Some(Recording::default())));
-        let result = operation();
-        let mut report = REPORT.take().unwrap().report;
+    /// Run `operation` under `request` and observe its last solve on this thread. To use a
+    /// worker pool, call this inside [`Context::run`](crate::Context::run). As in
+    /// [`Request::run`], `operation` cannot start a request itself.
+    ///
+    /// ```
+    /// use icosa::{Problem, Request, Solver, schedule::explain::Explanation};
+    /// let problem: Problem = "domain = { A[i] : 0 <= i < 4 }
+    ///     next = { A[i] -> A[i+1] }".parse()?;
+    /// let request = Request::default();
+    /// let (schedule, report) =
+    ///     Explanation::run(&request, || problem.solve(&Solver::default()));
+    /// schedule?;
+    /// assert_eq!((report.solver, report.outcome), (Some("pluto"), "checked"));
+    /// # Ok::<(), icosa::Error>(())
+    /// ```
+    pub fn run<T>(request: &Request, operation: impl FnOnce() -> Result<T>) -> (Result<T>, Self) {
+        let report = Self::default();
+        let recording = Recording { request: request.clone(), open: false, report };
+        let _restore = Restore(REPORT.replace(Some(recording)));
+        let result = request.run(operation);
+        let mut report = REPORT.take().expect("every solve restores the report").report;
         let error = result.as_ref().err();
         report.outcome = error.map_or("checked", Error::name);
         report.detail = error.map(ToString::to_string);
@@ -128,22 +158,21 @@ fn update(f: impl FnOnce(&mut Attempt)) {
     });
 }
 
-/// Every search tries fixed directions before it chooses another route.
+/// Every affine search tries fixed directions before it chooses another route.
 const FIRST_ROUTE: &str = "directions";
 
 impl Attempt {
-    fn start(solver: &'static str, strategy: &'static str, merge: bool) -> Self {
-        Self { solver, strategy, merge, work: runtime::snapshot().0, ..Self::default() }
+    fn start(request: &Request, solver: &'static str, strategy: &'static str, merge: bool) -> Self {
+        Self { solver, strategy, merge, work: request.total(), ..Self::default() }
     }
 
-    fn finish(&mut self, error: Option<&Error>) {
+    fn finish(&mut self, request: &Request, error: Option<&Error>) {
         // The last phase can close before the search returns a prior limit.
         if !self.outcome.is_empty() {
             return;
         }
-        let (total, peak) = runtime::snapshot();
-        self.work = total.saturating_sub(self.work);
-        self.peak_workspace_bytes = peak;
+        self.work = request.total() - self.work;
+        self.peak_workspace_bytes = request.peak_workspace_bytes();
         self.outcome = error.map_or("candidate", Error::name);
         if !matches!(error, Some(Error::Stalled)) || self.reason.is_none() {
             self.reason = error.map(ToString::to_string);
@@ -157,21 +186,23 @@ pub(super) fn search<T>(
     solver: Option<&'static str>,
     solve: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    let Some(previous) = REPORT.take() else { return solve() };
+    let Some(mut recording) = REPORT.take() else { return solve() };
     // A diagnostic ranking is internal, even inside a recorded solve.
-    let Some(solver) = solver.filter(|_| previous.active()) else {
-        let _restore = Restore(Some(previous));
+    let Some(solver) = solver.filter(|_| recording.active() && !recording.open) else {
+        let _restore = Restore(Some(recording));
         return solve();
     };
-    let first = if solver == "auto" { "pluto" } else { solver };
-    REPORT.set(Some(Recording {
-        depth: runtime::scope_depth(),
-        report: Explanation {
-            solver: Some(solver),
-            attempts: vec![Attempt::start(first, FIRST_ROUTE, solver != "shared")],
-            ..Explanation::default()
-        },
-    }));
+    let request = &recording.request;
+    let first = match solver {
+        "auto" => Attempt::start(request, "pluto", FIRST_ROUTE, true),
+        "shared" => Attempt::start(request, solver, "clocks", false),
+        _ => Attempt::start(request, solver, FIRST_ROUTE, true),
+    };
+    recording.open = true;
+    recording.report =
+        Explanation { solver: Some(solver), attempts: vec![first], ..Explanation::default() };
+    REPORT.set(Some(recording));
+    let _open = Open;
     let result = solve();
     transition(result.as_ref().err(), Next::Done);
     result
@@ -194,16 +225,18 @@ pub(super) enum Next {
 
 pub(super) fn transition(error: Option<&Error>, next: Next) {
     REPORT.with_borrow_mut(|report| {
-        if let Some(current) = report
-            && let Some(last) = current.report.attempts.last_mut()
+        if let Some(Recording { request, report, .. }) = report
+            && let Some(last) = report.attempts.last_mut()
         {
-            last.finish(error);
+            last.finish(request, error);
             let attempt = match next {
-                Next::Route(strategy, merge) => Attempt::start(last.solver, strategy, merge),
-                Next::Solver(solver) => Attempt::start(solver, FIRST_ROUTE, true),
+                Next::Route(strategy, merge) => {
+                    Attempt::start(request, last.solver, strategy, merge)
+                }
+                Next::Solver(solver) => Attempt::start(request, solver, FIRST_ROUTE, true),
                 Next::Done => return,
             };
-            current.report.attempts.push(attempt);
+            report.attempts.push(attempt);
         }
     });
 }
