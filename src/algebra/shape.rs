@@ -1,5 +1,6 @@
 //! Tuple spaces: a named tuple, a named pair of spaces, or the parameter-only space.
 use crate::Name;
+use crate::parser::tuple_word;
 use std::fmt;
 
 /// Invalid structure of a tuple space.
@@ -154,7 +155,7 @@ impl Space {
     ) -> fmt::Result {
         let name = self.name();
         if name != Name::ANONYMOUS {
-            write!(out, "{name}")?;
+            out.write_str(&tuple_word(name))?;
         }
         match &self.0 {
             Shape::Parameters => return Ok(()),

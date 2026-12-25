@@ -1,12 +1,11 @@
 //! Closed rational spaces use the same tuple and affine syntax as integer
 //! sets. Keep raw halfspaces until projection so integer gcd rounding and
 //! divisibility tests never change a rational facet.
-use super::{
-    Parser, Side, Space, compare_lists, header, lex, render_guard, tuple_text, variable_text,
-};
+use super::printer::Names;
+use super::{Parser, Side, Space, compare_lists, tokens};
 use crate::name::Var;
 use crate::solver::{Atom, Clause, Formula, check_size, lower};
-use crate::{Affine, Error, Int, Matrix, Name, Polyhedron, Result, Set, Union, invalid};
+use crate::{Affine, Error, Int, Matrix, Name, Polyhedron, Result, Set, Union};
 use std::str::FromStr;
 
 /// A union of closed rational polyhedra, parsed from ISL `rat:` tuples.
@@ -60,44 +59,45 @@ impl RationalSet {
 /// ISL text. Parsing it gives the same polyhedra.
 impl std::fmt::Display for RationalSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let parameters: Vec<_> = self.parameters.iter().map(Name::to_string).collect();
-        let (prefix, mut out) = header(false, &parameters);
-        let name = |x| variable_text(x, &prefix, "");
+        let names = Names::new(&self.parameters);
+        f.write_str(&names.header())?;
         for (i, (space, poly)) in self.pieces.iter().enumerate() {
-            out.push_str(if i == 0 { "rat: " } else { "; rat: " });
-            out.push_str(&tuple_text(space, Side::Input, name));
-            out.push_str(" : ");
-            render_guard(&mut out, &self.facets(space, poly), name);
+            f.write_str(if i == 0 { "rat: " } else { "; rat: " })?;
+            write!(f, "{} : ", names.tuple(space, Side::Input))?;
+            for (k, Atom(form, _)) in self.facets(space, poly).iter().enumerate() {
+                write!(f, "{}{} >= 0", if k == 0 { "" } else { " and " }, names.affine(form))?;
+            }
         }
-        out.push_str(" }");
-        f.write_str(&out)
+        f.write_str(" }")
     }
 }
 
 impl FromStr for RationalSet {
     type Err = Error;
     fn from_str(text: &str) -> Result<Self> {
-        let mut pieces = vec![];
-        let parameters = Parser::new(lex(text)?)?.body(|p, mut atoms| {
-            p.expect("rat")?;
-            p.expect(":")?;
-            let space = p.tuple_with(Side::Input, 0, 0, &mut atoms, |p, x, atoms| {
-                let lo = p.lower_bound(x)?;
-                atoms.extend(p.bounds(x, lo)?);
+        Parser::run(tokens(text, 0..text.len())?, |p| {
+            let mut pieces = vec![];
+            p.body(|p, mut atoms| {
+                p.expect("rat")?;
+                p.expect(":")?;
+                let space = p.tuple_with(Side::Input, 0, 0, &mut atoms, |p, x, atoms| {
+                    let lo = p.lower_bound(x)?;
+                    atoms.extend(p.bounds(x, lo)?);
+                    Ok(())
+                })?;
+                let guards = if p.has_guard() { p.rational_guard()? } else { vec![vec![]] };
+                if p.definitions.constrained() {
+                    return Err(Error::Unsupported("nonlinear rational coordinate"));
+                }
+                for mut guard in guards {
+                    guard.extend_from_slice(&atoms);
+                    pieces.push((space.clone(), p.polyhedron(&guard, space.arity())?));
+                }
+                p.definitions = super::Definitions::default();
                 Ok(())
             })?;
-            let guards = if p.has_guard() { p.rational_guard()? } else { vec![vec![]] };
-            if p.definitions.constrained() {
-                return Err(Error::Unsupported("nonlinear rational coordinate"));
-            }
-            for mut guard in guards {
-                guard.extend_from_slice(&atoms);
-                pieces.push((space.clone(), p.polyhedron(&guard, space.arity())?));
-            }
-            p.definitions = super::Definitions::default();
-            Ok(())
-        })?;
-        Ok(Self { parameters, pieces })
+            Ok(Self { parameters: std::mem::take(&mut p.names), pieces })
+        })
     }
 }
 
@@ -119,23 +119,8 @@ impl Parser<'_> {
     }
 
     fn rational_guard(&mut self) -> Result<Vec<Clause>> {
-        let mut union = vec![];
-        loop {
-            let mut pieces = self.rational_term()?;
-            while self.eat("and") || self.eat("&&") {
-                let rhs = self.rational_term()?;
-                check_size(pieces.len(), rhs.len())?;
-                crate::solver::charge_product(&pieces, &rhs)?;
-                pieces = pieces
-                    .into_iter()
-                    .flat_map(|l| rhs.iter().map(move |r| l.iter().chain(r).cloned().collect()))
-                    .collect();
-            }
-            union.extend(pieces);
-            if !(self.eat("or") || self.eat("||")) {
-                return Ok(union);
-            }
-        }
+        let union = self.alternatives(Self::rational_term, distribute)?;
+        Ok(union.into_iter().flatten().collect())
     }
 
     fn rational_term(&mut self) -> Result<Vec<Clause>> {
@@ -155,8 +140,26 @@ impl Parser<'_> {
             Ok(())
         })?;
         if !compared {
-            return Err(invalid("expected closed rational comparison"));
+            return Err(self.unexpected("a closed comparison"));
         }
         Ok(vec![row])
     }
+}
+
+/// The clauses of a conjunction of disjunctions. A run of single clauses joins at once.
+fn distribute(terms: Vec<Vec<Clause>>) -> Result<Vec<Clause>> {
+    let mut pieces = vec![Clause::new()];
+    for mut term in terms {
+        if let ([piece], [clause]) = (pieces.as_mut_slice(), term.as_mut_slice()) {
+            piece.append(clause);
+            continue;
+        }
+        check_size(pieces.len(), term.len())?;
+        crate::solver::charge_product(&pieces, &term)?;
+        pieces = pieces
+            .into_iter()
+            .flat_map(|l| term.iter().map(move |r| l.iter().chain(r).cloned().collect()))
+            .collect();
+    }
+    Ok(pieces)
 }

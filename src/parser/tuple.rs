@@ -1,5 +1,5 @@
 //! ISL tuple spaces, closed ranges and piecewise coordinate definitions.
-use super::{Parser, named, valid_name};
+use super::{Parser, conditional, is_name, lexer, named, spelling};
 use crate::algebra::{Side, Space, check_depth};
 use crate::solver::{Atom, Formula};
 use crate::{Affine, Name, Result, invalid};
@@ -14,8 +14,8 @@ impl Parser<'_> {
     fn bind_coordinate(&mut self, value: &Affine, atoms: &mut Vec<Atom>) -> Result<()> {
         let name = self.name()?;
         if self.parameters.contains(&name) {
-            atoms.push(Atom::eq(value.clone() - named(name)));
-        } else if let Some(previous) = self.locals.get_mut(name) {
+            atoms.push(Atom::eq(value.clone() - named(&name)));
+        } else if let Some(previous) = self.locals.get_mut(&name) {
             // Prefer the first slot in solver order, just like a unit pivot.
             if value < previous {
                 let other = std::mem::replace(previous, value.clone());
@@ -30,7 +30,7 @@ impl Parser<'_> {
     }
 
     fn integer_coordinate(&mut self, value: &Affine, atoms: &mut Vec<Atom>) -> Result<()> {
-        if matches!(self.tokens.as_slice(), [name, "," | "]", ..] if valid_name(name)) {
+        if matches!(self.rest(), [name, "," | "]", ..] if is_name(name)) {
             return self.bind_coordinate(value, atoms);
         }
         let f = self.coordinate(value)?;
@@ -42,6 +42,17 @@ impl Parser<'_> {
         Ok(())
     }
 
+    // The bracket that follows makes any word that looks like a name one, also a keyword.
+    fn tuple_name(&mut self) -> Result<Name> {
+        match self.peek() {
+            "[" => Ok(Name::ANONYMOUS),
+            word if is_name(word) || lexer::identifier(word) => {
+                Ok(Name::text(&spelling(self.take()?)?))
+            }
+            _ => Err(self.unexpected("a tuple")),
+        }
+    }
+
     pub(super) fn tuple_with(
         &mut self,
         side: Side,
@@ -51,9 +62,9 @@ impl Parser<'_> {
         coordinate: fn(&mut Self, &Affine, &mut Vec<Atom>) -> Result<()>,
     ) -> Result<Space> {
         check_depth(depth)?;
-        let name = if self.peek() == "[" { Name::ANONYMOUS } else { Name::text(self.name()?) };
+        let name = self.tuple_name()?;
         self.expect("[")?;
-        if self.ahead(0, &["->"]) {
+        if self.ahead(0, |word| word == "->") {
             let a = self.tuple_with(side, offset, depth + 1, atoms, coordinate)?;
             self.expect("->")?;
             let b = self.tuple_with(side, offset + a.arity(), depth + 1, atoms, coordinate)?;
@@ -67,10 +78,10 @@ impl Parser<'_> {
                     return Err(invalid("tuple arity overflow"));
                 }
                 let value = Affine::variable(side.var(i));
-                if matches!(self.tokens.as_slice(),[name,"=",..] if valid_name(name)) {
+                if matches!(self.rest(), [name, "=", ..] if is_name(name)) {
                     // Guard overlap is checked after projecting the coordinate.
                     // A guard may still need the alias as an independent name.
-                    if self.ahead(2, &[":", "?", ";"]) {
+                    if self.ahead(2, |word| matches!(word, ":" | "?" | ";")) {
                         let alias = self.primary()?;
                         atoms.push(Atom::eq(value.clone() - alias));
                     } else {
@@ -110,13 +121,13 @@ impl Parser<'_> {
 
     // Only look inside the current coordinate. In particular, a colon
     // introducing a tuple guard after the closing bracket is unrelated.
-    fn ahead(&self, skip: usize, tokens: &[&str]) -> bool {
+    fn ahead(&self, skip: usize, found: impl Fn(&str) -> bool) -> bool {
         let mut depth = 0;
-        for t in &self.tokens.as_slice()[skip..] {
-            if tokens.contains(t) {
+        for word in &self.rest()[skip..] {
+            if found(word) {
                 return true;
             }
-            match *t {
+            match *word {
                 "(" | "[" => depth += 1,
                 ")" | "]" | "," | ";" if depth == 0 => break,
                 ")" | "]" => depth -= 1,
@@ -157,13 +168,13 @@ impl Parser<'_> {
             self.definitions.require(Formula::all([]).minus(&domain)?);
             return Ok(Formula::default());
         }
-        if self.peek() == "(" && self.ahead(1, &[":"]) {
+        if self.peek() == "(" && self.ahead(1, |word| word == ":") {
             self.take()?;
             let f = self.descend(|p| p.coordinate(x))?;
             self.expect(")")?;
             return Ok(f);
         }
-        if self.ahead(0, &["?"]) {
+        if self.ahead(0, |word| word == "?") {
             let condition = self.guard()?;
             self.expect("?")?;
             let yes = self.expr()?;
@@ -174,12 +185,7 @@ impl Parser<'_> {
             return Ok(selected);
         }
         let lower = self.lower_bound(x)?;
-        if self.peek() == ":"
-            && self.ahead(
-                1,
-                &["<", "<=", ">", ">=", "=", "==", "!=", "true", "false", "exists", "not"],
-            )
-        {
+        if self.peek() == ":" && self.ahead(1, conditional) {
             self.take()?;
             let value = lower.ok_or_else(|| invalid("expected guarded coordinate"))?;
             return self.coordinate_guard()?.and(&Formula::all([Atom::eq(value)]));

@@ -1,92 +1,68 @@
 //! Read a small ISL-style grammar. All tuple-local variables are existential
 //! until projected out. Parameters keep their names across relation operations.
-mod native;
-mod pretty;
+mod lexer;
+mod printer;
 mod rational;
 pub use rational::RationalSet;
 mod tuple;
 use crate::algebra::{Definitions, Side, Space};
-use crate::name::Var;
-use crate::solver::{Atom, Formula, Test, locals};
-use crate::{Affine, Int, Key, LimitReason, Name, Relation, Result, Set, Union, invalid};
+use crate::solver::{Atom, Formula};
+use crate::{Affine, Error, Int, Key, LimitReason, Name, Relation, Result, Set, Union, invalid};
+use lexer::is_name;
+pub(crate) use lexer::{Tokens, definition, parameter_word, spelling, tokens, tuple_word};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
 use std::str::FromStr;
 
 impl FromStr for Set {
-    type Err = crate::Error;
+    type Err = Error;
     fn from_str(text: &str) -> Result<Self> {
-        let (pieces, names) = Parser::new(lex(text)?)?.pieces(|p, atoms| {
-            if p.peek() == ":" {
-                return Ok(Space::PARAMETERS);
-            }
-            p.tuple(Side::Input, atoms)
-        })?;
-        Ok(Union(pieces, names))
+        Self::parse_tokens(tokens(text, 0..text.len())?)
     }
 }
 
 impl FromStr for Relation {
-    type Err = crate::Error;
+    type Err = Error;
     fn from_str(text: &str) -> Result<Self> {
-        Self::parse_tokens(lex(text)?)
+        Self::parse_tokens(tokens(text, 0..text.len())?)
+    }
+}
+
+impl Set {
+    pub(crate) fn parse_tokens(tokens: Tokens) -> Result<Self> {
+        Parser::union(tokens, |p, atoms| {
+            if p.peek() == ":" {
+                return Ok(Space::PARAMETERS);
+            }
+            p.tuple(Side::Input, atoms)
+        })
     }
 }
 
 impl Relation {
-    fn parse_tokens(tokens: Vec<&str>) -> Result<Self> {
-        let (pieces, names) = Parser::new(tokens)?.pieces(|p, atoms| {
+    pub(crate) fn parse_tokens(tokens: Tokens) -> Result<Self> {
+        Parser::union(tokens, |p, atoms| {
             let source = p.tuple(Side::Input, atoms)?;
             p.expect("->")?;
             Ok((source, p.tuple(Side::Output, atoms)?))
-        })?;
-        Ok(Union(pieces, names))
+        })
     }
 }
 
-fn lex(mut text: &str) -> Result<Vec<&str>> {
-    crate::runtime::charge_many(crate::Work::Parse, text.len().div_ceil(64))?;
-    let mut tokens = Vec::new();
-    loop {
-        text = text.trim_start();
-        let Some(first) = text.chars().next() else { return Ok(tokens) };
-        let mut n = first.len_utf8();
-        if let Some(op) =
-            ["<<=", ">>=", "<<", ">>", "->", "<=", ">=", "!=", "==", "//", "&&", "||", "~!"]
-                .into_iter()
-                .find(|op| text.starts_with(op))
-        {
-            n = op.len();
-        } else if first.is_ascii_digit() {
-            n = text.bytes().take_while(u8::is_ascii_digit).count();
-        } else if identifier(text) {
-            n = text.chars().take_while(|&c| name_character(c)).count();
-        }
-        tokens.push(&text[..n]);
-        text = &text[n..];
-        if first.is_ascii_digit() && identifier(text) {
-            tokens.push("*");
-        }
-    }
+/// Check that the words are one parameter list, such as `[N, M = 3]`.
+pub(crate) fn check_parameters(tokens: Tokens) -> Result<()> {
+    Parser::run(tokens, |p| {
+        p.parameter_list()?;
+        p.finish()
+    })
 }
 
-fn name_character(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '\'')
-}
+const COMPARISONS: [&str; 11] = ["<", "<=", ">", ">=", "=", "==", "!=", "<<", ">>", "<<=", ">>="];
 
-fn identifier(token: &str) -> bool {
-    token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-}
-
-fn valid_name(token: &str) -> bool {
-    identifier(token)
-        && token.chars().all(name_character)
-        && ![
-            "nan", "infty", "infinity", "true", "false", "and", "or", "not", "exists", "implies",
-            "floord", "ceild", "mod", "floor", "ceil", "min", "max",
-        ]
-        .iter()
-        .any(|word| token.eq_ignore_ascii_case(word))
+/// Whether a word occurs only in conditions, never in arithmetic.
+fn conditional(word: &str) -> bool {
+    COMPARISONS.contains(&word)
+        || matches!(word, "true" | "false" | "exists" | "Exists" | "not" | "!")
 }
 
 /// A declared parameter.
@@ -98,25 +74,36 @@ type Fraction = (Affine, Int);
 
 #[derive(Default)]
 struct Parser<'a> {
-    tokens: std::vec::IntoIter<&'a str>,
+    tokens: Tokens<'a>,
+    /// The next word, and the word that an error refers to.
+    next: usize,
+    at: usize,
     /// The declared parameters, and their names in name order.
-    parameters: BTreeSet<&'a str>,
+    parameters: BTreeSet<Cow<'a, str>>,
     names: Vec<Name>,
     definitions: Definitions,
-    locals: BTreeMap<&'a str, Affine>,
+    locals: BTreeMap<Cow<'a, str>, Affine>,
     in_guard: bool,
     assumptions: Vec<Atom>,
     expression_depth: usize,
 }
 
 impl<'a> Parser<'a> {
-    fn new(tokens: Vec<&'a str>) -> Result<Self> {
-        let mut parser = Self { tokens: tokens.into_iter(), ..Self::default() };
-        if parser.peek() == "[" {
-            parser.parameter_list()?;
-            parser.expect("->")?;
+    /// Parse `tokens`, and give every syntax error its position.
+    fn run<T>(tokens: Tokens<'a>, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let mut parser = Self { tokens, ..Self::default() };
+        parse(&mut parser).map_err(|error| match error {
+            Error::Invalid(message) => parser.tokens.error(parser.at, message),
+            error => error,
+        })
+    }
+
+    fn header(&mut self) -> Result<()> {
+        if self.peek() == "[" {
+            self.parameter_list()?;
+            self.expect("->")?;
         }
-        Ok(parser)
+        Ok(())
     }
 
     fn parameter_list(&mut self) -> Result<()> {
@@ -126,12 +113,12 @@ impl<'a> Parser<'a> {
         }
         loop {
             let name = self.name()?;
-            if !self.parameters.insert(name) {
-                return Err(invalid("duplicate parameter"));
+            if !self.parameters.insert(name.clone()) {
+                return Err(invalid(format!("duplicate parameter {name}")));
             }
-            self.names.push(Name::text(name));
+            self.names.push(Name::text(&name));
             if self.eat("=") {
-                self.parameter_value(name)?;
+                self.parameter_value(&name)?;
             }
             if !self.eat(",") {
                 break;
@@ -141,48 +128,62 @@ impl<'a> Parser<'a> {
         self.expect("]")
     }
 
+    /// The words that are left.
+    fn rest(&self) -> &[&'a str] {
+        &self.tokens.words()[self.next..]
+    }
     fn peek(&self) -> &'a str {
-        self.tokens.as_slice().first().copied().unwrap_or("")
+        self.rest().first().copied().unwrap_or("")
     }
     fn take(&mut self) -> Result<&'a str> {
-        self.tokens.next().ok_or_else(|| invalid("unexpected end of input"))
+        self.at = self.next;
+        let word = self.rest().first().copied();
+        let word = word.ok_or_else(|| invalid("unexpected end of input"))?;
+        self.next += 1;
+        Ok(word)
     }
     fn eat(&mut self, s: &str) -> bool {
-        self.peek() == s && self.tokens.next().is_some()
+        self.peek() == s && self.take().is_ok()
+    }
+    /// An error at the next word.
+    fn unexpected(&mut self, wanted: &str) -> Error {
+        self.at = self.next;
+        match self.peek() {
+            "" => invalid(format!("expected {wanted}, found the end of the input")),
+            word => invalid(format!("expected {wanted}, found '{word}'")),
+        }
     }
     fn expect(&mut self, s: &str) -> Result<()> {
         if !self.eat(s) {
-            return Err(invalid(format!("expected {s}, found '{}'", self.peek())));
+            return Err(self.unexpected(s));
         }
         Ok(())
     }
-    fn name(&mut self) -> Result<&'a str> {
-        let name = self.take()?;
-        if !valid_name(name) {
-            return Err(invalid(format!("expected identifier, found {name}")));
+    fn finish(&mut self) -> Result<()> {
+        if self.rest().is_empty() { Ok(()) } else { Err(self.unexpected("the end of the input")) }
+    }
+    fn name(&mut self) -> Result<Cow<'a, str>> {
+        if !is_name(self.peek()) {
+            return Err(self.unexpected("a name"));
         }
-        Ok(name)
+        spelling(self.take()?)
     }
 
     // Guard all recursive grammar edges, including chains without brackets
     // such as "not not ..." and "1 * 1 * ...". Tuple depth is independent.
     fn descend<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        if self.expression_depth >= 128 {
-            return Err(invalid("expression nesting exceeds 128 levels"));
-        }
+        Definitions::check_nesting(self.expression_depth + 1)?;
         self.expression_depth += 1;
         let result = parse(self);
         self.expression_depth -= 1;
         result
     }
 
-    /// Parse the pieces and return the declared parameters in name order.
-    fn body(
-        mut self,
-        mut piece: impl FnMut(&mut Self, Vec<Atom>) -> Result<()>,
-    ) -> Result<Vec<Name>> {
+    /// Parse the pieces between braces, and the parameters before them.
+    fn body(&mut self, mut piece: impl FnMut(&mut Self, Vec<Atom>) -> Result<()>) -> Result<()> {
+        self.header()?;
         self.expect("{")?;
-        if matches!(self.tokens.as_slice(), ["Sym", "=", ..]) {
+        if matches!(self.rest(), ["Sym", "=", ..]) {
             self.take()?;
             self.take()?;
             self.parameter_list()?;
@@ -191,16 +192,13 @@ impl<'a> Parser<'a> {
             self.locals.clear();
             self.in_guard = false;
             let atoms = self.assumptions.clone();
-            piece(&mut self, atoms)?;
+            piece(self, atoms)?;
             if !self.eat(";") {
                 break;
             }
         }
         self.expect("}")?;
-        if !self.peek().is_empty() {
-            return Err(invalid("trailing input"));
-        }
-        Ok(self.names)
+        self.finish()
     }
 
     fn has_guard(&mut self) -> bool {
@@ -208,51 +206,65 @@ impl<'a> Parser<'a> {
         self.eat(":") && !matches!(self.peek(), "}" | ";")
     }
 
-    /// Parse the pieces of a set or a relation. `head` reads what comes before the guard.
-    fn pieces<K: Key>(
-        self,
+    /// Parse a set or a relation. `head` reads what comes before the guard.
+    fn union<K: Key>(
+        tokens: Tokens<'a>,
         head: impl Fn(&mut Self, &mut Vec<Atom>) -> Result<K>,
-    ) -> Result<(BTreeMap<K, Formula>, Vec<Name>)> {
-        let mut pieces = BTreeMap::<K, Formula>::new();
-        let names = self.body(|p, mut atoms| {
-            let key = head(p, &mut atoms)?;
-            let guard = if p.has_guard() { p.guard()? } else { Formula::all([]) };
-            let piece = p.definitions.finish(&p.names, atoms, guard)?;
-            pieces.entry(key).or_default().append(piece);
-            Ok(())
-        })?;
-        Ok((pieces, names))
+    ) -> Result<Union<K>> {
+        Self::run(tokens, |p| {
+            let mut pieces = BTreeMap::<K, Formula>::new();
+            p.body(|p, mut atoms| {
+                let key = head(p, &mut atoms)?;
+                let guard = if p.has_guard() { p.guard()? } else { Formula::all([]) };
+                let piece = p.definitions.finish(&p.names, atoms, guard)?;
+                pieces.entry(key).or_default().append(piece);
+                Ok(())
+            })?;
+            Ok(Union(pieces, std::mem::take(&mut p.names)))
+        })
+    }
+
+    /// The alternatives of a guard. `all` joins the terms of one alternative.
+    fn alternatives<T>(
+        &mut self,
+        term: impl Fn(&mut Self) -> Result<T>,
+        all: impl Fn(Vec<T>) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut alternatives = Vec::new();
+        loop {
+            let mut terms = vec![term(self)?];
+            while self.eat("and") || self.eat("&&") || self.eat("&") {
+                terms.push(term(self)?);
+            }
+            alternatives.push(all(terms)?);
+            if !(self.eat("or") || self.eat("||")) {
+                return Ok(alternatives);
+            }
+        }
     }
 
     fn guard(&mut self) -> Result<Formula> {
         let mut result = Formula::default();
-        loop {
-            let mut clause = self.condition()?;
-            while self.eat("and") || self.eat("&&") || self.eat("&") {
-                clause = clause.conjoin(self.condition()?)?;
-            }
+        for clause in self.alternatives(Self::condition, Definitions::conjunction)? {
             result.append(clause);
-            if !(self.eat("or") || self.eat("||")) {
-                if self.eat("implies") {
-                    let mut complement = Formula::all([]).minus(&result)?;
-                    complement.append(self.descend(Self::guard)?);
-                    return Ok(complement);
-                }
-                return Ok(result);
-            }
         }
+        if self.eat("implies") {
+            let mut complement = Formula::all([]).minus(&result)?;
+            complement.append(self.descend(Self::guard)?);
+            return Ok(complement);
+        }
+        Ok(result)
     }
 
     // Arithmetic parentheses and Boolean groups share an opening token.
     fn group(&self) -> bool {
         let mut depth = 0;
-        for token in self.tokens.as_slice() {
-            match *token {
+        for word in self.rest() {
+            match *word {
                 "(" => depth += 1,
                 ")" if depth == 1 => break,
                 ")" => depth -= 1,
-                "<" | ">" | "=" | "<=" | ">=" | "==" | "!=" | "true" | "false" | "exists"
-                | "not" | "!" => return true,
+                word if conditional(word) => return true,
                 _ => (),
             }
         }
@@ -287,11 +299,11 @@ impl<'a> Parser<'a> {
         let start = self.definitions.len();
         loop {
             let name = self.name()?;
-            if self.parameters.contains(name) || self.locals.contains_key(name) {
-                return Err(invalid("duplicate existential"));
+            if self.parameters.contains(&name) || self.locals.contains_key(&name) {
+                return Err(invalid(format!("duplicate existential {name}")));
             }
             let value = self.definitions.fresh();
-            self.locals.insert(name, value.clone());
+            self.locals.insert(name.clone(), value.clone());
             bound.push(name);
             if self.eat("=") {
                 let equal = Atom::eq(value - self.expr()?);
@@ -315,22 +327,19 @@ impl<'a> Parser<'a> {
     }
 
     fn comparison(&mut self) -> Result<Formula> {
-        const OPERATORS: [&str; 11] =
-            ["<", "<=", ">", ">=", "=", "==", "!=", "<<", ">>", "<<=", ">>="];
-        let mut result = Formula::all([]);
-        let compared = self.chain(&OPERATORS, |left, op, right| {
-            let link = if op.starts_with("<<") || op.starts_with(">>") {
+        let mut links = Vec::new();
+        let compared = self.chain(&COMPARISONS, |left, op, right| {
+            links.push(if op.starts_with("<<") || op.starts_with(">>") {
                 list_order(left, op, right)?
             } else {
                 Formula::all(compare_lists(left, op, right)?)
-            };
-            result = std::mem::take(&mut result).conjoin(link)?;
+            });
             Ok(())
         })?;
         if !compared {
-            return Err(invalid("expected comparison in guard"));
+            return Err(self.unexpected("a comparison"));
         }
-        Ok(result)
+        Ok(Definitions::conjunction(links)?.ordered())
     }
 
     /// Visit each link of a chain such as `0 <= i, j < N`. False if there is no operator.
@@ -407,7 +416,7 @@ impl<'a> Parser<'a> {
         }
         let power = u32::try_from(self.integer()?).map_err(|_| invalid("invalid exponent"))?;
         if n.bits().saturating_mul(u64::from(power)) > 1_048_576 {
-            return Err(crate::Error::Limit(LimitReason::ConstantSize));
+            return Err(Error::Limit(LimitReason::ConstantSize));
         }
         Ok(n.pow(power))
     }
@@ -419,7 +428,7 @@ impl<'a> Parser<'a> {
         let mut x = if self.peek().starts_with(|c: char| c.is_ascii_digit()) {
             let n = self.number()?;
             let n = if negative { -n } else { n };
-            if self.eat("*") || valid_name(self.peek()) {
+            if self.eat("*") || is_name(self.peek()) {
                 self.descend(Self::factor)? * n
             } else {
                 Affine::constant(n)
@@ -486,21 +495,22 @@ impl<'a> Parser<'a> {
             }
             op @ ("floor" | "ceil" | "floord" | "ceild" | "[") => self.descend(|p| p.rounded(op)),
             op @ ("min" | "max") => self.descend(|p| p.minmax(op)),
-            token if valid_name(token) => {
-                if let Some(value) = self.locals.get(token) {
+            token if is_name(token) => {
+                let name = spelling(token)?;
+                if let Some(value) = self.locals.get(&name) {
                     return Ok(value.clone());
                 }
-                let value = if self.parameters.contains(token) {
-                    named(token)
+                let value = if self.parameters.contains(&name) {
+                    named(&name)
                 } else if self.in_guard {
-                    return Err(invalid(format!("unknown variable {token}")));
+                    return Err(invalid(format!("unknown variable {name}")));
                 } else {
                     self.definitions.fresh()
                 };
-                self.locals.insert(token, value.clone());
+                self.locals.insert(name, value.clone());
                 Ok(value)
             }
-            token => Err(invalid(format!("bad expression at {token}"))),
+            token => Err(invalid(format!("expected an expression, found '{token}'"))),
         }
     }
 }
@@ -543,121 +553,5 @@ fn compare(x: &Fraction, op: &str, y: &Fraction) -> Atom {
         ">=" => Atom::ge(a - b),
         "!=" => Atom::ne(a - b),
         _ => Atom::eq(a - b),
-    }
-}
-
-fn tuple_text(s: &Space, side: Side, name: impl Fn(Var) -> String) -> String {
-    let mut out = String::new();
-    s.write(&mut out, &mut |out, i| out.write_str(&name(side.var(i)))).unwrap();
-    out
-}
-
-fn header(pretty: bool, params: &[String]) -> (String, String) {
-    let longest = params.iter().map(|s| s.len() - s.trim_start_matches('_').len()).max();
-    let prefix = if pretty && !params.iter().any(|name| pretty::reserved(name)) {
-        String::new()
-    } else {
-        "_".repeat(longest.unwrap_or(0) + 1)
-    };
-    let out = if pretty && params.is_empty() {
-        "{ ".to_owned()
-    } else {
-        format!("[{}] -> {{ ", params.join(if pretty { ", " } else { "," }))
-    };
-    (prefix, out)
-}
-
-// Choose hygienic coordinate names even when a parameter resembles one.
-fn render<K: Key>(pretty: bool, pieces: &BTreeMap<K, Formula>, declared: &[Name]) -> String {
-    let params: Vec<_> = declared.iter().map(Name::to_string).collect();
-    let (prefix, mut out) = header(pretty, &params);
-    let mut separator = "";
-    let name = |x| {
-        if pretty { pretty::variable(x, &prefix) } else { variable_text(x, &prefix, "a") }
-    };
-    for (key, f) in pieces {
-        let (a, b) = key.sides();
-        let mut head = tuple_text(a, Side::Input, name);
-        if let Some(b) = b {
-            write!(head, " -> {}", tuple_text(b, Side::Output, name)).unwrap();
-        }
-        if f.clauses().is_empty() {
-            write!(out, "{separator}{head} : false").unwrap();
-            separator = "; ";
-        }
-        for row in f.clauses() {
-            out.push_str(separator);
-            separator = "; ";
-            out.push_str(&head);
-            if !row.is_empty() {
-                out.push_str(" : ");
-                if pretty {
-                    pretty::guard(&mut out, row, name);
-                } else {
-                    render_guard(&mut out, row, name);
-                }
-            } else if head.is_empty() {
-                out.push_str(": true");
-            }
-        }
-    }
-    out.push_str(" }");
-    out
-}
-
-/// ISL text. Parsing it gives an equal set or relation.
-impl<K: Key> std::fmt::Display for Union<K> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&render(f.alternate(), &self.0, &self.1))
-    }
-}
-
-fn render_guard(out: &mut String, row: &[Atom], name: impl Fn(Var) -> String + Copy) {
-    let locals = locals(row);
-    if !locals.is_empty() {
-        let names: Vec<_> = locals.iter().copied().map(name).collect();
-        write!(out, "exists ({} : ", names.join(",")).unwrap();
-    }
-    for (i, Atom(expr, test)) in row.iter().enumerate() {
-        if i != 0 {
-            out.push_str(" and ");
-        }
-        if let Test::Divisible(d, _) = test {
-            out.push('(');
-            render_affine(out, expr, name);
-            write!(out, ") mod {d}").unwrap();
-        } else {
-            render_affine(out, expr, name);
-        }
-        write!(out, " {} 0", operator(test)).unwrap();
-    }
-    if !locals.is_empty() {
-        out.push(')');
-    }
-}
-
-/// How the tested expression, or its residue, compares with zero.
-fn operator(test: &Test) -> &'static str {
-    match test {
-        Test::Nonnegative => ">=",
-        Test::Equal | Test::Divisible(_, true) => "=",
-        Test::Unequal | Test::Divisible(_, false) => "!=",
-    }
-}
-
-fn variable_text(x: Var, prefix: &str, axis: &str) -> String {
-    match x {
-        Var::Input(i) => format!("{prefix}{axis}{i}"),
-        Var::Output(i) => format!("{prefix}b{i}"),
-        Var::Local(i) => format!("{prefix}q{i}"),
-        Var::Temporary(i) => format!("{prefix}t{i}"),
-        Var::Parameter(name) => name.to_string(),
-    }
-}
-
-fn render_affine(out: &mut String, expr: &Affine, name: impl Fn(Var) -> String) {
-    write!(out, "{}", expr.intercept()).unwrap();
-    for (x, c) in expr.iter() {
-        write!(out, "{c:+}*{}", name(x)).unwrap();
     }
 }
