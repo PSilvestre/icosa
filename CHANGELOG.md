@@ -27,7 +27,7 @@ those of 0.22.2, and some have more permutable bands.
 
 ### Breaking changes: algebra and linear programs
 
-- `relabel` replaces `rename`. `basic_views` with `BasicView::into_piece`
+- `Relation::relabel` replaces `Relation::rename`. `basic_views` with `BasicView::into_piece`
   replaces `basic_spaces` and `snapshot`. `Relation::hull`
   returns the bounds of each axis and whether their box adds no pair.
 - `endpoints_covered`, `covered_image_disjoint`, `define_locals`,
