@@ -2,9 +2,9 @@
 use std::path::{Path, PathBuf};
 use std::{error::Error, fs, process::Command};
 
-/// Write `source` to `target/generated-{tag}.rs` and compile it next to that file.
+/// Write `source` to `generated-{tag}.rs` in Cargo's test directory and compile it next to that file.
 pub(crate) fn compile(tag: &str, source: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let path = Path::new("target").join(format!("generated-{tag}"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("generated-{tag}"));
     fs::write(path.with_extension("rs"), source)?;
     let built = Command::new("rustc")
         .arg("--edition=2024")

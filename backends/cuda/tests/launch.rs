@@ -114,8 +114,7 @@ int main() {{
         csv(after),
         simulate
     );
-    let temp = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
+    let temp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("icosa-cuda-{}", std::process::id()));
     std::fs::create_dir_all(&temp).unwrap();
     let compile = |compiler: std::ffi::OsString, ext: &str| {

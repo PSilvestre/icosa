@@ -30,7 +30,7 @@ fn shared(problem: &Problem) -> icosa::Result<Schedule> {
 }
 
 fn compile(schedule: &Schedule, split: Split, tag: &str) -> Result<PathBuf> {
-    let path = std::env::current_exe()?.parent().unwrap().join(format!("scan-{tag}"));
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scan-{tag}"));
     let c = icosa_c::emit(&schedule.lower(&Values::new(), split)?)?;
     fs::write(path.with_extension("c"), c + DRIVER)?;
     let build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
