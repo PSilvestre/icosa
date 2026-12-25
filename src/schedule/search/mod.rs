@@ -366,8 +366,8 @@ impl Problem {
         let mut search = Search { affine: false, ..Search::new(strategy.max_offset) };
         for &(kind, ref rule, cost) in &goals.objectives {
             let mut soft = vec![];
-            for distance in projections.ranges(&rule.search_pairs(), slope) {
-                let (a, b, pairs, bounds, delta) = distance?;
+            for distance in projections.ranges(&rule.search_pairs(), slope)? {
+                let (a, b, pairs, bounds, delta) = distance;
                 let Some(bounds) = bounds else { continue };
                 let (i, j) = (self.0.ids[&a.name()], self.0.ids[&b.name()]);
                 if kind == Kind::Before {

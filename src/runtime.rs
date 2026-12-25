@@ -16,7 +16,7 @@
 //! ```
 use crate::{Error, Int, LimitReason, Result, invalid};
 #[cfg(feature = "parallel")]
-use rayon::{iter::Either, prelude::*};
+use rayon::prelude::*;
 use std::{
     cell::{Cell, RefCell},
     sync::{
@@ -503,25 +503,26 @@ fn large(n: usize) -> bool {
     n >= 128 && rayon::current_num_threads() > 1
 }
 
+/// The result of every item, or the error of the first item that fails.
+///
+/// Under a request every item runs, also after a failure, and a stopped request
+/// decides the error. So neither the error nor the charge depends on the workers.
 pub(crate) fn map<T: Send, U: Send>(
     items: impl ExactSizeIterator<Item = T>,
-    f: impl Fn(T) -> U + Sync,
-) -> impl Iterator<Item = U> {
-    #[cfg(feature = "parallel")]
-    if large(items.len()) {
-        let jobs: Vec<_> = items.collect();
-        let active = current();
-        return Either::Left(
-            jobs.into_par_iter()
-                .map(|x| scope(active.clone(), || f(x)))
-                .collect::<Vec<_>>()
-                .into_iter(),
-        );
-    }
-    let serial = items.map(f);
-    #[cfg(feature = "parallel")]
-    let serial = Either::Right(serial);
-    serial
+    f: impl Fn(T) -> Result<U> + Sync,
+) -> Result<Vec<U>> {
+    let run = || -> Vec<Result<U>> {
+        #[cfg(feature = "parallel")]
+        if large(items.len()) {
+            let jobs: Vec<_> = items.collect();
+            let active = current();
+            return jobs.into_par_iter().map(|x| scope(active.clone(), || f(x))).collect();
+        }
+        items.map(f).collect()
+    };
+    let results = run();
+    check()?;
+    results.into_iter().collect()
 }
 
 pub(crate) fn first<T: Send, U: Send>(

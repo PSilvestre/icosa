@@ -273,7 +273,7 @@ fn distances(links: &[&Link], planes: &[Hyperplane]) -> Result<Vec<Option<Bounds
         let [a, b] = [e.a, e.b].map(|s| &planes[s].coefficients);
         seen.insert((Arc::as_ptr(&e.pairs), oriented(a, b).0))
     });
-    runtime::map(distinct.into_iter(), |e| e.distance(planes).map(drop)).collect::<Result<()>>()?;
+    runtime::map(distinct.into_iter(), |e| e.distance(planes).map(drop))?;
     links.iter().map(|e| e.distance(planes)).collect()
 }
 
@@ -333,13 +333,12 @@ fn restrict(links: &mut Vec<Link>, rows: &[Row]) -> Result<()> {
             link.pairs = link.pairs.derive(where_signs(&link.pairs, ties)?);
             Ok(())
         };
-        runtime::map(links.iter_mut(), tie).collect::<Result<()>>()?;
+        runtime::map(links.iter_mut(), tie)?;
     }
     let mut seen = HashSet::new();
     let mut distinct: Vec<&Pairs> = links.iter().map(|e| &*e.pairs).collect();
     distinct.retain(|pairs| seen.insert(std::ptr::from_ref(*pairs)));
-    runtime::map(distinct.into_iter(), |pairs| pairs.occupied().map(drop))
-        .collect::<Result<()>>()?;
+    runtime::map(distinct.into_iter(), |pairs| pairs.occupied().map(drop))?;
     links.retain(|e| e.pairs.occupied().expect("the pairs of every link are tested"));
     Ok(())
 }

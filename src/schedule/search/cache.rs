@@ -44,7 +44,7 @@ impl Projections<'_> {
         &mut self,
         pairs: &'a Relation,
         slope: &[i64],
-    ) -> impl Iterator<Item = Result<Distance<'a>>> {
+    ) -> Result<Vec<Distance<'a>>> {
         let count = pairs.pair_views().len();
         // With a cache, prove each distinct distance once, including identical links
         // within one parallel batch. Results are consumed in statement order.
@@ -58,19 +58,20 @@ impl Projections<'_> {
             });
             jobs.push((a, b, f, d, known));
         }
-        runtime::map(jobs.into_iter(), |(a, b, f, d, known)| {
-            let proved = (!known).then(|| f.image_bounds(&d));
-            (a, b, f, d, proved)
-        })
-        .map(move |(a, b, f, d, proved)| {
-            let Some(bounds) = proved.transpose()? else {
+        let proofs = runtime::map(jobs.into_iter(), |(a, b, f, d, known)| {
+            let proved = (!known).then(|| f.image_bounds(&d)).transpose()?;
+            Ok((a, b, f, d, proved))
+        })?;
+        let read = |(a, b, f, d, proved): (_, _, _, Affine, Option<Option<Bounds>>)| {
+            let Some(bounds) = proved else {
                 let bounds = self.next.get(f, &d).unwrap().clone();
-                return Ok((a, b, f, bounds, d));
+                return (a, b, f, bounds, d);
             };
             if self.previous.is_some() {
                 self.next.distances.entry(d.clone()).or_default().insert(f, bounds.clone());
             }
-            Ok((a, b, f, bounds, d))
-        })
+            (a, b, f, bounds, d)
+        };
+        Ok(proofs.into_iter().map(read).collect())
     }
 }

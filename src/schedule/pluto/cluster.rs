@@ -175,9 +175,9 @@ impl Solver<'_> {
             e.pairs = e.pairs.derive((**e.pairs).clone().project(vars)?.rename(shift));
             Ok(())
         };
-        let projected = runtime::map(links.iter_mut(), hidden).collect::<Result<()>>();
+        let projected = runtime::map(links.iter_mut(), hidden);
         let mut out = projected
-            .and_then(|()| self.split(&open, links, level))
+            .and_then(|_| self.split(&open, links, level))
             .inspect_err(|_| self.retry |= open != dims)?;
         for row in &mut out.rows {
             for (plane, axes) in row.iter_mut().zip(&fixed) {

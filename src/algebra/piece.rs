@@ -35,6 +35,5 @@ impl<K: Key> Union<K> {
             }
             Ok((key, pieces))
         })
-        .collect()
     }
 }

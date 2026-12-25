@@ -331,11 +331,10 @@ impl<K: Key> Union<K> {
         change: impl Fn(&K, &Formula) -> Option<Result<Formula>> + Sync,
     ) -> Result<Self> {
         Traversal::default().add(self.0.len())?;
-        let pieces =
-            runtime::map(self.0.iter(), |(k, f)| change(k, f).map(|r| r.map(|g| (k.clone(), g))))
-                .flatten()
-                .collect::<Result<_>>()?;
-        Ok(Self(pieces, aligned(&self.1, names)))
+        let pieces = runtime::map(self.0.iter(), |(k, f)| {
+            Ok(change(k, f).transpose()?.map(|g| (k.clone(), g)))
+        })?;
+        Ok(Self(pieces.into_iter().flatten().collect(), aligned(&self.1, names)))
     }
 
     /// Like [`Self::transform`], keeping every key and the declared parameters.
@@ -633,13 +632,12 @@ impl Set {
 
     /// One lexicographic minimum per nonempty tuple space at fixed parameters.
     pub fn lex_min(&self, params: &Values) -> Result<Vec<Point>> {
-        runtime::map(self.0.iter(), |(space, f)| {
+        let minima = runtime::map(self.0.iter(), |(space, f)| {
             let axes: Vec<_> = Side::Input.vars(space.arity()).collect();
             let coordinates = bind(f, params)?.lex_min(&axes)?;
             Ok(coordinates.map(|coordinates| Point { space: space.clone(), coordinates }))
-        })
-        .filter_map(Result::transpose)
-        .collect()
+        })?;
+        Ok(minima.into_iter().flatten().collect())
     }
 }
 
