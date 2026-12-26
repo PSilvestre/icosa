@@ -112,6 +112,38 @@ floors and parameters. Pieces can overlap where a set does or where their
 outputs agree. If a piece allows several outputs for one input, the call
 returns `Error::Unsupported`. Take `lex_min` first to select one.
 
+### Piecewise functions
+
+`Piecewise::try_from` checks that each input maps to at most one output.
+A missing value is allowed. To number tiles in blocks of four starting
+at a parameter `K`, add two functions on the same spaces.
+
+```rust
+use icosa::{Point, Relation, Values, algebra::Piecewise};
+
+fn main() -> icosa::Result<()> {
+    let tile = Piecewise::try_from("{ A[i] -> Tile[floor(i/4)] : i >= 0 }".parse::<Relation>()?)?;
+    let offset = Piecewise::try_from("[K] -> { A[i] -> Tile[K] }".parse::<Relation>()?)?;
+    let lookup = tile.add(&offset)?.prepare()?;
+    let params = Values::from([("K".into(), 3.into())]);
+    assert_eq!(lookup.evaluate(&Point::new("A", [9]), &params)?, Some(Point::new("Tile", [5])));
+    assert_eq!(lookup.evaluate(&Point::new("A", [-1]), &params)?, None);
+    Ok(())
+}
+```
+
+`add`, `sub`, `min` and `max` keep inputs where both functions have a value
+in the same output space. Addition and subtraction act coordinate by
+coordinate. Min and max select one whole tuple in lexicographic order.
+`scale` multiplies by an integer. Use `restrict` to filter inputs and
+`f.then(&g)` to compute `g(f(x))`.
+
+For one query, use `evaluate` directly. For many queries, `prepare` extracts
+the guards and expressions once per pair of spaces. If extraction is
+inconclusive, queries for that pair still use the exact relation. Use
+`graph()` on the original function to borrow its relation. See also the
+[Python example](../python/README.md#evaluate-a-piecewise-function).
+
 ## Queries on sets and relations
 
 In Rust, `a == b` compares the stored representation, including parameter

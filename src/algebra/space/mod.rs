@@ -2,9 +2,11 @@
 mod axes;
 mod coordinates;
 mod endpoints;
+mod evaluate;
 mod functions;
 mod image;
 mod points;
+mod pointwise;
 mod union;
 pub(super) mod view;
 pub(in crate::algebra) use axes::{
@@ -14,6 +16,7 @@ pub(crate) use axes::{
     Side, Sign, bind, bind_known, coordinates, lex_less, lex_not_after, rename, same_coordinates,
     swap, where_signs, witness,
 };
+pub use evaluate::PreparedPiecewise;
 pub use functions::Piecewise;
 pub(in crate::algebra) use functions::unique_in_space;
 pub(crate) use image::EndpointPair;

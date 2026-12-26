@@ -5,6 +5,7 @@ mod builder;
 mod diagnostics;
 mod inspection;
 mod notebook;
+mod piecewise;
 mod plot;
 mod quasi;
 mod request;
@@ -846,6 +847,7 @@ mod icosa {
             Exhausted, Limit, MemoryBudget, OrderWitness, Stalled, Unbounded, Violation,
         },
         inspection::ParametricVertex,
+        piecewise::{Piecewise, PreparedPiecewise},
         plot::{Figure, curve, plot, tradeoffs},
         quasi::{QuasiFold, QuasiPolynomial},
         request::{Context, Request},

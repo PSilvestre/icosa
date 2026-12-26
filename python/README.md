@@ -308,6 +308,28 @@ assert domain.simplify() == domain
 assert (domain.gist(context) & context) == (domain & context)
 ```
 
+## Evaluate a piecewise function
+
+A `Piecewise` checks that each input has at most one output. Here each block
+of four iterations gets a tile number. Add an offset and prepare the mapping
+once to query it with different parameter values.
+
+```python
+from icosa import Piecewise, Relation
+
+tile = Piecewise(Relation("{ A[i] -> Tile[floor(i/4)] : i >= 0 }"))
+offset = Piecewise(Relation("[K] -> { A[i] -> Tile[K] }"))
+lookup = (tile + offset).prepare()
+assert lookup.evaluate(("A", [9]), K=3) == ("Tile", [5])
+assert lookup.evaluate(("A", [-1]), K=3) is None
+```
+
+Use `+`, `-`, `min` and `max` on matching input and output spaces. The
+extrema compare whole tuples lexicographically. Multiply by an integer
+with `*`, filter inputs with `restrict`, and compose in execution order with
+`then`. The [exact relation](../docs/algebra.md#piecewise-functions) is
+available as `graph` before preparation.
+
 ## Compare many sets or relations
 
 ```python

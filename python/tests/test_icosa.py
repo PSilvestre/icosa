@@ -12,6 +12,7 @@ from icosa import (
     Goals,
     Limit,
     MemoryBudget,
+    Piecewise,
     Problem,
     RationalSet,
     Relation,
@@ -33,6 +34,26 @@ SOLVERS = {"shared": Solver.shared, "pluto": Solver.pluto, "feautrier": Solver.f
 
 
 class Api(unittest.TestCase):
+    def test_piecewise_evaluation(self):
+        f = Piecewise(Relation("[N] -> { A[i] -> B[floor(i/3)+N] }"))
+        g = Piecewise(Relation("{ A[i] -> B[-i] }"))
+        output = Piecewise(Relation("{ B[j] -> C[j+1] }"))
+        with self.assertRaises(ValueError):
+            Piecewise(Relation("{ A[i] -> B[j] : i <= j <= i+1 }"))
+        total = (f + g).min(f - g).restrict(Set("{ A[i] : i < 10 }")).then(output)
+        doubled = 2 * total
+        self.assertEqual(doubled.graph, (total * 2).graph)
+        fast = doubled.prepare()
+        for i in range(-10, 12):
+            p = ("A", [i])
+            value = i // 3 + (1 << 80)
+            expected = ("C", [2 * (value - abs(i) + 1)]) if i < 10 else None
+            self.assertEqual(doubled.evaluate(p, N=1 << 80), expected)
+            self.assertEqual(fast.evaluate(p, {"N": 1 << 80}), expected)
+        self.assertEqual(f.max(g).evaluate(("A", [-2]), N=0), ("B", [2]))
+        with self.assertRaises(TypeError):
+            fast.evaluate(("A", [0]), other=1)
+
     def test_partial_parameter_binding(self):
         size = 1 << 100
         domain = Set("[N,offset]->{A[i]:offset<=i<offset+N}")

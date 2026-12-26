@@ -1,10 +1,10 @@
 //! Single-valued and injective relations, and the extrema of each fiber.
-use super::{Pieces, Relation, Set, Side, bind, coordinates, endpoint, lex_less, pivot, rename};
-use crate::algebra::{Point, Space};
+use super::{Pieces, Relation, Set, Side, endpoint, lex_less, pivot, rename};
+use crate::algebra::Space;
 use crate::name::Var;
 use crate::runtime::Traversal;
 use crate::solver::{Atom, Formula, Test, definitions, locals, optional_proof};
-use crate::{Int, Result, Values, invalid};
+use crate::{Int, Result, invalid};
 use num_traits::{One, Signed};
 use std::collections::BTreeMap;
 
@@ -22,21 +22,6 @@ impl Piecewise {
     /// Consume the function and return its graph without cloning the relation.
     pub fn into_graph(self) -> Relation {
         self.0
-    }
-
-    pub fn evaluate(&self, input: &Point, params: &Values) -> Result<Option<Point>> {
-        if input.coordinates.len() != input.space.arity() {
-            return Err(invalid("point arity mismatch"));
-        }
-        let fixed = Formula::all(coordinates(input, Side::Input));
-        for ((a, b), f) in &self.0.0 {
-            if a == &input.space
-                && let Some(values) = bind(f, params)?.and(&fixed)?.sample()?
-            {
-                return Ok(Some(Point::from_values(b, Side::Output, &values)));
-            }
-        }
-        Ok(None)
     }
 }
 

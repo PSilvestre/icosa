@@ -2,6 +2,7 @@ mod comparison;
 mod counts;
 mod extrema;
 mod parity;
+mod piecewise;
 mod probes;
 mod reachability;
 #[path = "../support/mod.rs"]

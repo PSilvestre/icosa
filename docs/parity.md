@@ -16,7 +16,7 @@ Icosa is narrower in function arithmetic, hulls and loop generation options.
 | Represent all positive powers of a relation with a symbolic exponent | ✓ | ✓ |
 | Count points for fixed parameter values | ✓ | ✓ |
 | Return a [symbolic count](../tests/relations/counts.rs) as a function of the parameters | ✓ | ✗ |
-| Add, scale and combine piecewise affine functions | ✗ | ✓ |
+| Add, scale and compose [integer-valued piecewise affine functions](algebra.md#piecewise-functions) | ✓ | ✓ |
 | Compute convex, affine and simple hulls | Affine, integer and box hulls | ✓ |
 | Reorder nested tuples with curry, uncurry and zip | ✗ | ✓ |
 | Attach names and user data to tuple dimensions | ✗ | ✓ |

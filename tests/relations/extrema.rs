@@ -243,6 +243,7 @@ fn explicit_pieces_give_every_output_on_the_entire_domain() -> Result<()> {
         "{ [i] -> [x,y] : 0 <= x < 7 and 0 <= y < 5 and (x-y)%7 = 0 and (i-y)%5 = 0 }",
     ] {
         let f = text.parse::<Relation>()?.lex_min()?;
+        let prepared = f.prepare()?;
         for ((source, _), pieces) in f.graph().explicit_pieces()? {
             let grid = samples.iter().flat_map(|&a| samples.map(|b| [a, b]));
             for ([i, j], [a, b]) in grid.flat_map(|x| [[-7_i32, 6], [6, -7]].map(|p| (x, p))) {
@@ -252,7 +253,9 @@ fn explicit_pieces_give_every_output_on_the_entire_domain() -> Result<()> {
                 let input = [i, j].map(Int::from)[..source.arity()].to_vec();
                 let params = at([("A", a), ("B", b)]);
                 let point = Point { space: source.clone(), coordinates: input.clone() };
-                let expected = f.evaluate(&point, &params)?.map(|point| point.coordinates);
+                let answer = f.evaluate(&point, &params)?;
+                assert_eq!(prepared.evaluate(&point, &params)?, answer, "{text} at {input:?}");
+                let expected = answer.map(|point| point.coordinates);
                 let mut covered = false;
                 for piece in &pieces {
                     if let Some(value) = piece.evaluate(&input, &params)? {

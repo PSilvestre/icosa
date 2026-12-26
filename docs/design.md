@@ -68,7 +68,7 @@ Algebra and solving
 | `parser.rs`, `parser/` | ISL integer syntax and printing |
 | `algebra.rs`, `algebra/space/union.rs` | `Union`, `Set` and `Relation` with their set operations |
 | `algebra/space/coordinates.rs`, `algebra/space/endpoints.rs` | Selection and comparison of coordinates. Products, restriction, projection and composition of tuple spaces. |
-| `algebra/space/functions.rs`, `algebra/space/points.rs` | Partial functions, extrema and axis bounds. Samples and enumeration. |
+| `algebra/space/{functions,pointwise,evaluate,points}.rs` | Partial functions, arithmetic, prepared evaluation, extrema and axis bounds. Samples and enumeration. |
 | `algebra/space/view.rs` | Borrowed access to stored pieces inside the crate |
 | `algebra/space/image.rs` | Substitution of affine outputs in compositions and image tests |
 | `algebra/{shape,builder,interchange}.rs` | Tuple spaces, typed construction, import and export of constraints |

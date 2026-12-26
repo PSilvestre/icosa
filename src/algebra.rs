@@ -47,5 +47,5 @@ pub(crate) use space::{
     lex_less, lex_not_after, rename, same_coordinates, swap, where_signs, witness,
 };
 use space::{Pieces, lookup, ordered_params, outputs_from, parameter_values, scan, scan_allowance};
-pub use space::{Piecewise, Union};
+pub use space::{Piecewise, PreparedPiecewise, Union};
 pub(crate) use space::{Relation, Set};
