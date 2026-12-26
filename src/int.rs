@@ -42,6 +42,18 @@ impl Int {
     pub const ZERO: Int = Int(Repr::Small(0));
     pub const ONE: Int = Int(Repr::Small(1));
 
+    /// Accumulate an exact product without materialising a temporary integer on the inline path.
+    #[inline]
+    pub(crate) fn add_product(&mut self, a: &Self, b: &Self) {
+        if let (Repr::Small(x), Repr::Small(y), Repr::Small(z)) = (&mut self.0, &a.0, &b.0)
+            && let Some(sum) = y.checked_mul(*z).and_then(|p| x.checked_add(p))
+        {
+            *x = sum;
+            return;
+        }
+        *self += a * b;
+    }
+
     /// The number of bits of the magnitude. Zero has none.
     pub fn bits(&self) -> u64 {
         match &self.0 {

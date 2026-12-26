@@ -58,6 +58,19 @@ impl Matrix {
         }
         m
     }
+    fn into_transpose(mut self) -> Self {
+        if self.rows != self.cols {
+            return self.transpose();
+        }
+        let n = self.rows;
+        for i in 0..n {
+            for j in i + 1..n {
+                self.data.swap(i * n + j, j * n + i);
+            }
+        }
+        self
+    }
+
     /// Maximum magnitude width of an entry (excluding its sign).
     pub fn max_bits(&self) -> u64 {
         self.data.iter().map(Int::bits).max().unwrap_or(0)
@@ -68,12 +81,8 @@ impl Matrix {
             return Err(invalid("incompatible matrix sizes"));
         }
         let mut m = Self::zeros(self.rows, rhs.cols);
-        for i in 0..self.rows {
-            for k in 0..self.cols {
-                for (x, y) in m[i].iter_mut().zip(&rhs[k]) {
-                    *x += &self[i][k] * y;
-                }
-            }
+        for (i, weights) in self.rows().enumerate() {
+            rhs.accumulate(&mut m[i], weights);
         }
         Ok(m)
     }
@@ -159,12 +168,19 @@ impl Matrix {
 
     /// `origin + selfᵀ·weights`. A row without a weight has weight zero.
     pub(crate) fn combine(&self, mut origin: Vec<Int>, weights: &[Int]) -> Vec<Int> {
+        self.accumulate(&mut origin, weights);
+        origin
+    }
+
+    fn accumulate(&self, output: &mut [Int], weights: &[Int]) {
         for (weight, row) in weights.iter().zip(self.rows()) {
-            for (x, a) in origin.iter_mut().zip(row) {
-                *x += weight * a;
+            if weight.is_zero() {
+                continue;
+            }
+            for (x, a) in output.iter_mut().zip(row) {
+                x.add_product(weight, a);
             }
         }
-        origin
     }
 
     /// Insert a zero column before column `j`.
@@ -213,7 +229,7 @@ impl Matrix {
         let [row, other] = rows.expect("two different rows");
         let mut words = 0;
         for (x, y) in row.iter_mut().zip(&*other).filter(|(_, y)| !y.is_zero()) {
-            *x += y * q;
+            x.add_product(q, y);
             words += x.bits() / 64;
         }
         self.cols.saturating_add(usize::try_from(words).unwrap_or(usize::MAX))
@@ -292,9 +308,9 @@ impl Matrix {
             loop {
                 d.clear(&mut u, i, i, &mut work)?;
                 if d[i][i + 1..].iter().any(|x| !x.is_zero()) {
-                    let mut t = d.transpose();
+                    let mut t = d.into_transpose();
                     t.clear(&mut vt, i, i, &mut work)?;
-                    d = t.transpose();
+                    d = t.into_transpose();
                     continue;
                 }
                 // A non-divisible entry forces a strictly smaller pivot.
@@ -305,7 +321,7 @@ impl Matrix {
                 u.add(i, k, &1.into());
             }
         }
-        Ok((d, u, vt.transpose()))
+        Ok((d, u, vt.into_transpose()))
     }
 
     // H = U A is triangular. Solve H B = det(H) U over the integers,
@@ -388,7 +404,7 @@ impl Matrix {
         let origin = u.combine(vec![Int::ZERO; self.cols], &fixed);
         u.data.drain(..h.rows * self.cols);
         u.rows -= h.rows;
-        Ok(Some((origin, u.transpose())))
+        Ok(Some((origin, u.into_transpose())))
     }
 }
 

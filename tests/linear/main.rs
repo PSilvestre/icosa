@@ -358,6 +358,22 @@ fn matrix_products_stay_exact_above_i64() -> Result<()> {
 }
 
 #[test]
+fn sparse_and_dense_products_preserve_wide_cancellation_and_empty_shapes() -> Result<()> {
+    let n = i64::MAX;
+    let left = Matrix::from([[n, 0, n, 1], [1, 2, 3, 4], [0, 0, 0, 0]]);
+    let right = Matrix::from([[n, 1], [0, -1], [-n, 1], [7, 0]]);
+    let product = left.multiply(&right)?;
+    assert_eq!(product[0], [7.into(), Int::from(n) * 2]);
+    assert_eq!(product[1], [Int::from(n) * -2 + 28, 2.into()]);
+    assert_eq!(product[2], v(&[0, 0]));
+    assert_eq!(Matrix::zeros(3, 0).multiply(&Matrix::zeros(0, 4))?, Matrix::zeros(3, 4));
+    let square = Matrix::from([[0, 7, 1], [3, 0, 2], [4, 5, 6]]);
+    let (d, l, r) = square.smith()?;
+    assert_eq!(l.multiply(&square)?.multiply(&r)?, d);
+    Ok(())
+}
+
+#[test]
 fn affine_images_project_lines_and_preserve_rational_endpoints() -> Result<()> {
     let strip = poly(&[[2, 0, -1], [-1, 0, 2], [-1, 0, 5], [4, 0, -2]])?;
     let minimal = strip.simplify()?;
