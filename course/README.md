@@ -64,7 +64,7 @@ notebook files so saved links keep working as the course grows.
 | [X · Code generation and execution](book/10-execution.md) | [23](23_rust.py), [76](76_scans.py), [24](24_c.py), [25](25_cuda.py), [26](26_layouts.py), [27](27_shards.py), [28](28_events.py), [29](29_footprints.py), [30](30_recomputation.py) |
 | [XI · Complete programs](book/11-programs.md) | [61](61_ranges.py), [62](62_streaming.py), [63](63_distributed.py) |
 
-To explore the Icosa 0.22 APIs, follow three questions.
+To explore the Icosa APIs, follow three questions.
 
 - Which points survive the model? Inspect [constraints](65_constraints.py),
   [affine hulls](66_affine.py), [vertices](67_vertices.py) and [strides](68_fibers.py).

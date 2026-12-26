@@ -3,10 +3,19 @@
 Icosa is experimental. A 0.x minor release can break the API. Work counts can
 change in any release, so measure tight limits again after an upgrade.
 
-## Unreleased
+## 0.23.0
 
 This release breaks the Rust and Python interfaces. Schedules can differ from
 those of 0.22.2, and some have more permutable bands.
+
+### Piecewise functions
+
+- Build a function from a single-valued relation in [Rust](docs/algebra.md#piecewise-functions)
+  or [Python](python/README.md#evaluate-a-piecewise-function). Add, subtract,
+  scale, restrict and compose functions. Min and max compare whole tuples
+  in lexicographic order.
+- Use `prepare` for repeated point queries. Icosa extracts explicit formulas
+  where it can and evaluates the remaining cases through the exact relation.
 
 ### Breaking changes: crate layout
 
@@ -170,6 +179,8 @@ In `icosa-replay`, `--schedule-map` replaces `--timestamps`, and
 
 ### Performance
 
+- Matrix products skip zero coefficients. Integer row operations accumulate
+  products with checked arithmetic and fall back to arbitrary precision.
 - Counting, maxima of counts and closures of several translations choose a
   cheap method on inputs that took seconds.
 - Reading short relations, repeated conditions in a `Builder`, ranking a clock

@@ -54,7 +54,7 @@ def _(Lesson):
     Follow one dependence from the first proposed order through the
     proof of legality to a parallel execution.
 
-    ## Three experiments with Icosa 0.22
+    ## Three experiments with Icosa
 
     - Follow [two alternating buffers](64_powers.py) for an exact number of steps.
     - Inspect a [fractional vertex](67_vertices.py), then find the [stride of one row](68_fibers.py).
