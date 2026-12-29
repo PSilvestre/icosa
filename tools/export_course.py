@@ -41,9 +41,8 @@ async def _():
 
 
 def main():
-    version = tomllib.loads(Path("python/pyproject.toml").read_text())["project"][
-        "version"
-    ]
+    manifest = tomllib.loads(Path("Cargo.toml").read_text())
+    version = manifest["workspace"]["package"]["version"]
     (wheel,) = (BUILD / "wheels").glob(f"icosa-{version}-cp314-*-*wasm32.whl")
     site = BUILD / "web"
     with TemporaryDirectory(dir=BUILD) as tmp:

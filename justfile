@@ -129,8 +129,8 @@ ci-native: (differential "--cases" "128") bench-check adapter-test
 # The CI job that needs uv, clang++ and Chrome.
 ci-python: python-test rnn rnn-preview cuda-compile (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering course-test
 
-# The CI job that builds the browser wheel.
-ci-web: course-wheel
+# The CI job that builds the browser wheel and exports the course.
+ci-web: course-web
 
 # Check links, headings and private paths in the documentation, then the links of the API reference.
 docs:
