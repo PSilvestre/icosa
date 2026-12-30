@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -150,8 +150,8 @@ def _(mo):
     ```
 
     Interchange decides which index changes fastest. Here it makes `i` change fastest. C
-    stores a matrix row by row, so this order is usually slower. In a program that is written
-    this way, interchange makes it faster.
+    stores a matrix row by row, so this order is usually slower. If a program already runs
+    `j` in the outer loop, an interchange makes it faster.
     """)
 
 
@@ -170,7 +170,7 @@ def _(mo):
     ## Fusion and fission
 
     **Fusion** puts two loops into one. Instances that use the same data then run closer
-    together, so the data is more often still in the cache. Here `S[i]` and the products of row `i` share the
+    together, so the data is more often still in the cache. Here `S[i]` and the products with the same `i` share the
     outer loop.
     """)
 
@@ -410,7 +410,9 @@ def _(addition, ic, matrix, show):
 def _(mo):
     mo.md(r"""
     The two outer loops run over the tiles, and the two inner loops over the points of one
-    tile. The arrows lead from each instance to the next one.
+    tile. The arrows lead from each instance to the next one. `map()` returns the schedule as
+    a relation. `before.then(before)` contains the pairs with another instance in between.
+    Without them, only neighbours in time are left.
     """)
 
 
@@ -619,6 +621,11 @@ def _(mo):
     automatically.
     *Scheduling a program* searches for a good schedule instead of building it by hand.
     """)
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(5)
 
 
 if __name__ == "__main__":

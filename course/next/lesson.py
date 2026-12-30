@@ -1,11 +1,27 @@
-"""Show code with its result and fold solutions."""
+"""Contents of the course, and the helpers that its notebooks share."""
 
 import ast
+import sys
 from html import escape
 
 import icosa as ic
 import marimo as mo
 from marimo._runtime.context import get_context
+
+CHAPTERS = [
+    ("sets", "Sets"),
+    ("relations", "Relations"),
+    ("programs", "Modelling a program"),
+    ("dependences", "Dependences"),
+    ("transformations", "Loop transformations"),
+    ("scheduling", "Scheduling a program"),
+    ("solvers", "Inside the scheduler"),
+    ("projection", "Projection and bounds"),
+    ("counting", "Functions and counting"),
+    ("memory", "Memory"),
+    ("footprints", "Footprints and communication"),
+    ("code", "Code generation"),
+]
 
 _NOTHING = object()
 
@@ -51,3 +67,24 @@ def show(value=_NOTHING):
 def solution(value, why):
     """Fold the code, the value and the reasoning of an exercise."""
     return mo.accordion({"Solution": mo.vstack([_cell(value), mo.md(why)], gap=0)})
+
+
+def filename(number):
+    """Return the name of a notebook without its suffix. The first one has number 1."""
+    return f"{number:02}_{CHAPTERS[number - 1][0]}"
+
+
+def navigation(number):
+    """Link the previous and the next notebook."""
+    pattern = "./{}.html" if sys.platform == "emscripten" else "?file={}.py"
+
+    def link(target, text):
+        if not 1 <= target <= len(CHAPTERS):
+            return "<span></span>"
+        href = pattern.format(filename(target))
+        return f'<a href="{href}" target="_self">{text.format(CHAPTERS[target - 1][1])}</a>'
+
+    return mo.Html(
+        '<nav style="display:flex;justify-content:space-between">'
+        f"{link(number - 1, '← {}')}{link(number + 1, '{} →')}</nav>"
+    )

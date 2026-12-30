@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -129,7 +129,7 @@ def _(mo):
 
     | | Computed values of `M` | Consequence |
     |:--|:--|:--|
-    | Store all values | 9 | `M` runs completely before `Y`, and all 9 values need memory |
+    | Compute each value once | 9 | Tiles that share a value depend on each other, or `M` runs completely before `Y` and all 9 values need memory |
     | Recompute per tile | 9 to 16 | Tiles are independent, and each one stores only its footprint |
 
     **Exercise.** `Y[i]` now reads three values: `M[i]`, `M[i+1]` and `M[i+2]`. How many values
@@ -173,14 +173,14 @@ def _(mo):
     ## Data on several devices
 
     Now each device holds a part of an array `x` and computes the results for its part. The
-    result `Y[i]` needs `x[i-1]`, `x[i]` and `x[i+1]`.
+    result `F[i]` needs `x[i-1]`, `x[i]` and `x[i+1]`.
     """)
 
 
 @app.cell
 def _(ic, show):
-    stencil = ic.Relation("{ Y[i] -> x[j] : i - 1 <= j <= i + 1 and 0 <= i,j < 8 }")
-    computes = ic.Relation("{ Device[floor(i/4)] -> Y[i] : 0 <= i < 8 }")
+    stencil = ic.Relation("{ F[i] -> x[j] : i - 1 <= j <= i + 1 and 0 <= i,j < 8 }")
+    computes = ic.Relation("{ Device[floor(i/4)] -> F[i] : 0 <= i < 8 }")
     owns = ic.Relation("{ Device[floor(i/4)] -> x[i] : 0 <= i < 8 }")
     missing = computes.then(stencil) - owns
     show(missing.pairs())
@@ -193,8 +193,8 @@ def _(mo):
     `computes.then(stencil)` contains everything a device needs. Without the elements that it
     owns, the missing ones are left. Device 0 needs `x[4]`, and device 1 needs `x[3]`.
 
-    `missing.then(owns.T)` relates each device to the owner of its missing elements. These are
-    the messages that must be sent.
+    `missing.then(owns.T)` relates each device to the owner of its missing elements. Each
+    pair stands for a message from the second device to the first.
     """)
 
 
@@ -206,14 +206,14 @@ def _(missing, owns, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** `Y[i]` now needs all elements from `x[i-2]` to `x[i+2]`. Which elements are
+    **Exercise.** `F[i]` now needs all elements from `x[i-2]` to `x[i+2]`. Which elements are
     missing on each device?
     """)
 
 
 @app.cell(hide_code=True)
 def _(computes, ic, owns, solution):
-    wide = ic.Relation("{ Y[i] -> x[j] : i - 2 <= j <= i + 2 and 0 <= i,j < 8 }")
+    wide = ic.Relation("{ F[i] -> x[j] : i - 2 <= j <= i + 2 and 0 <= i,j < 8 }")
     solution(
         (computes.then(wide) - owns).pairs(),
         "Two elements per device. The width of the exchanged border is the reach of the stencil.",
@@ -313,6 +313,11 @@ def _(mo):
     Tiles of size 5 compute as many values as tiles of size 4 but store more, so we never use
     them. Which of the other sizes is best depends on how expensive memory is.
     """)
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(11)
 
 
 if __name__ == "__main__":

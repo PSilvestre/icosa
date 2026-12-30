@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -68,7 +68,8 @@ def _(ic, show):
 def _(mo):
     mo.md(r"""
     The inverse computes `u = 4*i + j`. Going there and back returns every point to itself:
-    `blocks.then(blocks.T)` contains only pairs of equal points.
+    `blocks.then(blocks.T)` contains only pairs of equal points. `identity()` of a set contains
+    exactly these pairs.
 
     **Exercise.** A program stores the element `(i,j)` of a 4 × 5 matrix at the position
     `4*i + j`. Is this correct?
@@ -135,8 +136,9 @@ def _(mo):
     mo.md(r"""
     ## Counting points
 
-    `cardinality` returns the number of points as a function of the parameters. The function
-    is a polynomial, possibly with several cases.
+    `cardinality` returns the number of points as a function of the parameters. It tells how
+    many instances a loop runs or how many elements an array needs. The function is a
+    polynomial, possibly with several cases.
     """)
 
 
@@ -263,7 +265,10 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    This works only if the count is linear in the parameters. For the triangle, the answer
+    The result is a condition on `N`: from `N = 6` on, the loop runs more than 10 instances.
+    The empty brackets show that the set has no coordinates.
+
+    This works only if the count is linear in the parameters, possibly with rounding. For the triangle, the answer
     would need a square root, and `above` raises `NotImplementedError`.
 
     **Exercise.** Two programs compute the same result. One runs `3N` instances. The other one
@@ -278,6 +283,11 @@ def _(ic, size, solution):
         next(n for n in range(1, 20) if straight(N=n) < size(N=n)),
         "From `N = 6` on. Both run 15 instances for `N = 5`, because `3*5 = 5*6/2`.",
     )
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(9)
 
 
 if __name__ == "__main__":

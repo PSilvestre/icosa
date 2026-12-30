@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -203,14 +203,16 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(ic, solution):
     line = ic.Set("{ A[i] : 0 <= i < 6 and i != 2 }")
-    step = ic.Relation("{ A[i] -> A[i+1] }")
-    inside = step.restrict(line, line)
+    successor = ic.Relation("{ A[i] -> A[i+1] }")
+    inside = successor.restrict(line, line)
     solution(
-        (inside.then(inside).pairs(), step.then(step).restrict(line, line).pairs()),
-        "The path from 1 to 3 goes through 2. If every step must stay in `line`, this path is "
+        (
+            inside.then(inside).pairs(),
+            successor.then(successor).restrict(line, line).pairs(),
+        ),
+        "The path from 1 to 3 goes through 2. If every successor must stay in `line`, this path is "
         "not possible. If only the ends must lie in `line`, it is.",
     )
-    return (step,)
 
 
 @app.cell(hide_code=True)
@@ -286,7 +288,8 @@ def _(mo):
 
 
 @app.cell
-def _(show, step):
+def _(ic, show):
+    step = ic.Relation("{ A[i] -> A[i+1] }")
     closure = step.closure()
     show(closure.relation)
     return (closure,)
@@ -329,6 +332,11 @@ def _(ic, solution):
         (by_two.is_exact, wanted <= by_two.relation),
         "No. Every step keeps `i` even or odd. The closure is exact, so the missing pair is a proof.",
     )
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(2)
 
 
 if __name__ == "__main__":

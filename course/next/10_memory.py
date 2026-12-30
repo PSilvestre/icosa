@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -89,7 +89,7 @@ def _(mo):
     `U[0]` must read `t[0]` before `W[2]` overwrites it.
 
     - **Expansion** gives every value its own location. It removes the anti and output
-      dependences between iterations, so more orders are legal.
+      dependences between iterations, so more orders can be legal.
     - **Contraction** lets several values share a location. It saves memory, but it adds anti
       and output dependences.
 
@@ -99,7 +99,8 @@ def _(mo):
     The largest number of values that are live at the same time determines how much memory a
     schedule needs.
 
-    `memory` computes this for a schedule of a fixed size. For each statement we give the size
+    `memory` computes this for a schedule of a fixed size. `instantiate` computes
+    the steps of the schedule. For each statement we give the size
     of its value in bytes and the rules that contain its readers.
     """)
 
@@ -149,7 +150,7 @@ def _(mo):
     the element is not needed any more.
 
     ```c
-    U:  send(Z[k]);      // 0 <= k <= 6
+    E:  send(Z[k]);      // 0 <= k <= 6
     ```
 
     We compare two schedules. The first one sends everything at the end. The second one runs
@@ -160,17 +161,17 @@ def _(mo):
 @app.cell
 def _(ic, peak, show):
     product = ic.Set(
-        "{ S[i] : 0 <= i <= 6; T[i,j] : 0 <= i,j <= 3; U[k] : 0 <= k <= 6 }"
+        "{ S[i] : 0 <= i <= 6; T[i,j] : 0 <= i,j <= 3; E[k] : 0 <= k <= 6 }"
     )
     at_the_end = ic.Relation(
-        "{ S[i] -> [0,i,0]; T[i,j] -> [1,i,j]; U[k] -> [2,k,0] }"
+        "{ S[i] -> [0,i,0]; T[i,j] -> [1,i,j]; E[k] -> [2,k,0] }"
     ).restrict(product)
     by_diagonal = ic.Relation(
-        "{ S[i] -> [i,0,0]; T[i,j] -> [i+j,1,i]; U[k] -> [k,2,0] }"
+        "{ S[i] -> [i,0,0]; T[i,j] -> [i+j,1,i]; E[k] -> [k,2,0] }"
     ).restrict(product)
     facts = ic.Accesses(
         must_writes=ic.Relation("{ S[i] -> Z[i]; T[i,j] -> Z[i+j] }").restrict(product),
-        reads=ic.Relation("{ T[i,j] -> Z[i+j]; U[k] -> Z[k] }").restrict(product),
+        reads=ic.Relation("{ T[i,j] -> Z[i+j]; E[k] -> Z[k] }").restrict(product),
     ).analyze(product, ic.Times(at_the_end))
     sums = ic.Problem(product, [ic.Rule.before("flow", facts.raw)])
     sizes = {"S": (8, ["flow"]), "T": (8, ["flow"])}
@@ -200,7 +201,7 @@ def _(mo):
     It finds an order that is as good as the diagonals. The search does not try all orders. If
     its result is too large, a better order may still exist.
 
-    **Exercise.** In another schedule, all `S` run at the beginning. After that, `T` and `U` run
+    **Exercise.** In another schedule, all `S` run at the beginning. After that, `T` and `E` run
     by diagonals as before. How many bytes does it need?
     """)
 
@@ -208,12 +209,13 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(ic, peak, product, sizes, solution, sums):
     zeros_first = ic.Relation(
-        "{ S[i] -> [0,i,0]; T[i,j] -> [1+i+j,0,i]; U[k] -> [1+k,1,0] }"
+        "{ S[i] -> [0,i,0]; T[i,j] -> [1+i+j,0,i]; E[k] -> [1+k,1,0] }"
     ).restrict(product)
     solution(
         peak(sums, zeros_first, sizes),
         "64, as many as the first schedule. The seven zeros are values too, and all of them are "
-        "live before the first diagonal starts.",
+        "live before the first diagonal starts. The first product then computes a new value while "
+        "its old value is still live, which makes 8 values.",
     )
 
 
@@ -272,7 +274,6 @@ def _(ic, ring, solution):
         [ring(size, three_points).status for size in (1, 2, 3)],
         "3. With 2 locations, `W[2]` overwrites the value of `W[0]`, which `R[2]` still needs.",
     )
-    return (three_points,)
 
 
 @app.cell(hide_code=True)
@@ -283,8 +284,8 @@ def _(mo):
     An instance can store its result in the location of a value that it reads, if no other
     instance needs this value later. In `x = f(x)` one location is enough.
 
-    Icosa rejects this by default, because it assumes that an instance needs both locations at
-    the same time. `in_place` names the reads that are finished before the write starts.
+    `check_reuse` rejects this by default. Unlike `Accesses`, it does not assume that an instance
+    reads before it writes. `in_place` names the reads that are finished before the write starts.
     """)
 
 
@@ -301,6 +302,7 @@ def _(ic, show, values):
             ).status,
         )
     )
+    return one_cell, updates
 
 
 @app.cell(hide_code=True)
@@ -309,20 +311,25 @@ def _(mo):
     Icosa cannot see whether the code of a statement really finishes its read first. You are
     responsible for this information.
 
-    **Exercise.** Which instance reads the value of `W[i]` last, if `R` reads three points?
-    Use `lex_max`. After this instance the location is free.
+    **Exercise.** `R[i]` now runs after `W[i]` and also reads the old value `W[i-1]`. Is one
+    location still enough?
     """)
 
 
 @app.cell(hide_code=True)
-def _(order, solution, three_points):
-    reading_order = order.restrict(three_points.domain())
-    last_time = three_points.T.then(reading_order).lex_max()
+def _(ic, one_cell, order, solution, updates, values):
+    old_value = ic.Relation("{ R[i] -> W[i-1] : 1 <= i < 8 }")
+    shared_cell = ic.Reuse(values, one_cell, updates | old_value, in_place=updates)
     solution(
-        last_time.then(reading_order.T).simplify(),
-        "`R[i+2]`, or `R[7]` for the last values. `W[i+3]` runs later, so it can use the "
-        "location of `W[i]`. This is the modulus 3.",
+        ic.Times(order).check_reuse(shared_cell).status,
+        "No. `W[i]` overwrites the old value before `R[i]` reads it. `in_place` helps only the "
+        "instance that writes.",
     )
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(10)
 
 
 if __name__ == "__main__":

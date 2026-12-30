@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -68,8 +68,8 @@ def _(problem, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The first loop runs `S` and the row `i = 0` of `T` together. The second one runs the
-    other rows. `j` runs backwards everywhere. This is the reversal from *Loop
+    The first loop runs `S` together with the products with `i = 0`. The second one runs the
+    other products. `j` runs backwards everywhere. This is the reversal from *Loop
     transformations*, which allows tiling:
     """)
 
@@ -105,7 +105,8 @@ def _(mo):
     `WAR` and `WAW`. `Rule.near` is a goal: the solver tries to keep the time between the two
     instances of each pair short.
 
-    We ask for a short time between writing and reading `Z`.
+    We ask for a short time between writing and reading `Z`. The value is then more likely to
+    be in the cache when it is read.
     """)
 
 
@@ -167,7 +168,8 @@ def _(mo):
     mo.md(r"""
     A **tier** is a group of goals with the same priority. The solver looks at the second
     tier only to decide between schedules that are equally good for the first. The numbers
-    are weights. They compare goals within one tier.
+    are weights. They compare goals within one tier. `ic.Solver.pluto(...)` is the default
+    solver with options. *Inside the scheduler* explains how it works.
     """)
 
 
@@ -207,7 +209,8 @@ def _(mo):
     ## Fusion
 
     A solver also decides which statements share a loop. `fusion="joint"` keeps them
-    together. `"separate"` gives each statement its own loop. With `"auto"`, the default,
+    together. `"separate"` gives each statement its own loop, unless statements depend on each
+    other in both directions. With `"auto"`, the default,
     Icosa decides.
     """)
 
@@ -258,7 +261,7 @@ def _(mo):
     For a problem of a fixed size, `wavefronts` computes the earliest step in which each
     instance can run. All instances of one step can run at the same time.
 
-    This grid needs its left and its lower neighbour.
+    Every instance of this grid needs its left and its lower neighbour.
     """)
 
 
@@ -369,7 +372,7 @@ def _(cycle, ic, solution):
 def _(mo):
     mo.md(r"""
     Some cycles exist only for certain sizes. `analyze_cycle` searches all values of the
-    parameters.
+    parameters. If the search becomes too expensive, its `kind` is `"inconclusive"`.
     """)
 
 
@@ -395,9 +398,10 @@ def _(mo):
 
     ## When a solver finds nothing
 
-    A solver can fail although a schedule exists. The solver `"shared"` uses the same formula
-    for all statements and tries only a few coefficients. By default these are not negative,
-    so it cannot reverse a loop.
+    A solver can fail although a schedule exists, because it searches only a certain
+    **family** of schedules. The solver `"shared"` uses the same formula for all statements,
+    plus an offset for each. By default this formula is the first loop variable, so it cannot
+    reverse a loop.
     """)
 
 
@@ -446,6 +450,11 @@ def _(mo):
     *Inside the scheduler* explains how the solvers `"pluto"` and `"feautrier"` find their
     schedules.
     """)
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(6)
 
 
 if __name__ == "__main__":

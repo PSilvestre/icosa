@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -48,12 +48,12 @@ def _(mo):
     R:      x[i][j] = g(s, i, j);
     ```
 
-    Let `W` run at time 0 and `R[i,j]` at time `6 + a*i + b*j`. The scheduler looks for `a`
-    and `b`. The **delay** of a dependence is the time of the reader minus the time of the
-    writer. It must not be negative. A delay of zero is allowed, because a later row can still
-    order the two instances.
+    Let `W` run at time 0 and `R[i,j]` at time `6 + a*i + b*j`. We fix the constant to 6, the
+    largest value of `i`, so that only `a` and `b` are unknown. The distance of a dependence is
+    the time of the reader minus the time of the writer. It must not be negative. A distance
+    of zero is allowed, because a later row can still order the two instances.
 
-    `too_early` returns all reads with a negative delay.
+    `too_early` returns all reads with a negative distance.
     """)
 
 
@@ -62,8 +62,8 @@ def _(ic, show):
     readers = ic.Set("{ R[i,j] : 0 <= j <= i <= 6 }")
 
     def too_early(a, b):
-        delay = ic.Relation(f"{{ R[i,j] -> D[6 + {a}i + {b}j] }}").restrict(readers)
-        return delay.preimage(ic.Set("{ D[t] : t < 0 }"))
+        distance = ic.Relation(f"{{ R[i,j] -> D[6 + {a}i + {b}j] }}").restrict(readers)
+        return distance.preimage(ic.Set("{ D[t] : t < 0 }"))
 
     show(too_early(0, -2).points())
     return (too_early,)
@@ -84,16 +84,17 @@ def _(mo):
 
     $$6 - i \ge 0 \qquad i - j \ge 0 \qquad j \ge 0$$
 
-    Suppose we can write the delay as a sum of them, with three **multipliers** that are not
+    Suppose we can write the distance as a sum of them, with three **multipliers** that are not
     negative:
 
     $$6 + a\,i + b\,j = u\,(6 - i) + v\,(i - j) + w\,j \qquad u, v, w \ge 0$$
 
-    Then no term on the right is negative in the domain, so the delay is not negative either.
+    Then no term on the right is negative in the domain, so the distance is not negative either.
 
     **Farkas' lemma** says that this always works: an affine expression is non-negative on a
     non-empty polyhedron if and only if it is such a sum, plus a constant that is not
-    negative. Our sum already contains a constant, because $6 - i$ has one.
+    negative. We can leave out this constant here, because the three inequalities add up
+    to one: $(6 - i) + (i - j) + j = 6$.
 
     Both sides must have the same constant and the same coefficients:
 
@@ -103,7 +104,7 @@ def _(mo):
     | $i$ | $a = v - u$ | $v = 1 + a$ |
     | $j$ | $b = w - v$ | $w = 1 + a + b$ |
 
-    So `a` and `b` are allowed exactly if `1 + a` and `1 + a + b` are not negative. Two
+    So `a` and `b` are allowed if and only if `1 + a` and `1 + a + b` are not negative. Two
     conditions replace 28. We compare both answers for 49 rows.
     """)
 
@@ -133,11 +134,14 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    Each point is a row that is allowed, for `a` and `b` up to 3. The row `a = 0`, `b = -2` from
+    above is missing.
+
     The conditions do not depend on the size of the loop. If `i` runs up to `N` and `R` starts
     at time `N`, the same multipliers prove that no read is too early, for every `N`.
 
-    Farkas' lemma talks about all rational points. A row can be right for all integer points
-    and still have a negative delay at a fraction. Icosa then checks the row on the integer
+    Farkas' lemma holds for all rational points, not only for integers. A row can be right for all integer points
+    and still have a negative distance at a fraction. Icosa then checks the row on the integer
     points.
 
     **Exercise.** Find the multipliers of the row `a = 2`, `b = -3`. Is the row allowed?
@@ -148,7 +152,7 @@ def _(mo):
 def _(multipliers, solution, too_early):
     solution(
         (multipliers(2, -3), too_early(2, -3).is_empty()),
-        "Yes. The multipliers are 1, 3 and 0, and none is negative. The delay is "
+        "Yes. The multipliers are 1, 3 and 0, and none is negative. The distance is "
         "`(6 - i) + 3*(i - j)`.",
     )
 
@@ -166,7 +170,7 @@ def _(ic, multipliers, solution, too_early):
     solution(
         [multipliers(-2, 3), ic.Set("{ R[6,0] }") <= too_early(-2, 3)],
         "`R[6,0]`. The multiplier `v` is -1. At this corner `6 - i` and `j` are 0, so only "
-        "the term with `v` is left. The delay is -6.",
+        "the term with `v` is left. The distance is -6.",
     )
 
 
@@ -214,12 +218,13 @@ def _(mo):
     The algorithm **Pluto** looks for loops that can be tiled. It works as follows:
 
     1. No remaining dependence may have a negative distance in the new row.
-    2. The new row must differ from a combination of the rows before it.
+    2. The new row must not be a combination of the rows before it, such as their sum.
     3. Among these rows, take one with a small distance between the pairs that are named with
        `near`. If several are equal, take small coefficients.
 
-    Every row meets the first condition for the same dependences, so the rows form a
-    permutable band.
+    Rows that meet the first condition for the same dependences form a permutable band. If no
+    further row exists, Pluto starts a new band. It then looks only at the dependences that no
+    row has carried yet.
     """)
 
 
@@ -260,7 +265,7 @@ def _(mo):
     ## Feautrier
 
     The algorithm of **Feautrier** looks for a row that carries as many dependences as
-    possible. Dependences that are carried need no attention in the following rows. It
+    possible. The following rows can ignore the dependences that are already carried. It
     stops when no dependence is left.
     """)
 
@@ -347,7 +352,8 @@ def _(ic, levels, show):
 def _(mo):
     mo.md(r"""
     Pluto finds the diagonals `i + j`. All dependences stay within a diagonal, so the outer
-    loop is parallel. Feautrier runs all `S` first and then one row of `T` after the other. Its
+    loop is parallel. Feautrier runs all `S` first and then the products for one `i` after the
+    other. Its
     outer loop is serial, and `j` is parallel.
 
     **Exercise.** Check the last sentence. Print the loops of Feautrier's schedule.
@@ -358,9 +364,14 @@ def _(mo):
 def _(product, solution):
     solution(
         product.solve("feautrier").loops(),
-        "Time 0 contains all `S[i]`. Time `i + 1` contains the products of row `i`, which add to "
+        "Time 0 contains all `S[i]`. Time `i + 1` contains the products with this `i`, which add to "
         "four different elements of `Z`.",
     )
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(7)
 
 
 if __name__ == "__main__":

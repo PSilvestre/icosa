@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -149,8 +149,8 @@ def _(show, together):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The default splits the loop where the running statements change. The loops are fast,
-    because they contain no tests. `split="whole"` keeps one loop with a **guard**. The code is
+    The default splits the loop where the range of a statement starts or ends. Here the loops
+    then contain no tests, which makes them fast. `split="whole"` keeps one loop with a **guard**. The code is
     shorter, but it tests the condition in every iteration.
 
     `known` gives the values of parameters. The generated code then works only for these
@@ -203,6 +203,10 @@ def _(mo):
     | `if` | `guards` and a `body` |
     | `call` | The `name` of a statement. Its coordinates are the variables `x0`, `x1`, ... |
 
+    Each range of a `scan` has five parts: its lower bounds, its upper bounds, the offset of its
+    step, the step, and its guards. The loop starts at the largest lower bound and ends at the
+    smallest upper bound. The offset matters only if the step is larger than 1.
+
     Bounds and values are affine expressions with a divisor: `((c, ((v, k), ...)), d)` means
     `(c + k*v + ...) / d`. Lower bounds are rounded up, and upper bounds are rounded down.
 
@@ -246,9 +250,63 @@ def _(ic, scheduled, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    The instances come in the order of `j` first and `i` second, as the schedule says.
+
     A generator for another language has the same structure. It prints a line for each node
     instead of running it.
 
+    ## Checking hand-written code
+
+    Sets and relations can also check code that Icosa did not generate. A GPU starts threads
+    in blocks of equal size. With 4 threads per block, 10 elements need 3 blocks. Thread `t` of block `b` computes element
+    `4*b + t`:
+
+    ```c
+    int i = 4 * block + thread;
+    if (i < 10) y[i] = 2 * x[i];
+    ```
+    """)
+
+
+@app.cell
+def _(ic, show):
+    threads = ic.Set("{ Thread[b,t] : 0 <= b < 3 and 0 <= t < 4 }")
+    elements = ic.Relation("{ Thread[b,t] -> y[4b+t] : 4b + t < 10 }").restrict(threads)
+    all_elements = ic.Set("{ y[i] : 0 <= i < 10 }")
+    idle = (threads - elements.domain()).points()
+    show((elements.is_injective(), elements.range() == all_elements, idle))
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The relation is injective, so no two threads write the same element. Its range contains
+    every element. Two threads are idle.
+
+    **Exercise.** The same method can check a memory layout. A memory has four banks, and each
+    bank delivers one element per step. The address `a` is in bank `a % 4`. A 4 × 4 matrix
+    stores `A[i,j]` at `width*i + j`. How
+    many banks contain the first column if `width` is 4, 5 or 6?
+    """)
+
+
+@app.cell(hide_code=True)
+def _(ic, solution):
+    def banks(width):
+        first_column = ic.Relation(f"{{ A[i] -> Bank[({width}i) % 4] : 0 <= i < 4 }}")
+        return first_column.range().count()
+
+    solution(
+        {width: banks(width) for width in (4, 5, 6)},
+        "With width 4 the whole column is in one bank, and reading it takes four steps. One "
+        "unused element per row spreads it over all four banks. Two unused elements per row "
+        "are worse than one.",
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     ## A complete program
 
     Now we use everything on the polynomial product. We describe the program, compute its
@@ -323,55 +381,16 @@ def _(mo):
     Both orders give the same result. For one input this is only a test. The check of the
     dependences covers all inputs.
 
-    ## Threads and memory layout
-
-    The loops are not the only part of a fast program. You can check other decisions with sets
-    and relations too. The next two examples use code that is written by hand.
-
-    A GPU starts threads in blocks of equal size. With 4 threads per block, 10 elements need
-    3 blocks, and some threads have nothing to do. Thread `t` of block `b` computes element
-    `4*b + t`:
-
-    ```c
-    int i = 4 * block + thread;
-    if (i < 10) y[i] = 2 * x[i];
-    ```
-    """)
-
-
-@app.cell
-def _(ic, show):
-    threads = ic.Set("{ Thread[b,t] : 0 <= b < 3 and 0 <= t < 4 }")
-    elements = ic.Relation("{ Thread[b,t] -> y[4b+t] : 4b + t < 10 }").restrict(threads)
-    all_elements = ic.Set("{ y[i] : 0 <= i < 10 }")
-    idle = (threads - elements.domain()).points()
-    show((elements.is_injective(), elements.range() == all_elements, idle))
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    The relation is injective, so no two threads write the same element. Its range contains
-    every element. Two threads are idle.
-
-    **Exercise.** A memory has four banks, and each bank delivers one element per step. The
-    address `a` is in bank `a % 4`. A matrix has 4 rows and stores `A[i,j]` at `width*i + j`. How
-    many banks contain the first column if `width` is 4, 5 or 6?
+    This is the whole path: sets and relations describe a program, dependences say which
+    orders are safe, a schedule chooses one of them, and code generation turns it into loops.
+    Here we chose the schedule by hand. *Scheduling a program* shows how a solver finds one. To
+    model your own program, start with its domain, its schedule and its accesses.
     """)
 
 
 @app.cell(hide_code=True)
-def _(ic, solution):
-    def banks(width):
-        first_column = ic.Relation(f"{{ A[i] -> Bank[({width}i) % 4] : 0 <= i < 4 }}")
-        return first_column.range().count()
-
-    solution(
-        {width: banks(width) for width in (4, 5, 6)},
-        "With width 4 the whole column is in one bank, and reading it takes four steps. One "
-        "unused element per row spreads it over all four banks. Two unused elements per row "
-        "are worse than one.",
-    )
+def _(navigation):
+    navigation(12)
 
 
 if __name__ == "__main__":

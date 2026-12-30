@@ -352,7 +352,7 @@ def _(mo):
     rejects the interchange.
 
     **Exercise.** Which of the two loops of `T` can run backwards without violating a
-    dependence? Predict the answer from the then check both.
+    dependence? Predict the answer from the arrows, then check both.
     """)
 
 

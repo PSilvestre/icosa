@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -51,6 +51,9 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    `project(0)` keeps the old `j`, and `project(1)` keeps `i`. Icosa names the remaining
+    coordinate `i` in both cases. Here both have the same range.
+
     In a loop nest with `i` outside, `project(1)` gives the bounds of the loop over `i`.
 
     A projection can have gaps, because the removed coordinate must be an integer.
@@ -92,7 +95,7 @@ def _(mo):
     There is no operation for "for **all** `j`". Look for counterexamples instead: a statement
     holds for all `j` if no `j` exists for which it is wrong.
 
-    Which rows of this set are complete?
+    Which columns of this set are complete? A column contains the points with the same `i`.
     """)
 
 
@@ -113,8 +116,8 @@ def _(marked, show, square):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `square - marked` contains the missing points. Its projection contains the rows that miss
-    at least one point. The other rows are complete.
+    `square - marked` contains the missing points. Its projection contains the columns that
+    miss at least one point. The other columns are complete.
 
     **Exercise.** Do these two loops write all elements of `X[0]` to `X[N-1]`? Find the
     missing elements for every `N >= 4`.
@@ -162,13 +165,15 @@ def _(mo):
 
 @app.cell
 def _(ic, show):
-    row = ic.Relation("[N] -> { Row[i] -> [j] : 0 <= i <= j < N }")
-    show(row.lex_max().simplify())
+    column = ic.Relation("[N] -> { Column[i] -> [j] : 0 <= i <= j < N }")
+    show(column.lex_max().simplify())
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    The last `j` is `N - 1` for every `i`.
+
     The last write before a read is a `lex_max`. In *Dependences*, `analyze` finds these
     writes. Now we compute them ourselves for the polynomial product.
     """)
@@ -194,7 +199,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `earlier_writes` relates every read to all earlier writes of the same element. `times`
+    `earlier_writes` leads from every write to the later reads of the same element. Its reverse
+    leads from a read to the earlier writes. `times`
     goes from a read to the times of these writes. `lex_max` keeps the latest time, and
     `schedule.T` turns it back into an instance.
 
@@ -288,7 +294,8 @@ def _(mo):
     additional points do no harm, for example when you reserve memory. It is not safe as an
     iteration domain, because instances would run that do not exist.
 
-    `affine_hull` keeps only the equations that hold for all points.
+    `affine_hull` keeps only the equations that hold for all points. It shows which
+    coordinates can be computed from others.
     """)
 
 
@@ -301,6 +308,9 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    The bounds of `i` are gone. The equation says that `j` always follows from `i`, so one
+    loop is enough to visit the set.
+
     **Exercise.** Which points does the integer hull of the three corners `A[0,0]`, `A[0,3]`
     and `A[3,0]` add?
     """)
@@ -334,6 +344,11 @@ def _(mo):
     The largest `i` in the polyhedron is 7/2, but the largest integer point has `i = 3`. This
     is why Icosa rounds the bounds of a loop.
     """)
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(8)
 
 
 if __name__ == "__main__":

@@ -7,9 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from lesson import show, solution
+    from lesson import navigation, show, solution
 
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -396,6 +396,11 @@ def _(mo):
     enough to decide whether a new order is safe. *Dependences* uses all three parts to decide this,
     and *Loop transformations* changes the schedule.
     """)
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(3)
 
 
 if __name__ == "__main__":

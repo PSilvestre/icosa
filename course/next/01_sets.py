@@ -157,11 +157,7 @@ def _(mo):
 
     To describe a convex shape, write one inequality for each edge.
 
-    ### Exercises
-
-    Define each set and plot it. Try it before you open the solution.
-
-    **a)** A triangle with 4 rows. The bottom row has 7 points and starts at (0, 0).
+    **Exercise.** Define and plot a triangle with 4 rows. The bottom row has 7 points and starts at (0, 0).
 
     ```
           x
@@ -186,7 +182,7 @@ def _(ic, solution):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **b)** A diamond that is 7 points wide and 7 points high. Its left corner is (0, 0).
+    **Exercise.** Define and plot a diamond that is 7 points wide and 7 points high. Its left corner is (0, 0).
 
     ```
           x
