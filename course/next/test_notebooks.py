@@ -1,6 +1,5 @@
 """Run the notebooks and compare every result and plot with plain Python loops."""
 
-import ast
 import html
 import re
 import runpy
@@ -17,15 +16,21 @@ PRODUCTS = set(product(range(4), repeat=2))
 
 
 def drawn(svg):
-    """Return the points of a plot, or its points and arrows."""
-    names = re.findall(r'data-key=.*?aria-label="(\w+)\[([-\d,]*)\]"', svg)
-    if names:
-        return {(name, *map(int, point.split(","))) for name, point in names}
-    points = {ast.literal_eval(p) for p in re.findall(r'data-key="(.*?)"', svg)}
-    arrows = re.findall(r'data-from="(.*?)" data-to="(.*?)"', svg)
-    return points, {
-        (tuple(ast.literal_eval(a)), tuple(ast.literal_eval(b))) for a, b in arrows
-    }
+    """Return the points of a plot and its arrows as pairs of points."""
+
+    def points(pattern):
+        for match in re.findall(pattern, svg):
+            ends = zip(match[::2], match[1::2])
+            yield tuple(
+                (name, *map(int, filter(None, p.split(",")))) for name, p in ends
+            )
+
+    point = r"(\w+)\[([-\d,]*)\]"
+    found = {p for (p,) in points(f'aria-label="{point}"')}
+    found |= set(points(f"<title>{point} → {point}</title>"))
+    if not found:
+        raise ValueError("a plot without named points or arrows needs its own check")
+    return found
 
 
 def run(name):
@@ -149,7 +154,8 @@ class Dependences(Course):
             }
 
         def between_products(relation):
-            return PRODUCTS, {(p, q) for (a, p), (_, q) in relation if a == "T"}
+            arrows = {(("T", *p), ("T", *q)) for (a, p), (_, q) in relation if a == "T"}
+            return {("T", *p) for p in PRODUCTS} | arrows
 
         def sources(relation, reader):
             return repr(
@@ -200,7 +206,8 @@ class Dependences(Course):
                 "(True, False)",
                 "True",
                 "False",
-                repr(([], lost)),
+                "True",
+                repr((lost, [])),
                 "[(('D', []), ('F', [])), (('E', []), ('F', []))]",
                 "[(('E', []), ('F', []))]",
                 "RAW requires S[0] before T[0,0] at {}",
@@ -226,6 +233,13 @@ class Dependences(Course):
         )
         released = facts(must_writes=old, kills=new, reads=read)
         self.assertEqual(sources(released), [])
+        rewritten = facts(
+            "{ D[] -> [0]; E[] -> [1]; G[] -> [2]; F[] -> [3] }",
+            must_writes=old | ic.Relation("{ G[] -> x[] }"),
+            kills=new,
+            reads=read,
+        )
+        self.assertTrue(rewritten.killed.is_empty())
         self.assertEqual(released.killed.pairs(), [(("F", []), ("x", []))])
         self.assertEqual(
             facts(reads=read).live_in, facts(reads=read, entry=cell).live_in

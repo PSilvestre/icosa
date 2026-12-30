@@ -124,8 +124,9 @@ def _(mo):
     ```
 
     `T` reads `Z[i+j]` and then writes it. Icosa assumes this order in every instance:
-    all its reads happen before its writes. Split a statement that writes a location
-    and then reads it into two statements, or describe its order with `sites` and `phases`.
+    all its reads happen before its writes. If a statement writes a location and
+    then reads it, split it into two statements. The arguments `sites` and `phases` of
+    `Accesses` are another way, described in the Python README.
     """)
 
 
@@ -391,6 +392,10 @@ def _(domain, ic, show, violated):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    No arrow connects two instances with the same `i`, so no dependence is violated.
+    The `j` loop is a **parallel loop**: while the outer loops stay the same, no
+    dependence connects two of its iterations.
+
     **Exercise.** Can all instances of `T` on one diagonal run at the same time?
     """)
 
@@ -403,17 +408,19 @@ def _(domain, ic, solution, violated):
     solution(
         violated(parallel_diagonal).is_empty(),
         "No. Every arrow stays on its diagonal, so both ends get the same time. "
-        "All 9 arrows between instances of `T` are violated.",
+        "All 9 arrows between instances of `T` are violated. Different diagonals use different "
+        "elements of `Z`, so they can run in parallel with each other. *Loop "
+        "transformations* uses this.",
     )
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Splitting a loop
+    ## Checking flow is not enough
 
-    **Exercise.** Can this loop be split into one loop for `W` and a second loop for `U`?
-    Compute the dependences and find the violated ones.
+    Splitting one loop into two is called **fission**. All instances of the first
+    statement then run before all instances of the second. Can we split this loop after `W`?
 
     ```c
     for (i = 0; i < 4; ++i) {
@@ -424,8 +431,8 @@ def _(mo):
     """)
 
 
-@app.cell(hide_code=True)
-def _(ic, solution):
+@app.cell
+def _(ic, show):
     copy = ic.Set("{ W[i] : 0 <= i < 4; U[i] : 0 <= i < 4 }")
     together = ic.Relation("{ W[i] -> [i,0]; U[i] -> [i,1] }").restrict(copy)
     split = ic.Relation("{ W[i] -> [0,i]; U[i] -> [1,i] }").restrict(copy)
@@ -436,12 +443,26 @@ def _(ic, solution):
         exit=ic.Set("{ y[i] : 0 <= i < 4 }"),
     ).analyze(copy, ic.Times(together))
     kept = split.lex_less_than(split)
+    show((copy_facts.raw - kept).is_empty())
+    return copy_facts, kept
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The split keeps every flow dependence. This is not enough: check all three kinds.
+
+    **Exercise.** Which dependences does the split violate, and what goes wrong?
+    """)
+
+
+@app.cell(hide_code=True)
+def _(copy_facts, kept, solution):
     solution(
-        ((copy_facts.raw - kept).pairs(), (copy_facts.war - kept).pairs()),
-        "No. All flow dependences are kept, but the anti dependences are violated. "
-        "`W[1]` overwrites `t` before `U[0]` has read it, so every `y[i]` would get `x[3]`. "
-        "Checking flow alone is not enough. Giving each iteration its own `t[i]` removes "
-        "the anti dependences and makes the split valid.",
+        ((copy_facts.war - kept).pairs(), (copy_facts.waw - kept).pairs()),
+        "The anti dependences. `W[1]` overwrites `t` before `U[0]` has read it, so every "
+        "`y[i]` would get `x[3]`. Giving each iteration its own `t[i]` removes the anti "
+        "dependences and makes the split valid.",
     )
 
 
@@ -455,12 +476,13 @@ def _(mo):
     | Case | Description | Effect |
     |:--|:--|:--|
     | A write happens only under a condition | `may_writes` | It does not hide earlier writes. |
-    | The program releases a buffer | `kills` | The old value is gone. No flow dependence crosses the release, and `facts.killed` lists later reads. |
+    | The program releases a buffer | `kills` | The old value is gone. No flow dependence crosses the release, and `facts.killed` lists reads that would have used it. |
     | A location has a value before the program | `entry` | `facts.problem()` accepts reads that no write in the program reaches. `facts.live_in` lists them. |
     | A value is used after the program | `exit` | `facts.live_out` lists the write that produces it. |
     | Two writes have no order | the same time | A read can see either value. `facts.ambiguous` lists the pair, and `facts.problem()` refuses it. |
 
-    The example shows a conditional write. The analysis does not know whether `c` is true.
+    The last section explains `facts.problem()`. The example shows a conditional write.
+    The analysis does not know whether `c` is true.
 
     ```c
     D:  x = 0;

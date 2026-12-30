@@ -58,8 +58,9 @@ def arrows(points, **relations):
 
     Stand-in for `points.plot(arrows={...})`, which the plan adds to Icosa.
     """
+    names = {name for name, _ in points.points()}
     spots = [tuple(p) for _, p in points.points()]
-    if len({name for name, _ in points.points()}) != 1 or len(spots[0]) != 2:
+    if len(names) != 1 or len(spots[0]) != 2:
         raise ValueError("arrows needs the points of one two-dimensional space")
     colours = ("#2b7bba", "#c2571a", "#6b8e23")
     if len(relations) > len(colours):
@@ -71,6 +72,11 @@ def arrows(points, **relations):
 
     def at(i, j):
         return left + (i - i0) * step, height - below - (j - j0) * step
+
+    [name] = names
+
+    def text(p):
+        return f"{name}[{p[0]},{p[1]}]"
 
     marks = []
     for n, (label, relation) in enumerate(relations.items()):
@@ -89,7 +95,7 @@ def arrows(points, **relations):
             ex, ey = u - 6 * tx, v - 6 * ty
             bx, by = ex - 8 * tx, ey - 8 * ty
             marks.append(
-                f'<path data-from="{a}" data-to="{b}" d="M{x} {y}Q{cx:.1f} {cy:.1f} {bx:.1f} {by:.1f}" fill="none" '
+                f'<title>{text(a)} → {text(b)}</title><path d="M{x} {y}Q{cx:.1f} {cy:.1f} {bx:.1f} {by:.1f}" fill="none" '
                 f'stroke="{colour}" stroke-width="1.6"/><path fill="{colour}" d="M{ex:.1f} '
                 f"{ey:.1f}L{bx - 4 * ty:.1f} {by + 4 * tx:.1f}L{bx + 4 * ty:.1f} "
                 f'{by - 4 * tx:.1f}z"/>'
@@ -99,7 +105,7 @@ def arrows(points, **relations):
             f'<text x="{38 + 110 * n}" y="18" text-anchor="start">{label}</text>'
         )
     marks += [
-        f'<circle data-key="{p}" cx="{at(*p)[0]}" cy="{at(*p)[1]}" r="4.5"/>'
+        f'<circle aria-label="{text(p)}" cx="{at(*p)[0]}" cy="{at(*p)[1]}" r="4.5"/>'
         for p in spots
     ]
     marks += [
