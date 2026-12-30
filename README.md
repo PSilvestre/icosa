@@ -8,7 +8,7 @@
 <p align="center"><strong>Exact integer relations and polyhedral scheduling in Rust.</strong></p>
 <p align="center">
   <a href="#quick-start">Rust</a> · <a href="python/README.md">Python</a> ·
-  <a href="course/README.md">Course</a> · <a href="docs/plotting.md">Plotting</a> · <a href="docs/scheduling.md">Scheduling</a> · <a href="docs/algebra.md">Algebra</a> ·
+  <a href="https://pedrosilvestre.com/projects/icosa/guide/">Course</a> · <a href="docs/plotting.md">Plotting</a> · <a href="docs/scheduling.md">Scheduling</a> · <a href="docs/algebra.md">Algebra</a> ·
   <a href="https://github.com/PSilvestre/icosa/releases">Releases</a>
 </p>
 

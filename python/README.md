@@ -11,9 +11,9 @@ Run the examples from the repository root with that environment’s Python.
 Each code block starts with its own imports.
 Use `just python-test` to build and test a wheel in an isolated environment.
 
-For a structured introduction, run `just course` from the repository root.
-The [notebooks](../course/README.md) explain polyhedral compilation with
-Icosa. Their exercises have solutions.
+For a structured introduction, read the [course](https://pedrosilvestre.com/projects/icosa/guide/).
+Its twelve chapters explain polyhedral compilation with Icosa. The exercises have
+solutions. Run `just course` from the repository root to edit the notebooks.
 
 ## Start with a grid
 
@@ -614,7 +614,7 @@ to inspect the named endpoints of a finite selection.
 The difference between six pairs and four inputs measures repeated work
 only if each tile computes each input once and shares nothing with other
 tiles. See
-[Footprints and communication](../course/11_footprints.py).
+[Footprints and communication](https://pedrosilvestre.com/projects/icosa/guide/footprints/).
 
 ### Other counts and bounds
 

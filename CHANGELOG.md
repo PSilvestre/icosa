@@ -190,7 +190,7 @@ In `icosa-replay`, `--schedule-map` replaces `--timestamps`, and
 
 Initial public release of Icosa for Rust and Python. It includes exact integer
 relations, dependence analysis, checked scheduling, code generation, SVG
-plots and an interactive [course](course/README.md).
+plots and an interactive [course](https://pedrosilvestre.com/projects/icosa/guide/).
 
 ### Solver improvements
 
