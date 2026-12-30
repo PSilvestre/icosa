@@ -4,7 +4,8 @@ import html
 import re
 import runpy
 import unittest
-from itertools import product
+from itertools import chain, product
+from math import ceil, floor
 from pathlib import Path
 
 import icosa as ic
@@ -49,6 +50,30 @@ def run(name):
     return variables, results
 
 
+def runs(order):
+    """Check printed loops by running them. They must emit the instances in this order."""
+
+    def check(shown):
+        source = re.sub(
+            r"in (\[.*\]):",
+            lambda m: f"in span({m[1].replace(' ∪ ', ', ')}):",
+            re.sub(r"emit (\w+)\[(.*)\]", r'emit("\1", \2)', shown),
+        )
+        found = []
+        scope = {
+            "ceil": ceil,
+            "floor": floor,
+            "span": lambda *parts: chain(
+                *(range(low, high + 1) for low, high in parts)
+            ),
+            "emit": lambda *instance: found.append(instance),
+        }
+        exec(source, scope)
+        assert found == list(order), found
+
+    return check
+
+
 def grid(condition, name="A", low=-9, high=16):
     return {(name, *p) for p in product(range(low, high), repeat=2) if condition(*p)}
 
@@ -59,7 +84,10 @@ class Course(unittest.TestCase):
     def compare(self, results, expected):
         for number, (shown, answer) in enumerate(zip(results, expected)):
             with self.subTest(result=number):
-                self.assertEqual(shown, answer)
+                if callable(answer):
+                    answer(shown)
+                else:
+                    self.assertEqual(shown, answer)
         self.assertEqual(len(results), len(expected))
 
 
@@ -116,6 +144,45 @@ ORDERS = {
     "parallel_j": lambda n, p: (n == "T", p[0]),
     "parallel_diagonal": lambda n, p: (n == "T", sum(p)),
 }
+
+
+class Programs(Course):
+    def test_results(self):
+        v, results = run("03_programs.py")
+        four = range(4)
+        first = [("S", i) for i in range(7)]
+        second = [("T", *p) for p in sorted(PRODUCTS)]
+        self.compare(
+            results,
+            [
+                {*first, *second},
+                {("R", i, j) for i in range(8) for j in range(i, 8, 2)},
+                "[('T', [3, 2]), ('T', [3, 3])]",
+                runs(first + second),
+                runs(first + [("T", i, j) for j in four for i in four]),
+                runs(
+                    [x for i in four for x in [("S", i), *(("T", i, j) for j in four)]]
+                ),
+                runs([("S", 3 - i) for i in four] + second),
+                "[('A', [2]), ('B', [1]), ('Z', [3])]",
+                repr([("S", [3]), *(("T", [i, 3 - i]) for i in four)]),
+                repr([("P", [i]) for i in range(8) if i in range(4, 12)]),
+                "True",
+                "([('Z', [6])], [('S', [6]), ('T', [3, 3])])",
+                (
+                    "[N] -> { F[i] : N - 2 >= 0 and 0 <= i < 1;\n"
+                    "  F[i] : N - 2 >= 0 and N - 1 <= i < N }"
+                ),
+            ],
+        )
+        for n in range(1, 6):
+            wrong = (
+                {i for i in range(n) if not {i - 1, i, i + 1} <= set(range(n))}
+                if n > 1
+                else set()
+            )
+            found = v["filter_reads"].preimage(v["outside"]).bind({"N": n}).points()
+            self.assertEqual({i for _, [i] in found}, wrong)
 
 
 class Dependences(Course):

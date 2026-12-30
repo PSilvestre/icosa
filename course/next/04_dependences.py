@@ -8,9 +8,9 @@ app = marimo.App(width="medium")
 def _():
     import marimo as mo
 
-    from lesson import arrows, show, solution
+    from lesson import show, solution
 
-    return arrows, mo, show, solution
+    return mo, show, solution
 
 
 @app.cell(hide_code=True)
@@ -163,9 +163,9 @@ def _(mo):
 
 
 @app.cell
-def _(arrows, domain, flow, ic, show):
+def _(domain, flow, ic, show):
     products = domain & ic.Set("{ T[i,j] }")
-    show(arrows(products, flow=flow))
+    show(products.plot(arrows={"flow": flow}))
     return (products,)
 
 
@@ -221,8 +221,8 @@ def _(domain, ic, reader, reads, schedule, show, writes):
 
 
 @app.cell
-def _(arrows, facts, products, show):
-    show(arrows(products, flow=facts.raw))
+def _(facts, products, show):
+    show(products.plot(arrows={"flow": facts.raw}))
 
 
 @app.cell(hide_code=True)
@@ -331,11 +331,11 @@ def _(mo):
 
 
 @app.cell
-def _(arrows, domain, ic, products, show, violated):
+def _(domain, ic, products, show, violated):
     interchanged = ic.Relation("{ S[i] -> [0,i,0]; T[i,j] -> [1,j,i] }").restrict(
         domain
     )
-    show(arrows(products, violated=violated(interchanged)))
+    show(products.plot(arrows={"violated": violated(interchanged)}))
     return (interchanged,)
 
 
@@ -352,7 +352,7 @@ def _(mo):
     rejects the interchange.
 
     **Exercise.** Which of the two loops of `T` can run backwards without violating a
-    dependence? Predict the answer from the arrows, then check both.
+    dependence? Predict the answer from the then check both.
     """)
 
 
