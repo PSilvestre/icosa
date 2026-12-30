@@ -23,7 +23,7 @@ def browser_source(notebook, wheel):
     header, cell, body = source.partition("@app.cell\ndef _():\n")
     if not cell:
         raise ValueError(f"{notebook} needs an import cell")
-    setup = """@app.cell
+    setup = f"""@app.cell
 async def _():
     import marimo as _mo
     from pyodide.http import pyfetch as _fetch
@@ -31,8 +31,7 @@ async def _():
     _root = _mo.notebook_location()
     _files = await _fetch(str(_root / "classroom.zip"))
     await _files.unpack_archive(format="zip")
-"""
-    setup += f"""
+
     import micropip as _pip
 
     await _pip.install(str(_root / "{wheel}"))

@@ -1,4 +1,4 @@
-"""Run the notebooks and compare every result and plot with plain Python loops."""
+"""Run the notebooks and check every result and plot, with loops where this is practical."""
 
 import html
 import re
@@ -685,18 +685,48 @@ class Memory(Course):
                 return "read_conflict"
         return "safe"
 
+    def peak(self, steps):
+        """The bytes of the values of 8 bytes that steps of (reads, writes) keep live."""
+        spans = []
+        for start, (_, writes) in enumerate(steps):
+            for cell in writes:
+                last = start
+                for step in range(start + 1, len(steps)):
+                    if cell in steps[step][0]:
+                        last = step
+                    if cell in steps[step][1]:
+                        break
+                spans.append(range(start, last + 1))
+        return 8 * max(
+            sum(step in span for span in spans) for step in range(len(steps))
+        )
+
     def test_results(self):
         _, results = run("10_memory.py")
+        four, seven = range(4), range(7)
+        write = [((), (i,)) for i in four]
+        read = [((i,), ()) for i in four]
+        by_element = [step for i in four for step in (write[i], read[i])]
+        zero = [((), (k,)) for k in seven]
+        send = [((k,), ()) for k in seven]
+        add = [[((k,), (k,))] * sum(i + j == k for i, j in PRODUCTS) for k in seven]
+        at_the_end = [
+            *zero,
+            *(((i + j,), (i + j,)) for i, j in sorted(PRODUCTS)),
+            *send,
+        ]
+        by_diagonal = [step for k in seven for step in (zero[k], *add[k], send[k])]
+        zeros_first = [*zero, *(step for k in seven for step in (*add[k], send[k]))]
         self.compare(
             results,
             [
                 "{'t[]': 3, 't[i]': 0, 't[i % 2]': 2}",
                 "[(('U', [0]), ('W', [2])), (('U', [1]), ('W', [3]))]",
-                "[8, 32]",
-                "32",
-                "[64, 16]",
+                repr([self.peak(by_element), self.peak(write + read)]),
+                repr(self.peak(write + read[::-1])),
+                repr([self.peak(at_the_end), self.peak(by_diagonal)]),
                 "16",
-                "64",
+                repr(self.peak(zeros_first)),
                 repr([self.replay(size, 1) for size in (1, 2, 3)]),
                 "OrderWitness(R[1] before W[1] at {}, reversed)",
                 repr([self.replay(size, 2) for size in (1, 2, 3)]),
@@ -889,6 +919,17 @@ class Website(unittest.TestCase):
             for number, source in enumerate(chapter["exercises"]):
                 with self.subTest(chapter=chapter["slug"], exercise=number):
                     execute(source)
+
+    def test_a_chapter_title_is_a_link(self):
+        titles = {title for _, title in CHAPTERS}
+        for chapter in self.course["chapters"]:
+            for name in BeautifulSoup(chapter["body"], "html5lib").select("em"):
+                self.assertNotIn(" ".join(name.get_text().split()), titles)
+
+    def test_a_syntax_error_names_the_program(self):
+        with self.assertRaises(SyntaxError) as caught:
+            execute("x = (")
+        self.assertEqual(caught.exception.filename, "playground.py")
 
     def test_programs(self):
         programs = {program["id"]: program for program in self.course["programs"]}

@@ -64,20 +64,20 @@ impl<'a> Lattice<'a> {
     }
 
     /// The left and right edge of a grid drawn around `center`.
-    pub(super) fn sides(&self, center: f64, step: i32) -> (f64, f64) {
-        let half = f64::from(self.cols * step) / 2.0;
-        (center - half, center + half)
+    pub(super) fn sides(&self, center: i32, step: i32) -> (i32, i32) {
+        let left = center - self.cols * step / 2;
+        (left, left + self.cols * step)
     }
 
     /// The place of each member in a grid drawn at `center` and `top`.
     pub(super) fn places(
         &self,
-        center: f64,
+        center: i32,
         top: f64,
         step: i32,
     ) -> BTreeMap<&'a Point, (f64, f64)> {
         let (side, half) = (f64::from(step), f64::from(step) / 2.0);
-        let (x0, _) = self.sides(center, step);
+        let x0 = f64::from(self.sides(center, step).0);
         let bottom = top + f64::from(self.height(step));
         let place = |(&(i, j), &(point, _)): (&(i32, i32), &(&'a Point, Mark))| {
             let x = x0 + half + f64::from(i - self.left) * side;
@@ -86,10 +86,11 @@ impl<'a> Lattice<'a> {
         self.cells.iter().map(place).collect()
     }
 
-    pub(super) fn draw(&self, p: &mut Panel, center: f64, top: f64, step: i32) {
+    pub(super) fn draw(&self, p: &mut Panel, center: i32, top: f64, step: i32) {
         let side = f64::from(step);
         let half = side / 2.0;
-        let (x0, x1) = self.sides(center, step);
+        let (left, right) = self.sides(center, step);
+        let (x0, x1) = (f64::from(left), f64::from(right));
         let bottom = top + f64::from(self.height(step));
         let x = |i| x0 + half + f64::from(i - self.left) * side;
         let y = |j| bottom - half - f64::from(j - self.bottom) * side;

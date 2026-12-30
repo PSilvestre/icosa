@@ -17,9 +17,9 @@ def _(mo):
     mo.md(r"""
     # 9. Functions and counting
 
-    Some relations are functions: every source has at most one target. This notebook shows how
-    to test this, how to work with functions that consist of several cases, and how to count
-    the points of a set for every size at once.
+    Some relations are functions: every source has at most one target. This notebook shows
+    how to test this, how to work with functions that consist of several cases, and how to
+    count the points of a set for every size at once.
     """)
 
 
@@ -50,11 +50,11 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Every instance writes one element, but two instances share it. If the write relation of a
-    loop is injective, its iterations never write the same location.
+    Every instance writes one element, but two instances share it. If the write relation of
+    a loop is injective, its iterations never write the same location.
 
-    A relation that is both has an inverse function, `T`. An example is the split of `i` into
-    a block and a position in the block.
+    A relation that is both has an inverse function, `T`. An example is the split of `i`
+    into a block and a position in the block.
     """)
 
 
@@ -68,8 +68,8 @@ def _(ic, show):
 def _(mo):
     mo.md(r"""
     The inverse computes `u = 4*i + j`. Going there and back returns every point to itself:
-    `blocks.then(blocks.T)` contains only pairs of equal points. `identity()` of a set contains
-    exactly these pairs.
+    `blocks.then(blocks.T)` contains only pairs of equal points. `identity()` of a set
+    contains exactly these pairs.
 
     **Exercise.** A program stores the element `(i,j)` of a 4 × 5 matrix at the position
     `4*i + j`. Is this correct?
@@ -114,11 +114,11 @@ def _(mo):
     The result has two cases: `2n` for the sizes 1 to 4 and `n + 4` for the larger ones.
     `graph` is the function as a relation.
 
-    The result exists only where both functions are defined. If one of them has no value for a
-    size, this size is missing.
+    The result exists only where both functions are defined. If one of them has no value for
+    a size, this size is missing.
 
-    **Exercise.** The second method works only for `n >= 4`. For which sizes does `min` have a
-    result now?
+    **Exercise.** The second method works only for `n >= 4`. For which sizes does `min` have
+    a result now?
     """)
 
 
@@ -153,8 +153,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    We can derive the formula. Column `i` contains `j` from `i` to `N - 1`, which are `N - i`
-    points. The sum over all columns is `N + (N-1) + ... + 1 = N*(N+1)/2`.
+    We can derive the formula. Column `i` contains `j` from `i` to `N - 1`, which are `N -
+    i` points. The sum over all columns is `N + (N-1) + ... + 1 = N*(N+1)/2`.
     """)
 
 
@@ -169,8 +169,8 @@ def _(mo):
     Icosa does not enumerate the points to evaluate the function, so it also works for very
     large sizes.
 
-    **Exercise.** Derive the number of iterations of this loop nest. Compare your formula with
-    Icosa for the sizes 0 to 4.
+    **Exercise.** Derive the number of iterations of this loop nest. Compare your formula
+    with Icosa for the sizes 0 to 4.
 
     ```c
     for (i = 0; i < N; ++i)
@@ -210,8 +210,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The number grows by one after every third size. It is `floor((N+2)/3)`. A polynomial with
-    such rounded terms is called a **quasi-polynomial**.
+    The number grows by one after every third size. It is `floor((N+2)/3)`. A polynomial
+    with such rounded terms is called a **quasi-polynomial**.
 
     **Exercise.** How many numbers `0 <= i < N` satisfy `i % 4 = 1`? Find a formula with
     `floor`.
@@ -247,8 +247,8 @@ def _(ic, show, triangle):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    For `N = 2` the points are `A[0,0]`, `A[0,1]` and `A[1,1]`. Their weights are 1, 1 and 3,
-    so the sum is 5.
+    For `N = 2` the points are `A[0,0]`, `A[0,1]` and `A[1,1]`. Their weights are 1, 1 and
+    3, so the sum is 5.
 
     ## Asking for the size
 
@@ -268,11 +268,13 @@ def _(mo):
     The result is a condition on `N`: from `N = 6` on, the loop runs more than 10 instances.
     The empty brackets show that the set has no coordinates.
 
-    This works only if the count is linear in the parameters, possibly with rounding. For the triangle, the answer
-    would need a square root, and `above` raises `NotImplementedError`.
+    This works only if the count is linear in the parameters, possibly with rounding. For
+    the triangle, the answer would need a square root, and `above` raises
+    `NotImplementedError`.
 
-    **Exercise.** Two programs compute the same result. One runs `3N` instances. The other one
-    runs a triangle with `N*(N+1)/2` instances. From which size on is the first one better?
+    **Exercise.** Two programs compute the same result. One runs `3N` instances. The other
+    one runs a triangle with `N*(N+1)/2` instances. From which size on is the first one
+    better?
     """)
 
 

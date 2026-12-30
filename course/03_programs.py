@@ -51,7 +51,8 @@ def _(mo):
     with the values of its loop variables. `T[2,1]` is the execution of `T` with `i = 2`
     and `j = 1`.
 
-    The **iteration domain** is the set of all instances. The loop bounds become its conditions.
+    The **iteration domain** is the set of all instances. The loop bounds become its
+    conditions.
     """)
 
 
@@ -393,8 +394,8 @@ def _(mo):
     | Accesses | Which memory do they use? | Relations from instances to locations |
 
     The model does not say what a statement computes, only which memory it uses. This is
-    enough to decide whether a new order is safe. *Dependences* uses all three parts to decide this,
-    and *Loop transformations* changes the schedule.
+    enough to decide whether a new order is safe. *Dependences* uses all three parts to
+    decide this, and *Loop transformations* changes the schedule.
     """)
 
 

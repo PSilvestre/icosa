@@ -265,12 +265,11 @@ impl Panel {
     }
 
     /// Show only this part when the panel is the whole figure.
-    pub(crate) fn alone(&mut self, left: f64, top: f64, right: f64, bottom: f64) {
-        let round = |x: f64| -> u32 {
-            format!("{:.0}", x.clamp(0.0, 32768.0)).parse().expect("a rounded coordinate")
-        };
-        let (x, y) = (round(left), round(top));
-        self.alone = Some([x, y, round(right) - x, round(bottom) - y]);
+    pub(crate) fn alone(&mut self, left: i32, top: i32, right: i32, bottom: i32) {
+        self.alone = Some(
+            [left, top, right - left, bottom - top]
+                .map(|x| u32::try_from(x).expect("a part of the figure")),
+        );
     }
 
     pub(crate) fn finish(self) -> crate::Result<Figure> {

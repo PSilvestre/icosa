@@ -19,14 +19,14 @@ def execute(source):
             print(value)
 
     scope = {"ic": ic, "show": show}
-    program = ast.parse(source)
-    last = ast.Module([], [])
+    program = compile(source, "playground.py", "exec", ast.PyCF_ONLY_AST)
+    last = None
     if program.body and isinstance(program.body[-1], ast.Expr):
-        last = ast.Expression(program.body.pop().value)
+        last = program.body.pop().value
     with redirect_stdout(text), redirect_stderr(text):
         exec(compile(program, "playground.py", "exec"), scope)
-        if isinstance(last, ast.Expression):
-            value = eval(compile(last, "playground.py", "eval"), scope)
+        if last is not None:
+            value = eval(compile(ast.Expression(last), "playground.py", "eval"), scope)
             if value is not None:
                 show(value)
     return {"text": text.getvalue(), "figures": figures}

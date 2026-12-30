@@ -103,10 +103,10 @@ fn spaces(points: &[Point], demand: Option<(&DemandResult, &BTreeSet<&Point>)>) 
             p.text(540.0, 73.0, format!("{} eliminated", group.len() - count), 14.0, "start");
         }
         if let Some((g, step)) = layout {
-            g.draw(&mut p, 450.0, 104.0, step);
+            g.draw(&mut p, 450, 104.0, step);
             if demand.is_none() {
-                let (left, right) = g.sides(450.0, step);
-                p.alone(left - 34.0, 78.0, right + 34.0, 134.0 + f64::from(g.height(step)));
+                let (left, right) = g.sides(450, step);
+                p.alone(left - 34, 78, right + 34, 134 + g.height(step));
             }
         } else {
             for (row, (point, style)) in marks.into_iter().enumerate() {
@@ -139,7 +139,7 @@ pub fn arrows(
 ) -> Result<Figure> {
     const STYLES: [(&str, &str); 4] =
         [(BLUE, "none"), (ORANGE, "8 4"), (PURPLE, "2 4"), (TEAL, "12 3 2 3")];
-    const CENTER: f64 = 450.0;
+    const CENTER: i32 = 450;
     let invalid = |message: &str| Err(Error::Invalid(message.into()));
     check_limit(limit)?;
     if relations.len() > STYLES.len() {
@@ -171,22 +171,23 @@ pub fn arrows(
     let top = 84.0 + 20.0 * px(rows);
     let height = grid.height(step);
     let (left, right) = grid.sides(CENTER, step);
-    let bottom = top + f64::from(height) + 30.0;
-    let rows = u32::try_from(rows).expect("bounded layout");
+    let bottom = 114 + 20 * i32::try_from(rows).expect("bounded layout") + height;
     let mut p = Panel::new(
         &heading("Arrows", &first.space),
-        114 + 20 * rows + u32::try_from(height).expect("bounded layout"),
+        u32::try_from(bottom).expect("bounded layout"),
     );
     grid.draw(&mut p, CENTER, top, step);
     let places = grid.places(CENTER, top, step);
-    let mut wide = right + 34.0;
+    let mut wide = right + 34;
+    let edge = f64::from(left);
     for (row, ((name, _), pairs)) in relations.iter().zip(&groups).enumerate() {
         let (color, dash) = STYLES[row];
         let y = 66.0 + 20.0 * px(row);
         let label = short(name, 36);
-        p.arrow((left - 20.0, y), (left + 14.0, y), color, dash);
-        p.text(left + 22.0, y + 5.0, &label, 14.0, "start");
-        wide = wide.max(left + 32.0 + 9.0 * px(label.chars().count()));
+        p.arrow((edge - 20.0, y), (edge + 14.0, y), color, dash);
+        p.text(edge + 22.0, y + 5.0, &label, 14.0, "start");
+        wide =
+            wide.max(left + 32 + 9 * i32::try_from(label.chars().count()).expect("a short label"));
         for (from, to) in pairs {
             let (start, end) = (places[from], places[to]);
             let cells = (end.0 - start.0).abs().max((end.1 - start.1).abs()) / f64::from(step);
@@ -197,10 +198,10 @@ pub fn arrows(
     }
     if outside {
         let y = 71.0 + 20.0 * px(relations.len());
-        p.text(left - 20.0, y, "Pairs that leave these points are not shown.", 12.0, "start");
-        wide = wide.max(left + 290.0);
+        p.text(edge - 20.0, y, "Pairs that leave these points are not shown.", 12.0, "start");
+        wide = wide.max(left + 290);
     }
-    p.alone(left - 34.0, 48.0, wide, bottom);
+    p.alone(left - 34, 48, wide, bottom);
     p.finish()
 }
 
@@ -261,10 +262,10 @@ fn transformation(source: &Degrees<'_>, image: &Degrees<'_>) -> Option<Result<Fi
     let h = before.height(step).max(after.height(step));
     let middle = 104.0 + f64::from(h) / 2.0;
     let mut p = Panel::new("Transformation", 146 + u32::try_from(h).ok()?);
-    let views = [(before, 226.0, "Source", source), (after, 674.0, "Image", image)];
+    let views = [(before, 226, "Source", source), (after, 674, "Image", image)];
     for (grid, center, side, points) in views {
         let (point, _) = points.first_key_value()?;
-        p.text(center, 70.0, heading(side, &point.space), 14.0, "middle");
+        p.text(f64::from(center), 70.0, heading(side, &point.space), 14.0, "middle");
         grid.draw(&mut p, center, middle - f64::from(grid.height(step)) / 2.0, step);
     }
     p.arrow((418.0, middle), (482.0, middle), SLATE, "none");

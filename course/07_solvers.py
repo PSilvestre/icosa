@@ -18,8 +18,8 @@ def _(mo):
     # 7. Inside the scheduler
 
     A scheduler builds the time of an instance one entry at a time. An entry is an affine
-    formula of the loop variables, for example `2*i + j`. We call it a **row**. The scheduler
-    has to find the coefficients.
+    formula of the loop variables, for example `2*i + j`. We call it a **row**. The
+    scheduler has to find the coefficients.
 
     This notebook shows how the conditions for the coefficients arise, and how two
     algorithms choose between the remaining solutions.
@@ -48,10 +48,11 @@ def _(mo):
     R:      x[i][j] = g(s, i, j);
     ```
 
-    Let `W` run at time 0 and `R[i,j]` at time `6 + a*i + b*j`. We fix the constant to 6, the
-    largest value of `i`, so that only `a` and `b` are unknown. The distance of a dependence is
-    the time of the reader minus the time of the writer. It must not be negative. A distance
-    of zero is allowed, because a later row can still order the two instances.
+    Let `W` run at time 0 and `R[i,j]` at time `6 + a*i + b*j`. We fix the constant to 6,
+    the largest value of `i`, so that only `a` and `b` are unknown. The distance of a
+    dependence is the time of the reader minus the time of the writer. It must not be
+    negative. A distance of zero is allowed, because a later row can still order the two
+    instances.
 
     `too_early` returns all reads with a negative distance.
     """)
@@ -84,17 +85,18 @@ def _(mo):
 
     $$6 - i \ge 0 \qquad i - j \ge 0 \qquad j \ge 0$$
 
-    Suppose we can write the distance as a sum of them, with three **multipliers** that are not
-    negative:
+    Suppose we can write the distance as a sum of them, with three **multipliers** that are
+    not negative:
 
     $$6 + a\,i + b\,j = u\,(6 - i) + v\,(i - j) + w\,j \qquad u, v, w \ge 0$$
 
-    Then no term on the right is negative in the domain, so the distance is not negative either.
+    Then no term on the right is negative in the domain, so the distance is not negative
+    either.
 
     **Farkas' lemma** says that this always works: an affine expression is non-negative on a
     non-empty polyhedron if and only if it is such a sum, plus a constant that is not
-    negative. We can leave out this constant here, because the three inequalities add up
-    to one: $(6 - i) + (i - j) + j = 6$.
+    negative. We can leave out this constant here, because the sum of the three left sides
+    is already a constant: $(6 - i) + (i - j) + j = 6$.
 
     Both sides must have the same constant and the same coefficients:
 
@@ -134,15 +136,15 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The axis `i` shows `a`, and the axis `j` shows `b`. Each point is a row that is allowed, for `a` and `b` up to 3. The row `a = 0`, `b = -2` from
-    above is missing.
+    The axis `i` shows `a`, and the axis `j` shows `b`. Each point is an allowed row, for
+    `a` and `b` from -3 to 3. The row `a = 0`, `b = -2` from above is missing.
 
-    The conditions do not depend on the size of the loop. If `i` runs up to `N` and `R` starts
-    at time `N`, the same multipliers prove that no read is too early, for every `N`.
+    The conditions do not depend on the size of the loop. If `i` runs up to `N` and `R`
+    starts at time `N`, the same multipliers prove that no read is too early, for every `N`.
 
-    Farkas' lemma holds for all rational points, not only for integers. A row can be right for all integer points
-    and still have a negative distance at a fraction. Icosa then checks the row on the integer
-    points.
+    Farkas' lemma holds for all rational points, not only for integers. A row can be right
+    for all integer points and still have a negative distance at a fraction. Icosa then
+    checks the row on the integer points.
 
     **Exercise.** Find the multipliers of the row `a = 2`, `b = -3`. Is the row allowed?
     """)
@@ -180,8 +182,8 @@ def _(mo):
     ## Rows for a grid
 
     Farkas' lemma tells us which rows are allowed. There are still many of them, and a
-    scheduler has to choose. We compare two algorithms on a grid in which every instance needs
-    its left and its lower neighbour.
+    scheduler has to choose. We compare two algorithms on a grid in which every instance
+    needs its left and its lower neighbour.
     """)
 
 
@@ -203,9 +205,9 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    A row `a*i + b*j` changes by `a` along the arrows to the right and by `b` along the arrows
-    up. So a row is allowed if `a >= 0` and `b >= 0`. A row **carries** a dependence if the
-    change is positive.
+    A row `a*i + b*j` changes by `a` along the arrows to the right and by `b` along the
+    arrows up. So a row is allowed if `a >= 0` and `b >= 0`. A row **carries** a dependence
+    if the change is positive.
 
     | Row | Change to the right | Change upwards | Carries |
     |:--|:--|:--|:--|
@@ -222,9 +224,9 @@ def _(mo):
     3. Among these rows, take one with a small distance between the pairs that are named with
        `near`. If several are equal, take small coefficients.
 
-    Rows that meet the first condition for the same dependences form a permutable band. If no
-    further row exists, Pluto starts a new band. It then looks only at the dependences that no
-    row has carried yet.
+    Rows that meet the first condition for the same dependences form a permutable band. If
+    no further row exists, Pluto starts a new band. It then looks only at the dependences
+    that no row has carried yet.
     """)
 
 
@@ -279,8 +281,8 @@ def _(chain, levels, right, show, times, up):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The first entry is `i + j`, which carries both dependences. A second loop is left, but it
-    has no dependences. Icosa therefore lists only one level. All instances with the same
+    The first entry is `i + j`, which carries both dependences. A second loop is left, but
+    it has no dependences. Icosa therefore lists only one level. All instances with the same
     `i + j` can run at the same time.
 
     | | Pluto | Feautrier |
@@ -352,9 +354,8 @@ def _(ic, levels, show):
 def _(mo):
     mo.md(r"""
     Pluto finds the diagonals `i + j`. All dependences stay within a diagonal, so the outer
-    loop is parallel. Feautrier runs all `S` first and then the products for one `i` after the
-    other. Its
-    outer loop is serial, and `j` is parallel.
+    loop is parallel. Feautrier runs all `S` first and then the products, one value of `i`
+    after the other. Its outer loop is serial, and `j` is parallel.
 
     **Exercise.** Check the last sentence. Print the loops of Feautrier's schedule.
     """)

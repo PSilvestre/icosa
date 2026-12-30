@@ -87,7 +87,8 @@ def _(double, ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The operations `|`, `&`, `-`, `<=`, `==` and `is_empty()` work on relations too. `pairs()` takes the place of `points()`.
+    The operations `|`, `&`, `-`, `<=`, `==` and `is_empty()` work on relations too.
+    `pairs()` takes the place of `points()`.
     """)
 
 
@@ -142,7 +143,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** Relate each point of `grid` to its lower neighbour and plot the relation. Which points have no target?
+    **Exercise.** Relate each point of `grid` to its lower neighbour and plot the relation.
+    Which points have no target?
     """)
 
 
@@ -195,8 +197,9 @@ def _(right, solution):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** `line` contains the integers from 0 to 5 without 2. Restrict the step
-    to `line` before the composition, then after it. Why do the results differ?
+    **Exercise.** `line` contains the integers from 0 to 5 without 2. Compose `A[i] ->
+    A[i+1]` with itself. Restrict it to `line` before the composition, then after it. Why do
+    the results differ?
     """)
 
 
@@ -210,7 +213,7 @@ def _(ic, solution):
             inside.then(inside).pairs(),
             successor.then(successor).restrict(line, line).pairs(),
         ),
-        "The path from 1 to 3 goes through 2. If every successor must stay in `line`, this path is "
+        "The path from 1 to 3 goes through 2. If every step must stay in `line`, this path is "
         "not possible. If only the ends must lie in `line`, it is.",
     )
 
@@ -300,10 +303,10 @@ def _(mo):
     mo.md(r"""
     One or more steps of `A[i] -> A[i+1]` reach every larger integer.
 
-    The closure of some relations cannot be written with a Presburger formula, and for others
-    the search takes too long. Icosa then
-    returns a relation that contains all correct pairs and possibly more. `is_exact` tells
-    whether the result is known to be exact.
+    The closure of some relations cannot be written with a Presburger formula, and for
+    others the search takes too long. Icosa then returns a relation that contains all
+    correct pairs and possibly more. `is_exact` tells whether the result is known to be
+    exact.
     """)
 
 

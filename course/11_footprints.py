@@ -17,9 +17,9 @@ def _(mo):
     mo.md(r"""
     # 11. Footprints and communication
 
-    If only a part of a result is needed, only a part of the work is necessary. This notebook
-    computes which inputs a group of instances needs, and which data several devices must
-    exchange.
+    If only a part of a result is needed, only a part of the work is necessary. This
+    notebook computes which inputs a group of instances needs, and which data several
+    devices must exchange.
 
     We use a program with two stages. `M` squares its input, and `Y` adds two neighbours.
 
@@ -90,8 +90,8 @@ def _(mo):
     mo.md(r"""
     ## Tiles that recompute values
 
-    We split the outputs into tiles of equal size. Every tile computes the values of `M` that
-    it needs, and no tile waits for another one.
+    We split the outputs into tiles of equal size. Every tile computes the values of `M`
+    that it needs, and no tile waits for another one.
     """)
 
 
@@ -129,11 +129,11 @@ def _(mo):
 
     | | Computed values of `M` | Consequence |
     |:--|:--|:--|
-    | Compute each value once | 9 | Tiles that share a value depend on each other, or `M` runs completely before `Y` and all 9 values need memory |
+    | Compute each value once | 9 | Tiles wait for each other, or all 9 values are computed and stored first |
     | Recompute per tile | 9 to 16 | Tiles are independent, and each one stores only its footprint |
 
-    **Exercise.** `Y[i]` now reads three values: `M[i]`, `M[i+1]` and `M[i+2]`. How many values
-    do tiles of size 4 compute, and how many of them are repeated?
+    **Exercise.** `Y[i]` now reads three values: `M[i]`, `M[i+1]` and `M[i+2]`. How many
+    values do tiles of size 4 compute, and how many of them are repeated?
     """)
 
 
@@ -150,8 +150,8 @@ def _(ic, outputs, solution, work):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** Back to two values per output. What is the smallest tile size among 1, 2, 4
-    and 8 that repeats at most 2 values?
+    **Exercise.** Back to two values per output. What is the smallest tile size among 1, 2,
+    4 and 8 that repeats at most 2 values?
     """)
 
 
@@ -190,8 +190,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `computes.then(stencil)` contains everything a device needs. Without the elements that it
-    owns, the missing ones are left. Device 0 needs `x[4]`, and device 1 needs `x[3]`.
+    `computes.then(stencil)` contains everything a device needs. Without the elements that
+    it owns, the missing ones are left. Device 0 needs `x[4]`, and device 1 needs `x[3]`.
 
     `missing.then(owns.T)` relates each device to the owner of its missing elements. Each
     pair stands for a message from the second device to the first.
@@ -206,8 +206,8 @@ def _(missing, owns, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** `F[i]` now needs all elements from `x[i-2]` to `x[i+2]`. Which elements are
-    missing on each device?
+    **Exercise.** `F[i]` now needs all elements from `x[i-2]` to `x[i+2]`. Which elements
+    are missing on each device?
     """)
 
 
@@ -275,12 +275,12 @@ def _(mo):
 
     ## Time and memory together
 
-    There is often no single best solution. A solution is worth considering if no other one is
-    at least as good in every respect and better in one. These solutions form the **Pareto
-    frontier**.
+    There is often no single best solution. A solution is worth considering if no other one
+    is at least as good in every respect and better in one. These solutions form the
+    **Pareto frontier**.
 
-    For each tile size, we compare the number of computed values with the number of values that
-    one tile has to store.
+    For each tile size, we compare the number of computed values with the number of values
+    that one tile has to store.
     """)
 
 
@@ -310,8 +310,8 @@ def _(show, tiles):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Tiles of size 5 compute as many values as tiles of size 4 but store more, so we never use
-    them. Which of the other sizes is best depends on how expensive memory is.
+    Tiles of size 5 compute as many values as tiles of size 4 but store more, so we never
+    use them. Which of the other sizes is best depends on how expensive memory is.
     """)
 
 

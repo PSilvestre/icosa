@@ -97,9 +97,10 @@ def _simplify(doc):
         heading.attrs = {}
     slugs = {title: slug for slug, title in CHAPTERS}
     for name in doc.select("em"):
-        if name.string in slugs:
+        title = " ".join(name.get_text().split())
+        if title in slugs:
             name.name = "a"
-            name.attrs = {"data-chapter": slugs[name.string]}
+            name.attrs = {"data-chapter": slugs[title]}
     for math in doc.select("marimo-tex"):
         value = math.get_text()
         block = value.startswith("||[")

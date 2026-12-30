@@ -84,8 +84,8 @@ def _(mo):
 
     ## Reversal and interchange
 
-    **Reversal** runs a loop backwards. Its variable gets a minus sign. Reversal alone rarely
-    helps, but it can make another transformation legal. *Tiling* below uses it.
+    **Reversal** runs a loop backwards. Its variable gets a minus sign. Reversal alone
+    rarely helps, but it can make another transformation legal. *Tiling* below uses it.
     """)
 
 
@@ -151,7 +151,7 @@ def _(mo):
 
     Interchange decides which index changes fastest. Here it makes `i` change fastest. C
     stores a matrix row by row, so this order is usually slower. If a program already runs
-    `j` in the outer loop, an interchange makes it faster.
+    `j` in the outer loop, an interchange usually makes it faster.
     """)
 
 
@@ -170,8 +170,8 @@ def _(mo):
     ## Fusion and fission
 
     **Fusion** puts two loops into one. Instances that use the same data then run closer
-    together, so the data is more often still in the cache. Here `S[i]` and the products with the same `i` share the
-    outer loop.
+    together, so the data is more often still in the cache. Here `S[i]` and the products
+    with the same `i` share the outer loop.
     """)
 
 
@@ -279,9 +279,9 @@ def _(mo):
     first one with a nonzero distance. Here the outer loop carries the first dependence
     and the inner loop the second one, so neither loop is parallel.
 
-    **Skewing** adds one loop variable to another: `[i,j]` becomes `[i,i+j]`. This alone does
-    not change the order. After an interchange the time is `[i+j,i]`, and the outer loop runs
-    over the diagonals `i + j`. This can make the inner loop parallel.
+    **Skewing** adds one loop variable to another: `[i,j]` becomes `[i,i+j]`. This alone
+    does not change the order. After an interchange the time is `[i+j,i]`, and the outer
+    loop runs over the diagonals `i + j`. This can make the inner loop parallel.
     """)
 
 
@@ -295,7 +295,8 @@ def _(grid, ic, show, stencil):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    We can draw the dependences between the new times. The first coordinate runs to the right.
+    We can draw the dependences between the new times. The first coordinate runs to the
+    right.
     """)
 
 
@@ -364,8 +365,8 @@ def _(grid, ic, solution):
 
     solution(
         [inner_is_parallel(a) for a in (1, 2)],
-        "2. The distances are `[1,-1]` and `[0,1]`. The first coordinate of the new "
-        "distances is `a - 1` and 1. The outer loop carries both only if `a - 1` is positive.",
+        "2. The distances are `[1,-1]` and `[0,1]`. The new distances start "
+        "with `a - 1` and with 1. The outer loop carries both only if `a - 1` is positive.",
     )
 
 
@@ -410,9 +411,9 @@ def _(addition, ic, matrix, show):
 def _(mo):
     mo.md(r"""
     The two outer loops run over the tiles, and the two inner loops over the points of one
-    tile. The arrows lead from each instance to the next one. `map()` returns the schedule as
-    a relation. `before.then(before)` contains the pairs with another instance in between.
-    Without them, only neighbours in time are left.
+    tile. The arrows lead from each instance to the next one. `map()` returns the schedule
+    as a relation. `before.then(before)` contains the pairs with another instance in
+    between. Without them, only neighbours in time are left.
     """)
 
 
@@ -448,8 +449,9 @@ def _(mo):
     result of `T[0,2]`. The reason is the distance `[0, 1, -1]`: a dependence that goes
     back in `j` can lead to an earlier tile.
 
-    After the reversal of `j` the distance between products is `[0, 1, 1]`, and none of them
-    goes back. The first level already orders `S` before `T`, and its size 1 keeps it that way.
+    After the reversal of `j` the distance between products is `[0, 1, 1]`, so no dependence
+    goes back in `i` or `j`. The first level already orders `S` before `T`, and its size 1
+    keeps it that way.
     """)
 
 
@@ -464,9 +466,9 @@ def _(ic, problem, reversed_j, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `t1` and `t2` count the tiles of `T`. `j` runs backwards, so Icosa counts `t5` upwards and
-    computes `x1 = -t5`. The loop of `S` is cut into blocks too, because `S` and `T` share the
-    levels.
+    `t1` and `t2` count the tiles of `T`. `j` runs backwards, so Icosa counts `t5` upwards
+    and computes `x1 = -t5`. The loop of `S` is cut into blocks too, because `S` and `T`
+    share the levels.
     """)
 
 
@@ -542,8 +544,8 @@ def _(mo):
 
     In the tiled product, the loop of `S` was cut into blocks as well. A **schedule tree**
     avoids this. It is a schedule with branches, and each branch holds a group of instances,
-    here one statement. `Edit.split` creates the branches and runs them one after the other. `path` finds a branch, and an edit with this
-    path changes only that branch.
+    here one statement. `Edit.split` creates the branches and runs them one after the other.
+    `path` finds a branch, and an edit with this path changes only that branch.
     """)
 
 
@@ -617,9 +619,9 @@ def _(mo):
     | Strip-mining | `[floor(i/4), i]` | `Edit.strip` |
     | Tiling | `[floor(i/2), floor(j/2), i, j]` | `Edit.tile` |
 
-    Icosa has no edits for unroll-and-jam or diamond tiling, and it does not split index sets
-    automatically.
-    *Scheduling a program* searches for a good schedule instead of building it by hand.
+    Icosa has no edits for unroll-and-jam or diamond tiling, and it does not split index
+    sets automatically. *Scheduling a program* searches for a good schedule instead of
+    building it by hand.
     """)
 
 

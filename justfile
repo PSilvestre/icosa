@@ -129,7 +129,7 @@ ci-native: (differential "--cases" "128") bench-check adapter-test cuda-compile
 # The CI job that needs uv and clang++.
 ci-python: python-test (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering
 
-# The CI job that needs uv, clang++ and Chrome.
+# The CI job that needs uv, rustc and Chrome.
 ci-course: rnn rnn-preview course-test
 
 # The CI job that builds the browser wheel and exports the course.
@@ -225,18 +225,20 @@ course-wheel:
 course-web: course-setup course-wheel
     PYTHONPATH=course target/course/venv/bin/python -B tools/export_course.py
 
-# Open copies of the notebooks in the editor. Delete target/course/work to start again.
+# Open copies of the notebooks in the editor and keep earlier changes to them.
+# Delete target/course/work to start again.
 course *args:
     #!/usr/bin/env bash
     set -euo pipefail
     test -x target/course/venv/bin/marimo || just course-setup
     mkdir -p target/course/work
-    for file in course/[0-9][0-9]_*.py course/lesson.py; do
+    cp course/lesson.py target/course/work/
+    for file in course/[0-9][0-9]_*.py; do
         test -e "target/course/work/${file##*/}" || cp "$file" target/course/work/
     done
     cd target/course/work && ../venv/bin/marimo edit . "$@"
 
-# Run the notebooks, exercises and programs, and compare the results with plain loops.
+# Run the notebooks, exercises and programs, and check their results.
 course-test: course-setup
     cd course && ../target/course/venv/bin/marimo check --strict [0-9][0-9]_*.py
     target/course/venv/bin/python -B course/test_notebooks.py

@@ -1,7 +1,8 @@
 # Polyhedral compilation with Icosa
 
-Twelve [marimo](https://marimo.io/) notebooks. They need basic Python and no knowledge of
-compilers.
+This course shows how to describe loops with sets of integers, how to change their order
+safely, and how to generate code from the result. It consists of twelve
+[marimo](https://marimo.io/) notebooks. You need basic Python, but no knowledge of compilers.
 
 | | Notebook | Content |
 |--:|:--|:--|
@@ -18,8 +19,8 @@ compilers.
 | 11 | [Footprints and communication](11_footprints.py) | Recomputation, data exchange |
 | 12 | [Code generation](12_code.py) | Loop bounds, a complete program |
 
-Read the first five in order. After that you can choose, but *Inside the scheduler* follows
-*Scheduling a program*.
+Read the first five in order. After that you can choose, but read *Scheduling a program*
+before *Inside the scheduler* and *Memory*.
 
 ## Run the notebooks
 
@@ -42,10 +43,11 @@ writes `book.json`, from which the website builds its pages.
 - [lesson.py](lesson.py) holds the contents and the helpers `show` and `solution`. `show`
   displays the code of its cell and the value. `solution` folds them together with a reason.
 - [reading.py](reading.py) turns a run of the notebooks into `book.json`.
-- [programs](programs/) are the examples of the website's editor, and
-  [playground.py](playground.py) runs them. The number in a file name is the notebook to read.
-- [test_notebooks.py](test_notebooks.py) compares every printed result and every plot with
-  plain Python loops. A new result needs an entry. Run it with `just course-test`.
+- [programs](programs/) holds the examples of the website's editor, and
+  [playground.py](playground.py) runs them. A file name starts with the number of the notebook
+  that explains the idea. Some programs use functions that the notebooks do not show.
+- [test_notebooks.py](test_notebooks.py) checks every printed result and every plot, with plain
+  Python loops where this is practical. A new result needs an entry. Run it with `just course-test`.
 
 The course follows the style of
 [Hands-on Polyhedral](https://github.com/PSilvestre/polyhedral-model-tutorials).

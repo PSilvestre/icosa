@@ -101,12 +101,12 @@ def _(mo):
 
     ## Goals
 
-    A rule made with `Rule.before` must hold. `facts.problem()` creates three of them: `RAW`,
-    `WAR` and `WAW`. `Rule.near` is a goal: the solver tries to keep the time between the two
-    instances of each pair short.
+    A rule made with `Rule.before` must hold. `facts.problem()` creates three of them:
+    `RAW`, `WAR` and `WAW`. `Rule.near` is a goal: the solver tries to keep the time between
+    the two instances of each pair short.
 
-    We ask for a short time between writing and reading `Z`. The value is then more likely to
-    be in the cache when it is read.
+    We ask for a short time between writing and reading `Z`. The value is then more likely
+    to be in the cache when it is read.
     """)
 
 
@@ -121,10 +121,10 @@ def _(facts, ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The names `u`, `v`, `w`, `b3` and `b4` stand for the five entries of a time:
-    `S[i] -> [i,0,0,i,0]` and `T[i,j] -> [i+j,i,1,i,j]`. The first two entries are loops. The
-    third one puts `S` before `T`. The last two repeat the loop variables, so that every
-    instance has its own time.
+    The names `u`, `v`, `w`, `b3` and `b4` stand for the five entries of a time: `S[i] ->
+    [i,0,0,i,0]` and `T[i,j] -> [i+j,i,1,i,j]`. The first two entries are loops. The third
+    one puts `S` before `T`. The last two repeat the loop variables, so that every instance
+    has its own time.
 
     The first loop runs over the diagonals `i + j`. Each iteration contains `S[k]` and all
     products that are added to `Z[k]`. No dependence leaves an iteration, so the outer loop
@@ -144,8 +144,9 @@ def _(close, found, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Goals often contradict each other. In the next problem `U[0]` to `U[3]` run one after the
-    other. `V` has no dependences, but we want it close to the first and to the last `U`.
+    Goals often contradict each other. In the next problem `U[0]` to `U[3]` run one after
+    the other. `V` has no dependences, but we want it close to the first and to the last
+    `U`.
     """)
 
 
@@ -209,9 +210,8 @@ def _(mo):
     ## Fusion
 
     A solver also decides which statements share a loop. `fusion="joint"` keeps them
-    together. `"separate"` gives each statement its own loop, unless statements depend on each
-    other in both directions. With `"auto"`, the default,
-    Icosa decides.
+    together. `"separate"` gives each statement its own loop, unless statements depend on
+    each other in both directions. With `"auto"`, the default, Icosa decides.
     """)
 
 
@@ -227,8 +227,8 @@ def _(mo):
     Fusion keeps the zero and the first product close together in time. Separate loops are
     simpler and need no conditions. Here the order is also the one of the original program.
 
-    **Exercise.** `P` computes an element that `Q` reads. Solve the problem with `"joint"` and
-    with `"separate"`. How many iterations of its loop pass between `P[0]` and `Q[0]`?
+    **Exercise.** `P` computes an element that `Q` reads. Solve the problem with `"joint"`
+    and with `"separate"`. How many iterations of its loop pass between `P[0]` and `Q[0]`?
 
     ```c
     P:  x[i] = f(i);        // 0 <= i < 4
@@ -372,7 +372,8 @@ def _(cycle, ic, solution):
 def _(mo):
     mo.md(r"""
     Some cycles exist only for certain sizes. `analyze_cycle` searches all values of the
-    parameters. If the search becomes too expensive, its `kind` is `"inconclusive"`.
+    parameters. If the search becomes too expensive, the `kind` of the result is
+    `"inconclusive"`.
     """)
 
 
@@ -393,15 +394,15 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    For `N = 3` the rules form a cycle. For `N = 2` the second rule has no pairs, so there is
-    none.
+    For `N = 3` the rules form a cycle. For `N = 2` the second rule has no pairs, so there
+    is none.
 
     ## When a solver finds nothing
 
     A solver can fail although a schedule exists, because it searches only a certain
     **family** of schedules. The solver `"shared"` uses the same formula for all statements,
-    plus an offset for each. By default this formula is the first loop variable, so it cannot
-    reverse a loop.
+    plus an offset for each. By default this formula is the first loop variable, so it
+    cannot reverse a loop.
     """)
 
 
@@ -423,8 +424,8 @@ def _(backwards, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `Exhausted` means that none of the schedules it tried is legal. There is no cycle, and the
-    default solver `"pluto"` finds the reversal.
+    `Exhausted` means that none of the schedules it tried is legal. There is no cycle, and
+    the default solver `"pluto"` finds the reversal.
 
     So there are three different answers:
 

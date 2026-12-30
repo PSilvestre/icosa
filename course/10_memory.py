@@ -17,9 +17,9 @@ def _(mo):
     mo.md(r"""
     # 10. Memory
 
-    A value occupies memory from its computation until its last use. The schedule decides how
-    many values exist at the same time. This notebook shows how to share memory between values
-    and how to check that this is safe.
+    A value occupies memory from its computation until its last use. The schedule decides
+    how many values exist at the same time. This notebook shows how to share memory between
+    values and how to check that this is safe.
     """)
 
 
@@ -46,9 +46,9 @@ def _(mo):
     ```
 
     All iterations use the same variable `t`. We want to split the loop, so that all `W` run
-    before all `U`. We count the dependences that this violates, for three ways to store `t`:
-    in one variable, in an array with one element per iteration, and in an array with two
-    elements.
+    before all `U`. We count the dependences that this violates, for three ways to store
+    `t`: in one variable, in an array with one element per iteration, and in an array with
+    two elements.
     """)
 
 
@@ -95,9 +95,9 @@ def _(mo):
 
     ## Live values
 
-    A value is **live** from the instance that computes it to the last instance that reads it.
-    The largest number of values that are live at the same time determines how much memory a
-    schedule needs.
+    A value is **live** from the instance that computes it to the last instance that reads
+    it. The largest number of values that are live at the same time determines how much
+    memory a schedule needs.
 
     `memory` computes this for a schedule of a fixed size. `instantiate` computes
     the steps of the schedule. For each statement we give the size
@@ -123,11 +123,11 @@ def _(domain, ic, original, show, split):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The original order needs one value of 8 bytes at a time. After the split, all four values
-    are live between the two loops.
+    The original order needs one value of 8 bytes at a time. After the split, all four
+    values are live between the two loops.
 
-    **Exercise.** How many bytes does the split need if the second loop runs backwards? Think
-    about the moment when most values are live.
+    **Exercise.** How many bytes does the split need if the second loop runs backwards?
+    Think about the moment when most values are live.
     """)
 
 
@@ -198,11 +198,11 @@ def _(show, sizes, sums):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    It finds an order that is as good as the diagonals. The search does not try all orders. If
-    its result is too large, a better order may still exist.
+    It finds an order that is as good as the diagonals. The search does not try all orders.
+    If its result is too large, a better order may still exist.
 
-    **Exercise.** In another schedule, all `S` run at the beginning. After that, `T` and `E` run
-    by diagonals as before. How many bytes does it need?
+    **Exercise.** In another schedule, all `S` run at the beginning. After that, `T` and `E`
+    run by diagonals as before. How many bytes does it need?
     """)
 
 
@@ -284,8 +284,9 @@ def _(mo):
     An instance can store its result in the location of a value that it reads, if no other
     instance needs this value later. In `x = f(x)` one location is enough.
 
-    `check_reuse` rejects this by default. Unlike `Accesses`, it does not assume that an instance
-    reads before it writes. `in_place` names the reads that are finished before the write starts.
+    `check_reuse` rejects this by default. Unlike `Accesses`, it does not assume that an
+    instance reads before it writes. `in_place` names the reads that are finished before the
+    write starts.
     """)
 
 

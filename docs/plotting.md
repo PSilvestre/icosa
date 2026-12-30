@@ -113,7 +113,7 @@ demo.interactive()
 
 Arrow plots need one space with one or two coordinates. They keep points
 without an arrow, bend long arrows around shorter ones and say when a pair
-leaves the points. A figure of one grid is cropped to it.
+leaves the points. A set or arrow plot of one grid is cropped to it.
 
 Blue source points map to teal image points. To inspect a skew, map
 `A[i,j]` to `B[i,i+j]`. For a projection, map it to `B[i]`. Wide lattices,

@@ -112,7 +112,8 @@ def _(show, triangle):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `count()` returns the number of points and `points()` lists them. Both need a finite set, and so does `plot()`.
+    `count()` returns the number of points and `points()` lists them. Both need a finite
+    set, and so does `plot()`.
     """)
 
 
@@ -156,7 +157,8 @@ def _(mo):
 
     To describe a convex shape, write one inequality for each edge.
 
-    **Exercise.** Define and plot a triangle with 4 rows. The bottom row has 7 points and starts at (0, 0).
+    **Exercise.** Define and plot a triangle with 4 rows. The bottom row has 7 points and
+    starts at (0, 0).
 
     ```
           x
@@ -181,7 +183,8 @@ def _(ic, solution):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** Define and plot a diamond that is 7 points wide and 7 points high. Its left corner is (0, 0).
+    **Exercise.** Define and plot a diamond that is 7 points wide and 7 points high. Its
+    left corner is (0, 0).
 
     ```
           x
@@ -311,7 +314,8 @@ def _(ic, show, window):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** Show in two ways that `triangle` and `square` have no point in common. Use a different operation each time.
+    **Exercise.** Show in two ways that `triangle` and `square` have no point in common. Use
+    a different operation each time.
     """)
 
 
@@ -359,7 +363,8 @@ def _(mo):
     mo.md(r"""
     ## Parameters
 
-    List the parameters in front of the set. This set describes a triangle for every value of `N`.
+    List the parameters in front of the set. This set describes a triangle for every value
+    of `N`.
     """)
 
 
@@ -373,7 +378,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `bind` replaces parameters with numbers. `plot()`, `count()` and `points()` need a number for every parameter.
+    `bind` replaces parameters with numbers. `plot()`, `count()` and `points()` need a
+    number for every parameter.
     """)
 
 

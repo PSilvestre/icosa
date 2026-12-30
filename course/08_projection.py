@@ -52,7 +52,7 @@ def _(ic, show):
 def _(mo):
     mo.md(r"""
     `project(0)` keeps the old `j`, and `project(1)` keeps `i`. Icosa names the remaining
-    coordinate `i` in both cases. Here both have the same range.
+    coordinate `i` in both cases. Here the two results are equal.
 
     In a loop nest with `i` outside, `project(1)` gives the bounds of the loop over `i`.
 
@@ -92,8 +92,8 @@ def _(mo):
     mo.md(r"""
     ## For all
 
-    There is no operation for "for **all** `j`". Look for counterexamples instead: a statement
-    holds for all `j` if no `j` exists for which it is wrong.
+    There is no operation for "for **all** `j`". Look for counterexamples instead: a
+    statement holds for all `j` if no `j` exists for which it is wrong.
 
     Which columns of this set are complete? A column contains the points with the same `i`.
     """)
@@ -146,7 +146,8 @@ def _(mo):
     mo.md(r"""
     ## First and last points
 
-    `lex_min` returns the first point in lexicographic order. On a set, it needs a fixed size.
+    `lex_min` returns the first point in lexicographic order. On a set, it needs a fixed
+    size.
     """)
 
 
@@ -158,8 +159,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    On a relation, `lex_min` and `lex_max` keep the first or the last target of every source.
-    This also works with parameters.
+    On a relation, `lex_min` and `lex_max` keep the first or the last target of every
+    source. This also works with parameters.
     """)
 
 
@@ -199,10 +200,10 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `earlier_writes` leads from every write to the later reads of the same element. Its reverse
-    leads from a read to the earlier writes. `times`
-    goes from a read to the times of these writes. `lex_max` keeps the latest time, and
-    `schedule.T` turns it back into an instance.
+    `earlier_writes` leads from every write to the later reads of the same element. Its
+    reverse leads from a read to the earlier writes. `times` goes from a read to the times
+    of these writes. `lex_max` keeps the latest time, and `schedule.T` turns it back into an
+    instance.
 
     **Exercise.** Which instance is the last one that reads `A[i]`? The instance `T[i,j]`
     reads it.
@@ -342,8 +343,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The largest `i` in the polyhedron is 7/2, but the largest integer point has `i = 3`. This
-    is why Icosa rounds the bounds of a loop.
+    The largest `i` in the polyhedron is 7/2, but the largest integer point has `i = 3`.
+    This is why Icosa rounds the bounds of a loop.
     """)
 
 

@@ -509,7 +509,8 @@ def _(mo):
     mo.md(r"""
     `F` can read the value of `D` or the value of `E`, so both must run before it.
 
-    **Exercise.** Remove the condition, so that `E` always writes. Which flow dependence disappears?
+    **Exercise.** Remove the condition, so that `E` always writes. Which flow dependence
+    disappears?
     """)
 
 
