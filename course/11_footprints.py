@@ -163,7 +163,7 @@ def _(needs, solution, work):
             for size in (1, 2, 4, 8)
             if work(size, needs) - needs.range().count() <= 2
         ),
-        "4. It computes 10 values and repeats one. Tiles of size 2 compute 12 and repeat three.",
+        "The answer is 4. It computes 10 values and repeats one. Tiles of size 2 compute 12 and repeat three.",
     )
 
 

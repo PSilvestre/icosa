@@ -1,7 +1,7 @@
 # Polyhedral compilation with Icosa
 
 This course shows how to describe loops with sets of integers, how to change their order
-safely, and how to generate code from the result. It consists of twelve
+safely, and how to generate code from the result. It consists of 13
 [marimo](https://marimo.io/) notebooks. You need basic Python, but no knowledge of compilers.
 
 Read it on the [website](https://pedrosilvestre.com/projects/icosa/guide/), where every
@@ -21,9 +21,11 @@ notebook also runs in the browser. This folder holds the sources.
 | 10 | [Memory](https://pedrosilvestre.com/projects/icosa/guide/memory/) | Live values, shared storage |
 | 11 | [Footprints and communication](https://pedrosilvestre.com/projects/icosa/guide/footprints/) | Recomputation, data exchange |
 | 12 | [Code generation](https://pedrosilvestre.com/projects/icosa/guide/code/) | Loop bounds, a complete program |
+| 13 | [Choosing a schedule by cost](https://pedrosilvestre.com/projects/icosa/guide/costs/) | Ranking, time against memory, saved problems |
 
 Read the first five in order. After that you can choose, but read *Scheduling a program*
-before *Inside the scheduler* and *Memory*.
+before *Inside the scheduler* and *Memory*, and *Memory* before *Choosing a schedule by
+cost*.
 
 ## Run the notebooks
 

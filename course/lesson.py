@@ -22,6 +22,7 @@ CHAPTERS = [
     ("memory", "Memory"),
     ("footprints", "Footprints and communication"),
     ("code", "Code generation"),
+    ("costs", "Choosing a schedule by cost"),
 ]
 
 # marimo reports the mode "edit" for these pages too, although they have no editor.

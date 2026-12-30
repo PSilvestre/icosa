@@ -365,7 +365,7 @@ def _(grid, ic, solution):
 
     solution(
         [inner_is_parallel(a) for a in (1, 2)],
-        "2. The distances are `[1,-1]` and `[0,1]`. The new distances start "
+        "The answer is 2. The distances are `[1,-1]` and `[0,1]`. The new distances start "
         "with `a - 1` and with 1. The outer loop carries both only if `a - 1` is positive.",
     )
 

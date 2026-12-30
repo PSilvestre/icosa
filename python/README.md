@@ -12,7 +12,7 @@ Each code block starts with its own imports.
 Use `just python-test` to build and test a wheel in an isolated environment.
 
 For a structured introduction, read the [course](https://pedrosilvestre.com/projects/icosa/guide/).
-Its twelve chapters explain polyhedral compilation with Icosa. The exercises have
+Its 13 chapters explain polyhedral compilation with Icosa. The exercises have
 solutions. Run `just course` from the repository root to edit the notebooks.
 
 ## Start with a grid

@@ -272,7 +272,7 @@ def _(ic, ring, solution):
     three_points = ic.Relation("{ R[i] -> W[j] : i - 2 <= j <= i and 0 <= i,j < 8 }")
     solution(
         [ring(size, three_points).status for size in (1, 2, 3)],
-        "3. With 2 locations, `W[2]` overwrites the value of `W[0]`, which `R[2]` still needs.",
+        "The answer is 3. With 2 locations, `W[2]` overwrites the value of `W[0]`, which `R[2]` still needs.",
     )
 
 

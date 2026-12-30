@@ -26,7 +26,7 @@ REPLACES = {
         "75_extension"
     ),
     "scheduling": (
-        "15_waves 20_objectives 22_conflicts 31_search 32_parameters 61_ranges"
+        "15_waves 20_objectives 22_conflicts 32_parameters 61_ranges"
     ),
     "solvers": "13_farkas 14_solvers 60_coordinates",
     "projection": (
@@ -37,12 +37,13 @@ REPLACES = {
         "04_counting 45_division 49_quasi 50_pieces 51_pullback 52_periods 69_guarded "
         "70_folds"
     ),
-    "memory": "18_memory 19_reuse 33_budget 34_improve 36_storage 62_streaming",
+    "memory": "18_memory 19_reuse 36_storage 62_streaming",
     "footprints": (
-        "16_demand 17_precision 21_frontier 27_shards 28_events 29_footprints "
+        "16_demand 17_precision 27_shards 28_events 29_footprints "
         "30_recomputation 63_distributed"
     ),
     "code": "23_rust 24_c 25_cuda 26_layouts 68_fibers 76_scans",
+    "costs": "21_frontier 31_search 33_budget 34_improve",
 }
 
 

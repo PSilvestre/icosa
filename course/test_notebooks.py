@@ -23,7 +23,7 @@ PRODUCTS = set(product(range(4), repeat=2))
 
 
 def drawn(svg):
-    """Return the points of a plot and its arrows as pairs of points."""
+    """Return the points of a plot and its arrows as pairs, or count the circles of a chart."""
 
     def points(pattern):
         for match in re.findall(pattern, svg):
@@ -36,7 +36,13 @@ def drawn(svg):
     found = {p for (p,) in points(f'aria-label="{point}"')}
     found |= set(points(f"<title>{point} → {point}</title>"))
     if not found:
-        raise ValueError("a plot without points or arrows needs its own check")
+        circles = re.findall(r'<circle [^>]*fill="(.*?)"', svg)
+        if not circles:
+            raise ValueError("this kind of plot needs its own check")
+        return {
+            "filled": len(circles) - circles.count("none"),
+            "open": circles.count("none"),
+        }
     return found
 
 
@@ -882,6 +888,65 @@ class Code(Course):
         return check
 
 
+class Costs(Course):
+    """Measure each schedule with a list of live values, and simulate the pipeline."""
+
+    def peak(self, order, readers):
+        """Count 8 bytes for each value from its computation to its last reader."""
+        step = {x: n for n, x in enumerate(order)}
+        ends = {x: max(step[r] for r in found) for x, found in readers.items()}
+        live = lambda n: sum(step[x] <= n <= ends[x] for x in readers)
+        return 8 * max(map(live, range(len(order))))
+
+    def makespan(self, buffers, loads):
+        """Start each load as soon as a disk and the buffer of block i - buffers are free."""
+        disks, processor, done = [0] * loads, 0, []
+        for block in range(8):
+            free = done[block - buffers] if block >= buffers else 0
+            disk = disks.index(min(disks))
+            disks[disk] = max(disks[disk], free) + 4
+            processor = max(processor, disks[disk]) + 2
+            done.append(processor)
+        return processor
+
+    def test_results(self):
+        _, results = run("13_costs.py")
+        zeros = [("S", k) for k in range(7)]
+        products = [("T", *p) for p in sorted(PRODUCTS)]
+        sends = [("E", k) for k in range(7)]
+        updates = [
+            [x for x in [*zeros, *products, *sends] if sum(x[1:]) == k]
+            for k in range(7)
+        ]
+        readers = {a: [b] for cell in updates for a, b in pairwise(cell)}
+        costs = {
+            "at the end": self.peak(zeros + products + sends, readers),
+            "by diagonal": self.peak([x for cell in updates for x in cell], readers),
+        }
+        excess = lambda budget: {n: str(max(0, c - budget)) for n, c in costs.items()}
+        times = [{k: self.makespan(k, loads) for k in range(1, 6)} for loads in (2, 1)]
+        frontier = len(set(times[0].values()))
+        apart = [(n, i) for n in "WU" for i in range(4)]
+        fused = [(n, i) for i in range(4) for n in "WU"]
+        uses = {("W", i): [("U", i)] for i in range(4)}
+        self.compare(
+            results,
+            [
+                repr(("by diagonal", {n: [str(c)] for n, c in costs.items()})),
+                repr(("by diagonal", excess(32))),
+                repr((None, excess(15))),
+                repr(times[0]),
+                {"filled": frontier, "open": 5 - frontier},
+                repr(times[1]),
+                repr(([str(self.peak(apart, uses))], [str(self.peak(fused, uses))])),
+                runs(fused),
+                repr((None, [str(self.peak(apart[:4] + apart[:3:-1], uses))])),
+                "True",
+                "data requires P[0] before L[0] at {}",
+            ],
+        )
+
+
 class Website(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -913,6 +978,7 @@ class Website(unittest.TestCase):
                 len(page.select("[data-exercise]")), len(chapter["exercises"])
             )
             for solution in page.select("details"):
+                self.assertFalse(solution.select("ol"), "an answer became a list")
                 solution.decompose()
             visible = [code.get_text() for code in page.select("pre.python")]
             execute("\n\n".join(visible))
