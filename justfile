@@ -123,11 +123,12 @@ verify: fmt-check lint test deadcode deslop deny typos docs
 # The CI job that tests the serial build and the backup counting method.
 ci-variants: serial diagnostics
 
-# The CI job that needs clang++, ISL with its headers and LLVM.
-ci-native: (differential "--cases" "128") bench-check adapter-test
+# The CI job that needs uv, clang++, ISL with its headers and LLVM.
+# The ISL adapter and the CUDA backend share one build of the library.
+ci-native: (differential "--cases" "128") bench-check adapter-test cuda-compile
 
 # The CI job that needs uv and clang++.
-ci-python: python-test cuda-compile (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering
+ci-python: python-test (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering
 
 # The CI job that needs uv, clang++ and Chrome.
 ci-course: rnn rnn-preview course-test
