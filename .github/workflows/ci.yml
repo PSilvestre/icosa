@@ -1,6 +1,7 @@
 name: ci
 
 # Every job runs one recipe of the justfile, so each can be repeated locally.
+# The build caches are keyed by the justfile, because a cache is never updated under its old key.
 on:
   workflow_dispatch:
   push:
@@ -25,10 +26,28 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('justfile') }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.60.0,cargo-nextest,cargo-deny@0.22.3,cargo-machete@0.10.1,typos@1.53.0,deslop-please@0.3.0
-      - run: just ci
+      - run: just verify
+
+  variants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('justfile') }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.60.0,cargo-nextest
+      - run: just ci-variants
 
   native:
     runs-on: ubuntu-latest
@@ -42,6 +61,8 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('justfile') }}
       - run: just ci-native
 
   python:
@@ -53,6 +74,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('justfile') }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.60.0,uv@0.14.0
@@ -67,6 +90,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('justfile') }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.60.0,uv@0.14.0
@@ -81,6 +106,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('justfile') }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.60.0,uv@0.14.0

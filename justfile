@@ -117,11 +117,11 @@ replay +args:
 prek:
     prek run --all-files
 
-# The checks to run before every commit.
+# The checks to run before every commit, and the first CI job. It needs the tools of `just install`.
 verify: fmt-check lint test deadcode deslop deny typos docs
 
-# The first CI job. It needs only Rust and the tools of `just install`.
-ci: verify serial diagnostics
+# The CI job that tests the serial build and the backup counting method.
+ci-variants: serial diagnostics
 
 # The CI job that needs clang++, ISL with its headers and LLVM.
 ci-native: (differential "--cases" "128") bench-check adapter-test
