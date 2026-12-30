@@ -18,8 +18,8 @@ def _(mo):
     mo.md(r"""
     # 4. Dependences
 
-    Changing the order of a program can change its result. Dependences tell us which
-    pairs of instances must keep their order.
+    Changing the order of a program can change its result. Dependences are the pairs of
+    statement instances whose order matters.
 
     Two statement instances are **dependent** if they access the same memory location,
     at least one of them writes it, and one runs before the other. If a new order
@@ -55,20 +55,21 @@ def _(mo):
     | **Output** (write after write) | write | write | `P` before `Q` |
 
     Flow carries a value from the write to the read. Anti and output dependences exist
-    only because `x` is used twice. If `Q` wrote to a new variable, both would disappear.
+    only because `x` holds two different values, one after the other. If `Q` wrote to
+    a new variable, both would disappear.
 
-    As in notebook 3, we describe the program by its execution times and its accesses.
-    Empty brackets mean that a statement has no loop around it.
+    As in *Modelling a program*, we describe the program by its schedule and its
+    accesses. Empty brackets mean that a statement has no loop around it.
     """)
 
 
 @app.cell
 def _(ic, show):
-    times = ic.Relation("{ P[] -> [0]; R[] -> [1]; Q[] -> [2] }")
+    x_schedule = ic.Relation("{ P[] -> [0]; R[] -> [1]; Q[] -> [2] }")
     x_writes = ic.Relation("{ P[] -> x[]; Q[] -> x[] }")
     x_reads = ic.Relation("{ R[] -> x[] }")
     show()
-    return times, x_reads, x_writes
+    return x_reads, x_schedule, x_writes
 
 
 @app.cell(hide_code=True)
@@ -78,14 +79,14 @@ def _(mo):
 
     1. `x_writes.then(x_reads.T)` links every write to every read of the same location.
        `T` reverses a relation, and `a.then(b)` applies `a` first and `b` second.
-    2. `times.lex_less_than(times)` contains every pair whose first instance runs earlier.
+    2. `x_schedule.lex_less_than(x_schedule)` contains every pair whose first instance runs earlier.
     3. The intersection keeps the pairs in which the write runs before the read.
     """)
 
 
 @app.cell
-def _(show, times, x_reads, x_writes):
-    earlier = times.lex_less_than(times)
+def _(show, x_reads, x_schedule, x_writes):
+    earlier = x_schedule.lex_less_than(x_schedule)
     show((x_writes.then(x_reads.T) & earlier).pairs())
     return (earlier,)
 
@@ -123,7 +124,8 @@ def _(mo):
     ```
 
     `T` reads `Z[i+j]` and then writes it. Icosa assumes this order in every instance:
-    all its reads happen before its writes.
+    all its reads happen before its writes. Split a statement that writes a location
+    and then reads it into two statements, or describe its order with `sites` and `phases`.
     """)
 
 
@@ -150,9 +152,9 @@ def _(reads, schedule, show, writes):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Read the result one line at a time. `S[i]` writes the element that `T[u,v]` reads
-    when `i = u + v`. `T[i,j]` writes the element that a later `T[u,v]` reads when
-    `i + j = u + v`.
+    Icosa names the coordinates of the second instance `u` and `v`. In the first line,
+    `S[i]` writes the element that `T[u,v]` reads when `i = u + v`. In the second line,
+    `T[i,j]` writes the element that a later `T[u,v]` reads when `i + j = u + v`.
 
     The plot shows the second line. Each arrow points from a write to a read. All
     instances on a diagonal have the same `i + j`, so they use the same element of `Z`.
@@ -188,8 +190,8 @@ def _(mo):
 
     ## Value-based dependences
 
-    `T[2,1]` sees only the value of the last write, `T[1,2]`. A **value-based**
-    dependence leaves out the pairs that a write in between has cut off.
+    `T[2,1]` sees only the value of the last write, `T[1,2]`. **Value-based**
+    dependences keep only the pairs with no other write in between.
 
     | Kind | From | To |
     |:--|:--|:--|
@@ -200,7 +202,7 @@ def _(mo):
     `Accesses` collects what the program does with memory. `must_writes` are writes
     that always happen. `entry` lists the locations that have a value before the
     program starts, and `exit` the ones that are used after it ends. `analyze` needs the
-    instances and their execution order.
+    instances and their order. `Times` turns a schedule into that order.
     """)
 
 
@@ -227,10 +229,22 @@ def _(mo):
     mo.md(r"""
     Only the short arrows remain. The long ones follow from chains of short ones:
     `T[0,3]` before `T[1,2]` and `T[1,2]` before `T[2,1]` give `T[0,3]` before `T[2,1]`.
-    An order that keeps the short arrows therefore keeps all of them.
+    An order that keeps the short arrows therefore keeps all of them. `closure()` adds
+    the pairs that follow from chains, and gives back the memory-based dependences.
+    """)
 
-    `facts.war` is empty for this program. `T` overwrites the element that it has just
-    read, so the output dependence that starts at `T` already protects this read.
+
+@app.cell
+def _(facts, flow, show):
+    show(facts.raw.closure().relation == flow)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `facts.war` is empty for this program. Each `T` overwrites the element that it has
+    just read, so the next write is in the same instance. The output dependences keep
+    the later writes in order. *Projection and bounds* computes the last write by hand.
 
     **Exercise.** `T[0,3]` also reads `Z[3]`. Where does its value come from?
     Predict the answer, then check it.
@@ -252,7 +266,8 @@ def _(mo):
     ## Checking a new order
 
     Which orders keep the result? We can run the program in any order and look.
-    This function executes the instances by increasing time.
+    This function sorts the instances by time and executes them. `pairs()` returns each
+    instance with its time.
     """)
 
 
@@ -289,8 +304,9 @@ def _(domain, ic, run, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The result is lost. The dependences tell us this without running anything.
-    Remove every dependent pair that the new order keeps. The remaining pairs are **violated**.
+    Every element is zero, because `S` runs last and erases the sums. The dependences
+    show this without running anything. Remove every dependent pair that the new order
+    keeps. The remaining pairs are **violated**.
     """)
 
 
@@ -309,28 +325,30 @@ def _(facts, show, zeros_last):
 def _(mo):
     mo.md(r"""
     An order without violations is always correct. An order with violations can still be
-    correct by luck or for a reason that the analysis does not know. Swapping the two
-    loops of `T` is an example.
+    correct. **Interchanging** the two loops of `T` is an example.
     """)
 
 
 @app.cell
 def _(arrows, domain, ic, products, show, violated):
-    swapped = ic.Relation("{ S[i] -> [0,i,0]; T[i,j] -> [1,j,i] }").restrict(domain)
-    show(arrows(products, violated=violated(swapped)))
-    return (swapped,)
+    interchanged = ic.Relation("{ S[i] -> [0,i,0]; T[i,j] -> [1,j,i] }").restrict(
+        domain
+    )
+    show(arrows(products, violated=violated(interchanged)))
+    return (interchanged,)
 
 
 @app.cell
-def _(run, schedule, show, swapped):
-    show(run(swapped) == run(schedule))
+def _(interchanged, run, schedule, show):
+    show(run(interchanged) == run(schedule))
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The swap reverses every arrow, but the sums stay the same because integer addition
-    can be done in any order. Dependence analysis does not use this fact, so it rejects the swap.
+    The interchange reverses every arrow, but the sums stay the same because integer
+    addition can be done in any order. Dependence analysis does not use this fact, so it
+    rejects the interchange.
 
     **Exercise.** Which of the two loops of `T` can run backwards without violating a
     dependence? Predict the answer from the arrows, then check both.
@@ -355,6 +373,45 @@ def _(domain, ic, solution, violated):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    ## Instances at the same time
+
+    Instances with the same time have no order, so they may run in **parallel**. A
+    dependent pair needs an order. If both ends get the same time, the pair is violated.
+
+    Here all instances with the same `i` run at the same time.
+    """)
+
+
+@app.cell
+def _(domain, ic, show, violated):
+    parallel_j = ic.Relation("{ S[i] -> [0,i,0]; T[i,j] -> [1,i,0] }").restrict(domain)
+    show(violated(parallel_j).is_empty())
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    **Exercise.** Can all instances of `T` on one diagonal run at the same time?
+    """)
+
+
+@app.cell(hide_code=True)
+def _(domain, ic, solution, violated):
+    parallel_diagonal = ic.Relation(
+        "{ S[i] -> [0,i,0]; T[i,j] -> [1,i+j,0] }"
+    ).restrict(domain)
+    solution(
+        violated(parallel_diagonal).is_empty(),
+        "No. Every arrow stays on its diagonal, so both ends get the same time. "
+        "All 9 arrows between instances of `T` are violated.",
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Splitting a loop
+
     **Exercise.** Can this loop be split into one loop for `W` and a second loop for `U`?
     Compute the dependences and find the violated ones.
 
@@ -391,59 +448,59 @@ def _(ic, solution):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Less certain accesses
+    ## Other kinds of access
 
-    Real programs also contain accesses that are less clear. `Accesses` has an
-    argument for each case.
+    `Accesses` also describes the following cases.
 
-    | Case | Argument | Effect |
+    | Case | Description | Effect |
     |:--|:--|:--|
-    | A write under a condition | `may_writes` | It does not hide earlier writes. |
-    | A buffer is released | `kills` | A later read of the old value is reported in `facts.killed`. |
-    | A read gets its value from outside | `entry` | The read is listed in `facts.live_in`. |
-    | A value is used after the program | `exit` | The last write is listed in `facts.live_out`. |
+    | A write happens only under a condition | `may_writes` | It does not hide earlier writes. |
+    | The program releases a buffer | `kills` | The old value is gone. No flow dependence crosses the release, and `facts.killed` lists later reads. |
+    | A location has a value before the program | `entry` | `facts.problem()` accepts reads that no write in the program reaches. `facts.live_in` lists them. |
+    | A value is used after the program | `exit` | `facts.live_out` lists the write that produces it. |
+    | Two writes have no order | the same time | A read can see either value. `facts.ambiguous` lists the pair, and `facts.problem()` refuses it. |
 
-    The first case changes the flow dependences. The analysis does not know whether `c` is true.
+    The example shows a conditional write. The analysis does not know whether `c` is true.
 
     ```c
-    P:  x = 0;
-    Q:  if (c) x = 1;
-    R:  y = x;
+    D:  x = 0;
+    E:  if (c) x = 1;
+    F:  y = x;
     ```
     """)
 
 
 @app.cell
 def _(ic, show):
-    branch_times = ic.Relation("{ P[] -> [0]; Q[] -> [1]; R[] -> [2] }")
+    branch_schedule = ic.Relation("{ D[] -> [0]; E[] -> [1]; F[] -> [2] }")
     branch = ic.Accesses(
-        must_writes=ic.Relation("{ P[] -> x[] }"),
-        may_writes=ic.Relation("{ Q[] -> x[] }"),
-        reads=ic.Relation("{ R[] -> x[] }"),
+        must_writes=ic.Relation("{ D[] -> x[] }"),
+        may_writes=ic.Relation("{ E[] -> x[] }"),
+        reads=ic.Relation("{ F[] -> x[] }"),
     )
-    possible = branch.analyze(branch_times.domain(), ic.Times(branch_times))
+    possible = branch.analyze(branch_schedule.domain(), ic.Times(branch_schedule))
     show(possible.raw.pairs())
-    return (branch_times,)
+    return (branch_schedule,)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `R` can read the value of `P` or the value of `Q`, so both must run before it.
+    `F` can read the value of `D` or the value of `E`, so both must run before it.
 
-    **Exercise.** Remove the condition, so that `Q` always writes. Which flow dependence disappears?
+    **Exercise.** Remove the condition, so that `E` always writes. Which flow dependence disappears?
     """)
 
 
 @app.cell(hide_code=True)
-def _(branch_times, ic, solution):
+def _(branch_schedule, ic, solution):
     always = ic.Accesses(
-        must_writes=ic.Relation("{ P[] -> x[]; Q[] -> x[] }"),
-        reads=ic.Relation("{ R[] -> x[] }"),
+        must_writes=ic.Relation("{ D[] -> x[]; E[] -> x[] }"),
+        reads=ic.Relation("{ F[] -> x[] }"),
     )
     solution(
-        always.analyze(branch_times.domain(), ic.Times(branch_times)).raw.pairs(),
-        "The one from `P`. `Q` now always overwrites `x`, so `R` never sees the value of `P`.",
+        always.analyze(branch_schedule.domain(), ic.Times(branch_schedule)).raw.pairs(),
+        "The one from `D`. `E` now always overwrites `x`, so `F` never sees the value of `D`.",
     )
 
 
@@ -453,8 +510,8 @@ def _(mo):
     ## From dependences to a problem
 
     `facts.problem()` turns the dependences into a `Problem`: the instances and the pairs
-    that must stay in order. `check` accepts a valid order and reports the first
-    violated pair of an invalid one.
+    that must stay in order. `check` accepts a valid schedule and reports a violated
+    pair of an invalid one. It needs a different time for every instance.
     """)
 
 
@@ -472,7 +529,10 @@ def _(facts, ic, schedule, show, zeros_last):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Notebook 5 changes the order step by step. Notebook 6 lets Icosa search for a good one.
+    In the message, `RAW` means flow, and `{}` is the empty list of parameter values.
+
+    *Loop transformations* changes the order step by step. *Scheduling a program* lets
+    Icosa search for a good one.
     """)
 
 

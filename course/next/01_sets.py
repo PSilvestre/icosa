@@ -38,12 +38,12 @@ def _(mo):
     - Valid: `42`, `N - 1`, `3i + 4`, `floor((i + N)/2)`
     - Invalid: `i*j`, `N*i`, `5/N`, `i % j`
 
-    You cannot multiply two unknowns or divide by one. Because of this restriction,
-    it is always possible to decide whether a set is empty and whether two sets are equal.
+    You cannot multiply two unknowns, and you cannot divide by an unknown. Because of
+    this restriction, it is always possible to decide whether a set is empty and
+    whether two sets are equal.
 
-    Two rules differ from most programming languages. `i % 3` is always 0, 1 or 2,
-    even when `i` is negative. `i/2` without `floor` is an exact division, so
-    `i/2 = 1` holds only for `i = 2`.
+    Two rules differ from C. `i % 3` is always 0, 1 or 2, even when `i` is negative.
+    `i/2` without `floor` is an exact division, so `i/2 = 1` holds only for `i = 2`.
     """)
 
 
@@ -113,7 +113,7 @@ def _(show, triangle):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `count()` returns the number of points and `points()` lists them.
+    `count()` returns the number of points and `points()` lists them. Both need a finite set, and so does `plot()`.
     """)
 
 
@@ -134,9 +134,9 @@ def _(mo):
     mo.md(r"""
     ## Shapes from inequalities
 
-    An affine inequality keeps all points on one side of a line, including the line
-    itself. This region is a **half-space**. Here is `i <= j` inside a square window.
-    `0 <= i,j < 8` puts the same bounds on `i` and on `j`.
+    An inequality without `floor` or `%` keeps all points on one side of a line,
+    including the line itself. This region is a **half-space**. Here is `i <= j` inside
+    a square window. `0 <= i,j < 8` puts the same bounds on `i` and on `j`.
     """)
 
 
@@ -152,16 +152,16 @@ def _(ic, show):
 def _(mo):
     mo.md(r"""
     Joining inequalities with `and` intersects their half-spaces. The result is a
-    **polyhedron**. It is **convex**: the straight line between two of its points
-    never leaves it.
+    **polyhedron**, and the set contains its integer points. A polyhedron is
+    **convex**: the straight line between two of its points never leaves it.
 
-    To describe a shape, write one inequality for each edge.
+    To describe a convex shape, write one inequality for each edge.
 
     ### Exercises
 
-    Define each set and plot it. Try it in a new cell before you open the solution.
+    Define each set and plot it. Try it before you open the solution.
 
-    **a)** A triangle with 7 points in the bottom row, which starts at (0, 0), and 4 rows.
+    **a)** A triangle with 4 rows. The bottom row has 7 points and starts at (0, 0).
 
     ```
           x
@@ -256,18 +256,18 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** Define an 8 × 8 chessboard pattern with fields of 2 × 2 points.
-    The field that contains (0, 0) belongs to the set.
+    **Exercise.** Define a chessboard pattern on the points `0 <= i,j < 8`. Each square
+    of the board covers 2 × 2 points. The square that contains (0, 0) belongs to the set.
     """)
 
 
 @app.cell(hide_code=True)
 def _(ic, solution):
-    fields = ic.Set("{ A[i,j] : 0 <= i,j < 8 and (floor(i/2) + floor(j/2)) % 2 = 0 }")
+    board = ic.Set("{ A[i,j] : 0 <= i,j < 8 and (floor(i/2) + floor(j/2)) % 2 = 0 }")
     solution(
-        fields.plot(),
-        "`floor(i/2)` numbers the columns of fields and `floor(j/2)` the rows. "
-        "Neighbouring fields differ by one in one of the two numbers, so the remainder alternates.",
+        board.plot(),
+        "`floor(i/2)` numbers the columns of the board and `floor(j/2)` the rows. "
+        "Neighbouring squares differ by one in one of the two numbers, so the remainder alternates.",
     )
 
 

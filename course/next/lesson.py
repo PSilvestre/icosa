@@ -22,31 +22,35 @@ def _code():
     return "\n".join(lines).strip()
 
 
-def _cell(result):
+def _result(value):
+    if isinstance(value, (ic.Figure, mo.Html)):
+        return mo.as_html(value)
+    shown = value if isinstance(value, str) else repr(value)
+    if isinstance(value, (ic.Set, ic.Relation)):
+        shown = shown.replace("; ", ";\n  ")
+    return mo.Html(
+        '<pre class="result" style="margin:-0.5rem 0 0;padding:0 0.8rem;'
+        f'font-size:0.8rem;white-space:pre-wrap">{escape(shown)}</pre>'
+    )
+
+
+def _cell(value):
     parts = [mo.md(f"```python\n{_code()}\n```")]
-    if isinstance(result, (ic.Figure, mo.Html)):
-        parts.append(mo.as_html(result))
-    elif result is not _NOTHING:
-        shown = result if isinstance(result, str) else repr(result)
-        if isinstance(result, (ic.Set, ic.Relation)):
-            shown = shown.replace("; ", ";\n  ")
-        parts.append(
-            mo.Html(
-                '<pre class="result" style="margin:-0.5rem 0 0;padding:0 0.8rem;'
-                f'font-size:0.8rem;white-space:pre-wrap">{escape(shown)}</pre>'
-            )
-        )
+    if value is not _NOTHING:
+        parts.append(_result(value))
     return mo.vstack(parts, gap=0)
 
 
-def show(result=_NOTHING):
-    """Show the code of the calling cell and its result."""
-    return _cell(result)
+def show(value=_NOTHING):
+    """Show a value, below the code of its cell unless the editor already shows the code."""
+    if mo.app_meta().mode == "edit":
+        return None if value is _NOTHING else _result(value)
+    return _cell(value)
 
 
-def solution(result, why):
-    """Fold the code, the result and the reasoning of an exercise."""
-    return mo.accordion({"Solution": mo.vstack([_cell(result), mo.md(why)], gap=0)})
+def solution(value, why):
+    """Fold the code, the value and the reasoning of an exercise."""
+    return mo.accordion({"Solution": mo.vstack([_cell(value), mo.md(why)], gap=0)})
 
 
 def arrows(points, **relations):
@@ -85,7 +89,7 @@ def arrows(points, **relations):
             ex, ey = u - 6 * tx, v - 6 * ty
             bx, by = ex - 8 * tx, ey - 8 * ty
             marks.append(
-                f'<path d="M{x} {y}Q{cx:.1f} {cy:.1f} {bx:.1f} {by:.1f}" fill="none" '
+                f'<path data-from="{a}" data-to="{b}" d="M{x} {y}Q{cx:.1f} {cy:.1f} {bx:.1f} {by:.1f}" fill="none" '
                 f'stroke="{colour}" stroke-width="1.6"/><path fill="{colour}" d="M{ex:.1f} '
                 f"{ey:.1f}L{bx - 4 * ty:.1f} {by + 4 * tx:.1f}L{bx + 4 * ty:.1f} "
                 f'{by - 4 * tx:.1f}z"/>'
@@ -94,7 +98,10 @@ def arrows(points, **relations):
             f'<path d="M{14 + 110 * n} 14h18" stroke="{colour}" stroke-width="3"/>'
             f'<text x="{38 + 110 * n}" y="18" text-anchor="start">{label}</text>'
         )
-    marks += [f'<circle cx="{at(*p)[0]}" cy="{at(*p)[1]}" r="4.5"/>' for p in spots]
+    marks += [
+        f'<circle data-key="{p}" cx="{at(*p)[0]}" cy="{at(*p)[1]}" r="4.5"/>'
+        for p in spots
+    ]
     marks += [
         f'<text x="{at(i, 0)[0]}" y="{height - 10}">{i}</text>'
         for i in range(i0, i1 + 1)
