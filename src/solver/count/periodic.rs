@@ -1,5 +1,5 @@
 //! A quasi-polynomial in one variable as one polynomial per residue class.
-use super::{Affine, Int, Polynomial, Result, symbolic::period};
+use super::{Affine, Int, Polynomial, Result};
 use crate::{Rational, runtime::Traversal};
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive, Zero};
@@ -20,7 +20,7 @@ impl Polynomial {
         }
         let size = self.terms().count();
         let degree = self.terms().map(|(_, args)| args.len()).max().unwrap_or_default();
-        let step = period(self, x, &Int::one());
+        let step = self.period(x, &Int::one());
         let Some(classes) = step.to_usize() else { return Ok(None) };
         if (degree + 1).saturating_mul(classes.saturating_add(1)) >= size {
             return Ok(None);

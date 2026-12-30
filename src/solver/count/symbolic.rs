@@ -10,12 +10,6 @@ use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn period(weight: &Polynomial, x: Var, stride: &Int) -> Int {
-    weight.terms().flat_map(|(_, args)| args).fold(stride.clone(), |p, (f, d)| {
-        if let Some(a) = f.coefficient(x) { p.lcm(&(d / a.gcd(d))) } else { p }
-    })
-}
-
 // The first bound attaining an extreme owns ties. Compare the rational
 // endpoints before rounding so every chamber guard stays affine.
 fn active(bounds: &[Factor], index: usize, lower: bool) -> impl Iterator<Item = Atom> + '_ {
@@ -57,7 +51,7 @@ impl Slice<'_> {
                 return self.reparameterize(row, i, d);
             }
         }
-        let step = period(self.weight, self.x, &stride);
+        let step = self.weight.period(self.x, &stride);
         // Residue work grows with the period. A Euclidean split takes
         // logarithmically many steps on the two endpoint wedges.
         let width = &step / &stride;

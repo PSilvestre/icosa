@@ -191,6 +191,13 @@ impl Polynomial {
         self.terms().fold(Int::one(), |d, (c, _)| d.lcm(c.denom()))
     }
 
+    /// The least multiple of `stride` that is a whole period in `x` of every floor.
+    pub(super) fn period(&self, x: Var, stride: &Int) -> Int {
+        self.terms().flat_map(|(_, args)| args).fold(stride.clone(), |p, (f, d)| {
+            if let Some(a) = f.coefficient(x) { p.lcm(&(d / a.gcd(d))) } else { p }
+        })
+    }
+
     pub(super) fn weight(product: &[Var]) -> Self {
         let powers = product.iter().map(|&x| (Affine::variable(x), Int::one())).collect();
         Self::monomial(powers, Rational::one())
