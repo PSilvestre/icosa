@@ -24,6 +24,8 @@ CHAPTERS = [
     ("code", "Code generation"),
 ]
 
+# marimo reports the mode "edit" for these pages too, although they have no editor.
+_EXPORTED = sys.platform == "emscripten"
 _NOTHING = object()
 
 
@@ -70,7 +72,7 @@ def _cell(value):
 
 def show(value=_NOTHING):
     """Show a value, below the code of its cell unless the editor already shows the code."""
-    if mo.app_meta().mode == "edit":
+    if mo.app_meta().mode == "edit" and not _EXPORTED:
         return None if value is _NOTHING else _result(value)
     return _cell(value)
 
@@ -87,7 +89,7 @@ def filename(number):
 
 def navigation(number):
     """Link the previous and the next notebook."""
-    pattern = "./{}.html" if sys.platform == "emscripten" else "?file={}.py"
+    pattern = "./{}.html" if _EXPORTED else "?file={}.py"
 
     def link(target, text):
         if not 1 <= target <= len(CHAPTERS):
