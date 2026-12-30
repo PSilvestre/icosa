@@ -121,7 +121,7 @@ impl Prepared<'_> {
 
     pub(super) fn compare(&self, candidates: &[Candidate]) -> Result<Ranking> {
         let first = Candidate::validate(candidates)?;
-        let mut batch = Batch { space: Workspace::new()?, ..Batch::default() };
+        let mut batch = Batch::new(self.cases.len())?;
         for c in candidates {
             charge(Work::Region, 1)?;
             let name = c.name.clone();
@@ -142,10 +142,11 @@ impl Prepared<'_> {
                 Source::Family(family) => self.family(&mut batch, name, family)?,
             }
         }
-        if batch.results.is_empty() {
+        let ranking = batch.finish(first.name.clone());
+        if ranking.candidates.is_empty() {
             self.check_cycles()?;
         }
-        Ok(batch.finish(first.name.clone()))
+        Ok(ranking)
     }
 
     fn check_cycles(&self) -> Result<()> {
@@ -183,7 +184,7 @@ impl Prepared<'_> {
         if let Some((best, name, times)) = best {
             let map = times.map(self.problem.domain())?;
             match batch.find(&map) {
-                None => self.keep(batch, best.named(name, map))?,
+                None => batch.add(best.named(name, map))?,
                 Some(original) => {
                     let reason = Rejection::Duplicate(original.name.clone());
                     batch.reject(name, reason);
@@ -208,7 +209,7 @@ impl Prepared<'_> {
             let reason = Rejection::Duplicate(original.name.clone());
             batch.reject(name, reason);
         } else {
-            self.keep(batch, self.accept(name, map, times)?)?;
+            batch.add(self.accept(name, map, times)?)?;
         }
         Ok(())
     }
@@ -252,19 +253,20 @@ impl Prepared<'_> {
 
     /// Account for `count` assessments.
     pub(super) fn reserve(&self, space: &mut Workspace, count: usize) -> Result<()> {
-        space.include::<Assessment>(count)?;
-        space.include::<Measurement>(self.cases.len().max(1).saturating_mul(count))
-    }
-
-    fn keep(&self, batch: &mut Batch, result: Assessment) -> Result<()> {
-        self.reserve(&mut batch.space, 1)?;
-        batch.add(result);
-        Ok(())
+        Assessment::reserve(space, self.cases.len(), count)
     }
 }
 
-#[derive(Default)]
+impl Assessment {
+    /// Account for `count` assessments of `cases` bindings each.
+    fn reserve(space: &mut Workspace, cases: usize, count: usize) -> Result<()> {
+        space.include::<Self>(count)?;
+        space.include::<Measurement>(cases.max(1).saturating_mul(count))
+    }
+}
+
 struct Batch {
+    cases: usize,
     results: Vec<Assessment>,
     families: Vec<String>,
     rejected: Vec<(String, Rejection)>,
@@ -274,6 +276,17 @@ struct Batch {
 }
 
 impl Batch {
+    fn new(cases: usize) -> Result<Self> {
+        Ok(Self {
+            cases,
+            results: Vec::new(),
+            families: Vec::new(),
+            rejected: Vec::new(),
+            seen: HashMap::new(),
+            space: Workspace::new()?,
+        })
+    }
+
     fn reject(&mut self, name: String, reason: Rejection) {
         self.rejected.push((name, reason));
     }
@@ -288,10 +301,12 @@ impl Batch {
         bucket.iter().map(|&i| &self.results[i]).find(|r| r.schedule_map == *map)
     }
 
-    fn add(&mut self, result: Assessment) {
+    fn add(&mut self, result: Assessment) -> Result<()> {
+        Assessment::reserve(&mut self.space, self.cases, 1)?;
         let hash = self.seen.hasher().hash_one(&result.schedule_map);
         self.seen.entry(hash).or_default().push(self.results.len());
         self.results.push(result);
+        Ok(())
     }
 
     fn finish(self, baseline: String) -> Ranking {

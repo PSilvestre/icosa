@@ -1,8 +1,7 @@
 //! The enumerated inputs of finite measurements, resolved once for all schedules.
-use super::{Machine, Objectives};
 use crate::memory::Memory;
 use crate::replay::{Events, Occupancy, Span};
-use crate::retention::{Model, PreparedStorage};
+use crate::retention::Model;
 use crate::{invalid, region, traverse};
 use icosa::runtime::Workspace;
 use icosa::{Name, Point, Problem, Result, Rule, Set, Values};
@@ -20,6 +19,14 @@ pub(super) struct Binding {
     pub(super) storage: Option<Placed>,
     /// The outputs of a slot model.
     pub(super) slots: Option<Placed>,
+}
+
+/// What each binding enumerates.
+pub(super) struct Inputs<'a> {
+    pub(super) problem: &'a Problem,
+    pub(super) rules: &'a [&'a Rule],
+    pub(super) storage: Option<&'a Model>,
+    pub(super) slots: Option<&'a Memory>,
 }
 
 /// Storage with the instance of each of its events.
@@ -55,37 +62,27 @@ impl Binding {
     /// enumeration. The storage events must lie in the problem domain. `parameters` are those
     /// of the domain and the rules, and `space` accounts for the result.
     pub(super) fn enumerate(
-        model: &Objectives,
-        problem: &Problem,
-        rules: &[&Rule],
+        inputs: &Inputs<'_>,
+        context: &Set,
         parameters: &BTreeSet<Name>,
         limit: usize,
         space: &mut Workspace,
     ) -> Result<Vec<Self>> {
-        let storage = model.storage.as_ref().map(PreparedStorage::model);
-        let context = &model.context;
-        let mut required = parameters.iter().chain(storage.into_iter().flat_map(Model::parameters));
+        let stored = inputs.storage.into_iter().flat_map(Model::parameters);
+        let mut required = parameters.iter().chain(stored);
         if let Some(p) = required.find(|p| !context.parameters().contains(p)) {
             return Err(invalid(format!("missing execution parameter {p}")));
         }
-        let memory = match &model.machine {
-            Machine::Serial { slots, .. } => slots.as_ref(),
-            Machine::Symbolic | Machine::Timed { .. } => None,
-        };
         let bindings = bindings(context, limit)?;
         if bindings.is_empty() {
             return Err(invalid("empty execution context"));
         }
         space.include::<Self>(bindings.len())?;
-        let bind =
-            |parameters| Self::new(problem, rules, (storage, memory), parameters, limit, space);
-        bindings.into_iter().map(bind).collect()
+        bindings.into_iter().map(|values| Self::new(inputs, values, limit, space)).collect()
     }
 
     fn new(
-        problem: &Problem,
-        rules: &[&Rule],
-        (storage, memory): (Option<&Model>, Option<&Memory>),
+        &Inputs { problem, rules, storage, slots }: &Inputs<'_>,
         parameters: Values,
         limit: usize,
         space: &mut Workspace,
@@ -108,7 +105,7 @@ impl Binding {
             }
             None => None,
         };
-        let slots = match memory {
+        let slots = match slots {
             Some(memory) => {
                 let baseline = problem.linearize(&parameters, limit)?;
                 Some(Placed::new(memory.values(&baseline)?, &points, space)?)

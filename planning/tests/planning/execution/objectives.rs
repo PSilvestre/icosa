@@ -377,6 +377,27 @@ fn a_ranking_stays_within_its_workspace_limit() {
 }
 
 #[test]
+fn a_ranking_accounts_for_each_distinct_map_that_it_keeps() -> Result<()> {
+    let problem: Problem = "domain={A[]}".parse()?;
+    let mut model = serial(&"{[]}".parse()?, 100, None);
+    model.tiers = vec![Tier::Worst(Cost::Constant(0))];
+    let peak = |times: &[i32]| -> Result<usize> {
+        let candidate = |(i, time)| -> Result<Candidate> {
+            let map = format!("{{A[]->[{time}]}}").parse()?;
+            Ok(Candidate { name: format!("map{i}"), source: Source::ScheduleMap(map) })
+        };
+        let candidates = times.iter().enumerate().map(candidate).collect::<Result<Vec<_>>>()?;
+        let request = Request::default();
+        request.run(|| model.rank(&problem, &candidates))?;
+        Ok(request.peak_workspace_bytes())
+    };
+    let distinct: Vec<_> = (0..64).collect();
+    assert!(peak(&distinct[..32])? < peak(&distinct)?);
+    assert_eq!(peak(&[0; 32])?, peak(&[0; 64])?);
+    Ok(())
+}
+
+#[test]
 fn a_family_can_be_ranked_by_the_goals_that_it_adds() -> Result<()> {
     let problem: Problem = "domain={A[i]:0<=i<4;B[i]:0<=i<4}".parse()?;
     let pairs: Relation = "{A[i]->B[i]}".parse()?;

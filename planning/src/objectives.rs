@@ -18,7 +18,7 @@ use crate::retention::{
 };
 use crate::timeline::{Resources, Timeline};
 use crate::{invalid, region};
-use binding::Binding;
+use binding::{Binding, Inputs};
 pub use candidates::{Candidate, Progress, Rejection, Source, Verdict};
 pub use capture::RankingFile;
 use cost::Readings;
@@ -299,13 +299,13 @@ impl Objectives {
         }
         match &self.machine {
             Machine::Symbolic => prepared.endpoints = storage.map(Endpoints::new).transpose()?,
-            Machine::Serial { limit, costs, .. } => {
+            Machine::Serial { limit, costs, slots } => {
                 prepared.check_statements(costs.keys())?;
-                prepared.enumerate(*limit)?;
+                prepared.enumerate(slots.as_ref(), *limit)?;
             }
             Machine::Timed { limit, resources } => {
                 prepared.check_statements(resources.tasks.keys())?;
-                prepared.enumerate(*limit)?;
+                prepared.enumerate(None, *limit)?;
                 prepared.check_tasks(resources)?;
             }
         }
@@ -322,11 +322,12 @@ impl Prepared<'_> {
         }
     }
 
-    fn enumerate(&mut self, limit: usize) -> Result<()> {
+    fn enumerate(&mut self, slots: Option<&Memory>, limit: usize) -> Result<()> {
         let rules: Vec<_> = self.rules.values().copied().collect();
-        let space = &mut self.space;
+        let inputs = Inputs { problem: self.problem, rules: &rules, storage: self.storage, slots };
+        let context = &self.model.context;
         self.cases =
-            Binding::enumerate(self.model, self.problem, &rules, &self.parameters, limit, space)?;
+            Binding::enumerate(&inputs, context, &self.parameters, limit, &mut self.space)?;
         Ok(())
     }
 
