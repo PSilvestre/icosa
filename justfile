@@ -51,10 +51,9 @@ lint:
 deadcode:
     cargo machete
 
-# Types that return each other, such as a problem and its schedule, are circles on purpose.
-# Review module structure, without `tangle`.
+# Review module structure.
 deslop:
-    deslop-please --allow .config/deslop.allow --ignore tangle
+    deslop-please --allow .config/deslop.allow
 
 # Check advisories, licences and dependency sources.
 deny:

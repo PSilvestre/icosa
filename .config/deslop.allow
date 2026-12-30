@@ -13,3 +13,24 @@ field-leak icosa_planning::memory::MemoryPlan::assignments
 field-leak icosa_planning::memory::MemoryPlan::checked
 # Ranking reports read the public choices. Only Frontier updates capacities and preferences.
 field-leak icosa_planning::objectives::frontier::Frontier::choices
+# The set operations are methods of Union, and the closure, the counts and the parser build unions.
+# Free functions above Union would break the circle, but they would change the public API.
+tangle icosa::algebra::cardinality::PiecewisePolynomial,icosa::algebra::cardinality::context,icosa::algebra::cardinality::nesting,icosa::algebra::closure::Closure,icosa::algebra::closure::convex::grid,icosa::algebra::closure::cycle::increasing,icosa::algebra::closure::cycle::strictly_ordered,icosa::algebra::closure::eliminate::Groups,icosa::algebra::closure::eliminate::compact,icosa::algebra::closure::eliminate::compose,icosa::algebra::closure::eliminate::index::Index,icosa::algebra::closure::eliminate::join,icosa::algebra::closure::eliminate::product,icosa::algebra::closure::exact::accelerate,icosa::algebra::closure::finite::small,icosa::algebra::closure::powers::decode,icosa::algebra::extrema::Hull,icosa::algebra::extrema::lattice::FiberStride,icosa::algebra::space::functions::Piecewise,icosa::algebra::space::union::Relation,icosa::algebra::space::union::Set,icosa::algebra::space::union::Union,icosa::parser::Parser
+# A problem returns schedules and proofs, and each of them gives its problem back. The solvers sit
+# behind methods of Problem, so they join the circle.
+tangle icosa::schedule::diagnostics::Conflict,icosa::schedule::diagnostics::cycle::CycleAnalysis,icosa::schedule::diagnostics::cycle::CycleProof,icosa::schedule::diagnostics::rejection,icosa::schedule::loops::clock::Clock,icosa::schedule::loops::partial::Schedule,icosa::schedule::loops::partial::edit::Draft,icosa::schedule::loops::partial::edit::rewrite::Rewrite,icosa::schedule::pluto::route::solve,icosa::schedule::pluto::rows::checked,icosa::schedule::pluto::solve,icosa::schedule::pluto::state::Solver,icosa::schedule::pluto::synthesize,icosa::schedule::problem::Problem,icosa::schedule::search::Search,icosa::schedule::solve::Solver,icosa::schedule::solve::file::ProblemFile,icosa::schedule::solve::file::ScheduleFile,icosa::schedule::solve::file::same_problem,icosa::schedule::trace::Finite
+# A node answers for its parameters with two walks over the tree of nodes.
+tangle icosa::schedule::loops::program::LoopNode,icosa::schedule::loops::program::finish::forms,icosa::schedule::loops::program::width::Proof
+# The Python classes return each other, as in problem.solve(solver) and schedule.problem.
+tangle icosa::scheduling::Order,icosa::scheduling::Problem,icosa::scheduling::cycle::CycleAnalysis,icosa::scheduling::result::Schedule,icosa::scheduling::result::rewrite::Rewrite
+# The simplifications of a formula are methods of Formula, and their helpers take
+# and build formulas. Not by design: free functions above Formula would not form a circle.
+tangle icosa::solver::Formula,icosa::solver::definitions::Floors,icosa::solver::definitions::domain,icosa::solver::definitions::piece,icosa::solver::difference::counterexample,icosa::solver::endpoints::Candidate,icosa::solver::piece::Piece,icosa::solver::reduce::join,icosa::solver::reduce::merge,icosa::solver::reduce::merge_facing,icosa::solver::reduce::share
+# The two functions recurse into each other: a fixed count specializes a sum, which counts again.
+tangle icosa::solver::count::fixed::total,icosa::solver::count::specialize
+# Objectives prepares a comparison for its public methods, and the comparison borrows it.
+tangle icosa_planning::objectives::Objectives,icosa_planning::objectives::Prepared
+# Storage prepares a model, whose replay checks a retention against the same storage.
+# Not by design: a public constructor of PreparedStorage in place of Storage::prepare would
+# break most of it.
+tangle icosa_planning::replay::Events,icosa_planning::replay::Occupancy,icosa_planning::retention::Lifetimes,icosa_planning::retention::Live,icosa_planning::retention::Model,icosa_planning::retention::PreparedStorage,icosa_planning::retention::Retention,icosa_planning::retention::Storage,icosa_planning::retention::check_values,icosa_planning::retention::profile::Endpoints,icosa_planning::retention::profile::StorageProfile
