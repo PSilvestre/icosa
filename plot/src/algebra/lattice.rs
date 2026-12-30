@@ -63,11 +63,33 @@ impl<'a> Lattice<'a> {
         }
     }
 
+    /// The left and right edge of a grid drawn around `center`.
+    pub(super) fn sides(&self, center: f64, step: i32) -> (f64, f64) {
+        let half = f64::from(self.cols * step) / 2.0;
+        (center - half, center + half)
+    }
+
+    /// The place of each member in a grid drawn at `center` and `top`.
+    pub(super) fn places(
+        &self,
+        center: f64,
+        top: f64,
+        step: i32,
+    ) -> BTreeMap<&'a Point, (f64, f64)> {
+        let (side, half) = (f64::from(step), f64::from(step) / 2.0);
+        let (x0, _) = self.sides(center, step);
+        let bottom = top + f64::from(self.height(step));
+        let place = |(&(i, j), &(point, _)): (&(i32, i32), &(&'a Point, Mark))| {
+            let x = x0 + half + f64::from(i - self.left) * side;
+            (point, (x, bottom - half - f64::from(j - self.bottom) * side))
+        };
+        self.cells.iter().map(place).collect()
+    }
+
     pub(super) fn draw(&self, p: &mut Panel, center: f64, top: f64, step: i32) {
         let side = f64::from(step);
         let half = side / 2.0;
-        let x0 = center - f64::from(self.cols) * half;
-        let x1 = center + f64::from(self.cols) * half;
+        let (x0, x1) = self.sides(center, step);
         let bottom = top + f64::from(self.height(step));
         let x = |i| x0 + half + f64::from(i - self.left) * side;
         let y = |j| bottom - half - f64::from(j - self.bottom) * side;
@@ -95,9 +117,10 @@ impl<'a> Lattice<'a> {
         if self.plane {
             p.text(x0 - 10.0, top - 8.0, "j", 14.0, "end");
         }
-        for (&(i, j), &(point, mark)) in &self.cells {
-            let (cx, cy) = (x(i), y(j));
-            self.boundary(p, (i, j), (cx, cy), half);
+        let places = self.places(center, top, step);
+        for (&cell, &(point, mark)) in &self.cells {
+            let (cx, cy) = places[point];
+            self.boundary(p, cell, (cx, cy), half);
             p.point(point);
             mark.draw(p, cx, cy);
             p.end();

@@ -2,6 +2,7 @@ use crate::{Figure, Frame};
 use icosa::{Name, Point, Space};
 use std::fmt::{self, Display, Write};
 
+pub(crate) const INK: &str = "#171717";
 pub(crate) const BLUE: &str = "#006ba6";
 pub(crate) const TEAL: &str = "#00796b";
 pub(crate) const ORANGE: &str = "#b84c00";
@@ -86,15 +87,21 @@ impl Frame {
         if self.caption.is_empty() { 0 } else { 36 }
     }
 
+    /// The part of the drawing to show: its left and top edge, width and height.
+    fn view(&self) -> [u32; 4] {
+        let alone = self.alone.filter(|_| self.caption.is_empty());
+        alone.unwrap_or([0, 0, 900, self.height + self.top()])
+    }
+
     pub(super) fn full_height(&self) -> u32 {
-        self.height + self.top()
+        self.view()[3]
     }
 
     pub(super) fn svg(&self) -> String {
         let top = self.top();
-        let height = self.full_height();
+        let [left, start, width, height] = self.view();
         let mut svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Icosa diagram" width="900" height="{height}" viewBox="0 0 900 {height}" style="max-width:100%;height:auto" font-family="DejaVu Sans, sans-serif" fill="#171717"><rect width="900" height="{height}" fill="white"/>"##
+            r##"<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Icosa diagram" width="{width}" height="{height}" viewBox="{left} {start} {width} {height}" style="max-width:100%;height:auto" font-family="DejaVu Sans, sans-serif" fill="#171717"><rect x="{left}" y="{start}" width="{width}" height="{height}" fill="white"/>"##
         );
         if top != 0 {
             write!(svg, r#"<text x="30" y="26" font-size="16">{}</text>"#, escape(&self.caption))
@@ -108,6 +115,8 @@ impl Frame {
 #[derive(Clone, Copy)]
 pub(crate) enum Link {
     Arrow(&'static str, &'static str),
+    /// An arrow between two dots. The last number bends it, as a share of its length.
+    Curve(&'static str, &'static str, f64),
     Line(&'static str),
 }
 
@@ -116,6 +125,7 @@ pub(crate) struct Panel {
     height: u32,
     size: usize,
     scope: String,
+    alone: Option<[u32; 4]>,
 }
 
 impl Write for Panel {
@@ -130,7 +140,8 @@ impl Write for Panel {
 
 impl Panel {
     pub(crate) fn new(title: &str, height: u32) -> Self {
-        let mut p = Self { body: String::new(), height, size: 0, scope: String::new() };
+        let mut p =
+            Self { body: String::new(), height, size: 0, scope: String::new(), alone: None };
         let title = escape(title);
         write!(p, r#"<text x="30" y="35" font-size="20" font-weight="bold">{title}</text>"#)
             .unwrap();
@@ -164,6 +175,28 @@ impl Panel {
             self,
             r#"<g transform="translate({x1} {y1}) rotate({angle})"><line x2="{}" stroke="{color}" stroke-width="2" stroke-dasharray="{dash}" stroke-linecap="round"/><path transform="translate({} 0)" d="M0 0L-10 -4V4Z" fill="{color}"/></g>"#,
             length - 8.0, length,
+        )
+        .unwrap();
+    }
+
+    fn curve(
+        &mut self,
+        (x1, y1): (f64, f64),
+        (x2, y2): (f64, f64),
+        color: &str,
+        dash: &str,
+        bend: f64,
+    ) {
+        let (cx, cy) =
+            (f64::midpoint(x1, x2) - bend * (y2 - y1), f64::midpoint(y1, y2) + bend * (x2 - x1));
+        let length = (x2 - cx).hypot(y2 - cy);
+        let (dx, dy) = ((x2 - cx) / length, (y2 - cy) / length);
+        let (tx, ty) = (x2 - 7.0 * dx, y2 - 7.0 * dy);
+        let (bx, by) = (tx - 9.0 * dx, ty - 9.0 * dy);
+        write!(
+            self,
+            r#"<path d="M{x1:.1} {y1:.1}Q{cx:.1} {cy:.1} {bx:.1} {by:.1}" fill="none" stroke="{color}" stroke-width="2" stroke-dasharray="{dash}"/><path d="M{tx:.1} {ty:.1}L{:.1} {:.1}L{:.1} {:.1}Z" fill="{color}"/>"#,
+            bx - 4.0 * dy, by + 4.0 * dx, bx + 4.0 * dy, by - 4.0 * dx,
         )
         .unwrap();
     }
@@ -210,7 +243,7 @@ impl Panel {
         end: (f64, f64),
         link: Link,
     ) {
-        let connector = if matches!(link, Link::Arrow(..)) { "→" } else { "—" };
+        let connector = if matches!(link, Link::Line(..)) { "—" } else { "→" };
         write!(
             self,
             r#"<g data-from="{}" data-to="{}"><title>{} {connector} {}</title>"#,
@@ -222,6 +255,7 @@ impl Panel {
         .unwrap();
         match link {
             Link::Arrow(color, dash) => self.arrow(start, end, color, dash),
+            Link::Curve(color, dash, bend) => self.curve(start, end, color, dash, bend),
             Link::Line(color) => self.line(start.0, start.1, end.0, end.1, color),
         }
     }
@@ -230,8 +264,18 @@ impl Panel {
         self.write_str("</g>").unwrap();
     }
 
+    /// Show only this part when the panel is the whole figure.
+    pub(crate) fn alone(&mut self, left: f64, top: f64, right: f64, bottom: f64) {
+        let round = |x: f64| -> u32 {
+            format!("{:.0}", x.clamp(0.0, 32768.0)).parse().expect("a rounded coordinate")
+        };
+        let (x, y) = (round(left), round(top));
+        self.alone = Some([x, y, round(right) - x, round(bottom) - y]);
+    }
+
     pub(crate) fn finish(self) -> crate::Result<Figure> {
         crate::check_size(self.size)?;
-        Ok(Figure::single_frame(self.body, self.height))
+        let (body, height, alone) = (self.body, self.height, self.alone);
+        Ok(Figure { frames: vec![Frame { body, height, caption: String::new(), alone }] })
     }
 }

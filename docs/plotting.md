@@ -100,6 +100,7 @@ demo.interactive()
 | Python | Rust in `icosa_plot` | Shows |
 |---|---|---|
 | `rows.plot({"N": 6})` | `domain` | Unit cells, holes and integer points |
+| `points.plot(arrows={"flow": facts.raw})` | `arrows` | Relations between the points of one space |
 | `reads.plot(domain=work)` | `relation` | Source, image, arrows and degrees |
 | `facts.plot()` | `dependences` | Flow, anti, output and unordered conflicts |
 | `needed.plot(domain=work)` | `demand` | Required, retained and eliminated points |
@@ -109,6 +110,10 @@ demo.interactive()
 | `problem.plot()` | `problem` | Scoped rule pairs |
 | `problem.plot(conflicts=True)` | `problem` | A cycle or checked serial order at this binding |
 | `proof.plot()` on a conflict | `conflict` | A cycle or witnesses against a clock family |
+
+Arrow plots need one space with one or two coordinates. They keep points
+without an arrow, bend long arrows around shorter ones and say when a pair
+leaves the points. A figure of one grid is cropped to it.
 
 Blue source points map to teal image points. To inspect a skew, map
 `A[i,j]` to `B[i,i+j]`. For a projection, map it to `B[i]`. Wide lattices,

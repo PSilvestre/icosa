@@ -8,12 +8,13 @@ use icosa::{
 };
 
 use self::lattice::Lattice;
-use crate::draw::{BLUE, Link, ORANGE, Panel, SLATE, TEAL, px, short, short_point};
+use crate::draw::{BLUE, INK, Link, ORANGE, PURPLE, Panel, SLATE, TEAL, px, short, short_point};
 use crate::{Error, Figure, Result, check_limit};
 
 #[derive(Clone, Copy)]
 enum Mark {
     Solid,
+    Node,
     Image,
     Open,
     Uncertain,
@@ -23,6 +24,7 @@ impl Mark {
     fn draw(self, p: &mut Panel, x: f64, y: f64) {
         let (fill, stroke) = match self {
             Self::Solid => (BLUE, BLUE),
+            Self::Node => (INK, INK),
             Self::Image => (TEAL, TEAL),
             Self::Open => ("white", SLATE),
             Self::Uncertain => ("#ffd492", ORANGE),
@@ -102,6 +104,10 @@ fn spaces(points: &[Point], demand: Option<(&DemandResult, &BTreeSet<&Point>)>) 
         }
         if let Some((g, step)) = layout {
             g.draw(&mut p, 450.0, 104.0, step);
+            if demand.is_none() {
+                let (left, right) = g.sides(450.0, step);
+                p.alone(left - 34.0, 78.0, right + 34.0, 134.0 + f64::from(g.height(step)));
+            }
         } else {
             for (row, (point, style)) in marks.into_iter().enumerate() {
                 let y = 100.0 + px(row) * 24.0;
@@ -120,6 +126,82 @@ fn heading(title: &str, space: &Space) -> String {
     let name = space.name().to_string();
     let name = if name.is_empty() { "anonymous" } else { &name };
     format!("{title}   /   {}", short(name, 36))
+}
+
+/// Draw relations as arrows between the points of one space with one or two coordinates.
+/// The limit applies to the points and to the pairs of each relation. Long arrows are
+/// bent, so that they do not cover shorter ones.
+pub fn arrows(
+    points: &Set,
+    relations: &[(&str, &Relation)],
+    params: &Values,
+    limit: usize,
+) -> Result<Figure> {
+    const STYLES: [(&str, &str); 4] =
+        [(BLUE, "none"), (ORANGE, "8 4"), (PURPLE, "2 4"), (TEAL, "12 3 2 3")];
+    const CENTER: f64 = 450.0;
+    let invalid = |message: &str| Err(Error::Invalid(message.into()));
+    check_limit(limit)?;
+    if relations.len() > STYLES.len() {
+        return invalid("a plot shows arrows of at most four relations");
+    }
+    let members = points.points(params, limit)?;
+    let Some(first) = members.first() else { return spaces(&[], None) };
+    if members.iter().any(|point| point.space != first.space) {
+        return invalid("arrows need the points of one space");
+    }
+    let grid = Lattice::new(members.iter().map(|point| (point, Mark::Node)));
+    let Some((grid, step)) = grid.and_then(|g| g.step(748).map(|step| (g, step))) else {
+        return invalid("arrows need a grid of one or two coordinates that fits the figure");
+    };
+
+    let mut outside = false;
+    let mut groups = Vec::new();
+    for (name, relation) in relations {
+        let inside = relation.restrict(points, points)?;
+        outside |= !relation.difference(&inside)?.bind(params)?.is_empty()?;
+        let pairs = inside.pairs(params, limit)?;
+        if let Some((point, _)) = pairs.iter().find(|(from, to)| from == to) {
+            return invalid(&format!("{name} relates {point} to itself"));
+        }
+        groups.push(pairs);
+    }
+
+    let rows = relations.len() + usize::from(outside);
+    let top = 84.0 + 20.0 * px(rows);
+    let height = grid.height(step);
+    let (left, right) = grid.sides(CENTER, step);
+    let bottom = top + f64::from(height) + 30.0;
+    let rows = u32::try_from(rows).expect("bounded layout");
+    let mut p = Panel::new(
+        &heading("Arrows", &first.space),
+        114 + 20 * rows + u32::try_from(height).expect("bounded layout"),
+    );
+    grid.draw(&mut p, CENTER, top, step);
+    let places = grid.places(CENTER, top, step);
+    let mut wide = right + 34.0;
+    for (row, ((name, _), pairs)) in relations.iter().zip(&groups).enumerate() {
+        let (color, dash) = STYLES[row];
+        let y = 66.0 + 20.0 * px(row);
+        let label = short(name, 36);
+        p.arrow((left - 20.0, y), (left + 14.0, y), color, dash);
+        p.text(left + 22.0, y + 5.0, &label, 14.0, "start");
+        wide = wide.max(left + 32.0 + 9.0 * px(label.chars().count()));
+        for (from, to) in pairs {
+            let (start, end) = (places[from], places[to]);
+            let cells = (end.0 - start.0).abs().max((end.1 - start.1).abs()) / f64::from(step);
+            let bend = 0.12 * (cells - 1.0).min(4.0) + 0.14 * px(row);
+            p.edge(from, to, start, end, Link::Curve(color, dash, bend));
+            p.end();
+        }
+    }
+    if outside {
+        let y = 71.0 + 20.0 * px(relations.len());
+        p.text(left - 20.0, y, "Pairs that leave these points are not shown.", 12.0, "start");
+        wide = wide.max(left + 290.0);
+    }
+    p.alone(left - 34.0, 48.0, wide, bottom);
+    p.finish()
 }
 
 /// Restrict the source of a map and show every pair. The limit applies

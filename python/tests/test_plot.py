@@ -39,6 +39,17 @@ class PlotTest(TestCase):
         self.assertEqual(sum(y < min(rows) for y in edges), 3)
         self.assertEqual(sum(y > max(rows) for y in edges), 3)
 
+    def test_arrows_connect_the_points_of_one_space(self):
+        grid = ic.Set("[N] -> { A[i,j] : 0<=i,j<N }")
+        diagonal = ic.Relation("{ A[i,j] -> A[i+1,j-1] }").restrict(grid, grid)
+        image = ElementTree.fromstring(grid.plot(N=3, arrows={"flow": diagonal}).svg())
+        self.assertEqual(len(image.findall(".//{*}g[@data-key]")), 9)
+        self.assertEqual(len(image.findall(".//{*}g[@data-from]")), 4)
+        with self.assertRaisesRegex(ValueError, "itself"):
+            grid.plot(N=3, arrows={"same": grid.identity()})
+        with self.assertRaises(TypeError):
+            grid.plot(N=3, arrows={"flow": "{ A[0,0] -> A[1,0] }"})
+
     def test_linked_scoped_views(self):
         domain = ic.Set("{ A[i] : 0<=i<3 }")
         reads = ic.Relation("{ A[i] -> A[i-1] }")

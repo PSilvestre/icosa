@@ -331,18 +331,37 @@ algebra!(
         let diagram = |params: &rs::Values| icosa_plot::domain(&self.0, params, 64);
         py.detach(|| notebook::preview("Set", &self.0, diagram))
     },
-    /// Plot the integer points at a fixed binding or a parameter sweep.
-    #[pyo3(signature=(params=None, *, sweep=None, limit=128, **named))]
+    /// Plot the integer points at a fixed binding or a parameter sweep. `arrows` names
+    /// relations to draw between points of one space.
+    #[pyo3(signature=(params=None, *, arrows=None, sweep=None, limit=128, **named))]
+    #[allow(clippy::too_many_arguments)]
     fn plot(
         &self,
         py: Python<'_>,
         params: Option<Values>,
+        arrows: Option<&Bound<'_, PyDict>>,
         sweep: Option<figure::Sweep<'_>>,
         limit: usize,
         named: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<figure::Figure> {
-        let params = bindings(params, named, Some(self.0.parameters()))?;
-        figure::render(py, params, sweep, limit, |p| icosa_plot::domain(&self.0, p, limit))
+        let arrows = arrows.map(|named| {
+            let pair = |(name, relation): (Bound<'_, PyAny>, Bound<'_, PyAny>)| {
+                let relation = relation.extract::<PyRef<'_, Relation>>()?.0.clone();
+                Ok((name.extract::<String>()?, relation))
+            };
+            named.iter().map(pair).collect::<PyResult<Vec<_>>>()
+        });
+        let arrows = arrows.transpose()?;
+        let maps = arrows.iter().flatten().map(|(_, relation)| relation.parameters());
+        let known = declared(maps.chain([self.0.parameters()]));
+        let params = bindings(params, named, Some(&known))?;
+        figure::render(py, params, sweep, limit, |p| match &arrows {
+            None => icosa_plot::domain(&self.0, p, limit),
+            Some(arrows) => {
+                let named: Vec<_> = arrows.iter().map(|(n, r)| (n.as_str(), r)).collect();
+                icosa_plot::arrows(&self.0, &named, p, limit)
+            }
+        })
     },
     /// One point and its parameter bindings, or None for the empty set.
     fn sample(&self, py: Python<'_>) -> PyResult<Option<(Point, Values)>> {

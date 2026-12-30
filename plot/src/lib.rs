@@ -29,7 +29,7 @@ mod export;
 mod interactive;
 mod timeline;
 
-pub use algebra::{demand, domain, relation};
+pub use algebra::{arrows, demand, domain, relation};
 pub use charts::{curve, tradeoffs};
 pub use timeline::{conflict, dependences, diagnostic, memory, plan, problem};
 
@@ -72,6 +72,8 @@ struct Frame {
     body: String,
     height: u32,
     caption: String,
+    /// The part to show when this frame is the whole figure.
+    alone: Option<[u32; 4]>,
 }
 
 /// A self-contained diagram. Frames retain no solver state or callbacks.
@@ -91,8 +93,10 @@ impl Figure {
         use std::fmt::Write;
         let mut height = 0;
         let mut body = String::new();
+        let mut alone = None;
         for view in views {
             let frame = view?.single()?;
+            alone = frame.alone.filter(|_| height == 0);
             if height + frame.height > 32768 {
                 return Err(Error::Invalid("figure exceeds 32768 pixels in height".into()));
             }
@@ -103,11 +107,7 @@ impl Figure {
         if height == 0 {
             return Err(Error::Invalid("plot needs at least one view".into()));
         }
-        Ok(Self::single_frame(body, height))
-    }
-
-    fn single_frame(body: String, height: u32) -> Self {
-        Self { frames: vec![Frame { body, height, caption: String::new() }] }
+        Ok(Self { frames: vec![Frame { body, height, caption: String::new(), alone }] })
     }
 
     fn single(mut self) -> Result<Frame> {

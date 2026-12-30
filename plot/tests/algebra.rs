@@ -1,5 +1,5 @@
 use icosa::{Relation, Set, Values, algebra::Demand};
-use icosa_plot::{Error, Result, demand, domain, relation};
+use icosa_plot::{Error, Figure, Result, arrows, demand, domain, relation};
 
 #[test]
 fn lattice_preserves_holes_signs_and_congruences() -> Result<()> {
@@ -106,5 +106,51 @@ fn a_transformation_names_both_spaces() -> Result<()> {
     let svg = relation(&map, None, &Values::new(), 3)?.svg();
     assert!(svg.contains("Source   /   A"));
     assert!(svg.contains("Image   /   B"));
+    Ok(())
+}
+
+#[test]
+fn arrows_keep_isolated_points_and_name_what_they_omit() -> Result<()> {
+    let points: Set = "{ T[i,j] : 0<=i<=1 and -1<=j<=0 }".parse()?;
+    let flow: Relation = "{ T[i,j] -> T[i+1,j-1] }".parse()?;
+    let back: Relation = "{ T[1,-1] -> T[0,0] }".parse()?;
+    let values = Values::new();
+    let svg = arrows(&points, &[("flow", &flow), ("back", &back)], &values, 4)?.svg();
+    assert_eq!(svg.matches("data-key=").count(), 4);
+    assert_eq!(svg.matches("data-from=").count(), 2);
+    assert!(svg.contains("<title>T[0,0] → T[1,-1]</title>"));
+    assert!(svg.contains("<title>T[1,-1] → T[0,0]</title>"));
+    assert!(svg.contains(">flow<") && svg.contains(">back<"));
+    assert!(svg.contains("Pairs that leave these points are not shown."));
+
+    let none: Relation = "{ }".parse()?;
+    let svg = arrows(&points, &[("violated", &none)], &values, 4)?.svg();
+    assert_eq!(svg.matches("data-key=").count(), 4);
+    assert!(!svg.contains("data-from=") && !svg.contains("not shown"));
+    Ok(())
+}
+
+#[test]
+fn arrows_refuse_what_they_cannot_draw() -> Result<()> {
+    let values = Values::new();
+    let refused = |points: &str, relation: &str| -> Result<String> {
+        let (points, relation) = (points.parse()?, relation.parse()?);
+        Ok(arrows(&points, &[("r", &relation)], &values, 16).unwrap_err().to_string())
+    };
+    assert!(refused("{ A[0]; B[0] }", "{ A[0] -> B[0] }")?.contains("one space"));
+    assert!(refused("{ A[i,j,k] : 0<=i,j,k<2 }", "{ }")?.contains("one or two coordinates"));
+    assert!(refused("{ A[0] }", "{ A[i] -> A[i] }")?.contains("A[0] to itself"));
+    Ok(())
+}
+
+#[test]
+fn a_single_grid_is_cropped_and_a_stack_is_not() -> Result<()> {
+    let grid = domain(&"{ A[i] : 0<=i<3 }".parse()?, &Values::new(), 3)?;
+    let height = grid.height();
+    assert!(!grid.svg().contains(r#"width="900""#));
+    assert!(Figure::stack(vec![grid.clone()])?.svg().contains(&format!(r#"height="{height}""#)));
+    let stack = Figure::stack(vec![grid.clone(), grid])?;
+    assert!(stack.svg().contains(r#"width="900""#));
+    assert!(stack.height() > 2 * height);
     Ok(())
 }
