@@ -4,9 +4,10 @@ import html
 import re
 import runpy
 import unittest
-from itertools import chain, product
+from itertools import chain, pairwise, product
 from math import ceil, floor
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import icosa as ic
 
@@ -26,11 +27,11 @@ def drawn(svg):
                 (name, *map(int, filter(None, p.split(",")))) for name, p in ends
             )
 
-    point = r"(\w+)\[([-\d,]*)\]"
+    point = r"(\w*)\[([-\d,]*)\]"
     found = {p for (p,) in points(f'aria-label="{point}"')}
     found |= set(points(f"<title>{point} → {point}</title>"))
     if not found:
-        raise ValueError("a plot without named points or arrows needs its own check")
+        raise ValueError("a plot without points or arrows needs its own check")
     return found
 
 
@@ -68,7 +69,10 @@ def runs(order):
             ),
             "emit": lambda *instance: found.append(instance),
         }
-        exec(source, scope)
+        with NamedTemporaryFile("w", suffix=".py") as file:
+            file.write(source)
+            file.flush()
+            runpy.run_path(file.name, scope)
         assert found == list(order), found
 
     return check
@@ -161,12 +165,14 @@ class Programs(Course):
                 runs(first + second),
                 runs(first + [("T", i, j) for j in four for i in four]),
                 runs(
-                    [x for i in four for x in [("S", i), *(("T", i, j) for j in four)]]
+                    [x for i in four for x in [("U", i), *(("V", i, j) for j in four)]]
                 ),
-                runs([("S", 3 - i) for i in four] + second),
+                runs(
+                    [("U", 3 - i) for i in four] + [("V", *p) for p in sorted(PRODUCTS)]
+                ),
                 "[('A', [2]), ('B', [1]), ('Z', [3])]",
                 repr([("S", [3]), *(("T", [i, 3 - i]) for i in four)]),
-                repr([("P", [i]) for i in range(8) if i in range(4, 12)]),
+                repr([("p", [i]) for i in range(8) if i in range(4, 12)]),
                 "True",
                 "([('Z', [6])], [('S', [6]), ('T', [3, 3])])",
                 (
@@ -183,6 +189,151 @@ class Programs(Course):
             )
             found = v["filter_reads"].preimage(v["outside"]).bind({"N": n}).points()
             self.assertEqual({i for _, [i] in found}, wrong)
+
+
+def pairs(found, source="A", target="B"):
+    """Print pairs of points as Icosa does."""
+    return repr([((source, list(a)), (target, list(b))) for a, b in found])
+
+
+class Relations(Course):
+    def test_results(self):
+        _, results = run("02_relations.py")
+        smaller = [((i,), (j,)) for i in range(3) for j in range(i + 1)]
+        square = grid(lambda i, j: i in range(4) and j in range(4))
+        closed = grid(lambda i, j: i in range(4) and j in range(4), "")
+        self.compare(
+            results,
+            [
+                pairs(smaller),
+                repr(tuple([(n, [i]) for i in range(3)] for n in "AB")),
+                "{ A[i] -> B[u] : u = 2 * i }",
+                pairs([((i,), (2 * i,)) for i in range(3)]),
+                repr([("B", [j]) for j in range(3)]),
+                repr([("A", [i]) for i in range(1, 3)]),
+                pairs(sorted((b, a) for a, b in smaller), "B", "A"),
+                square | {(p, (*p[:1], p[1] + 1, p[2])) for p in square if p[1] < 3},
+                square | {(p, (*p[:2], p[2] - 1)) for p in square if p[2] > 0},
+                "{ A[i] -> C[u] : u = 2 * i + 1 }",
+                "8",
+                (
+                    f"({pairs([((3,), (5,))], 'A', 'A')}, "
+                    f"{pairs([((1,), (3,)), ((3,), (5,))], 'A', 'A')})"
+                ),
+                pairs(
+                    [
+                        ((a,), (b,))
+                        for a in range(4)
+                        for b in range(4)
+                        if a // 2 == b // 2
+                    ],
+                    "A",
+                    "A",
+                ),
+                repr([("A", list(p[1:])) for p in sorted(closed) if p[1:] > (2, 2)]),
+                square
+                | {
+                    (a, b)
+                    for a in square
+                    for b in square
+                    if sum(a[1:]) == sum(b[1:]) and a < b
+                },
+                "{ A[i] -> A[u] : i + 1 <= u }",
+                "(True, False, { A[i] -> A[u] : (u) mod 2 = 0 })",
+                "(True, False)",
+            ],
+        )
+
+
+class Transformations(Course):
+    """Compare each schedule with the product's dependences and with its running order."""
+
+    def distances(self, time):
+        return repr(
+            [
+                list(d)
+                for d in sorted(
+                    {
+                        tuple(b - a for a, b in zip(time(*x), time(*y)))
+                        for x, y in self.flow
+                    }
+                )
+            ]
+        )
+
+    def order(self, time, instances):
+        return sorted(instances, key=lambda x: time(*x))
+
+    def test_results(self):
+        _, results = run("05_transformations.py")
+        zeros = [("S", i) for i in range(7)]
+        products = [("T", *p) for p in sorted(PRODUCTS)]
+        every = zeros + products
+        cell = lambda x: sum(x[1:])
+        self.flow = [
+            pair
+            for k in range(7)
+            for pair in pairwise(x for x in every if cell(x) == k)
+        ]
+
+        def times(first, second):
+            return lambda n, *p: first(*p) if n == "S" else second(*p)
+
+        def chain(order):
+            return set(order) | set(pairwise(order))
+
+        original = times(lambda i: (0, i, 0), lambda i, j: (1, i, j))
+        reverse = times(lambda i: (0, i, 0), lambda i, j: (1, i, -j))
+        diagonals = times(lambda i: (i, 0, 0), lambda i, j: (i + j, 1, i))
+        split = times(lambda i: (0, i, 0), lambda i, j: (1, i + j, i))
+        blocks = times(lambda i: (0, i), lambda i, j: (1, i // 2, -j // 2, i, -j))
+        square = sorted(PRODUCTS)
+        needs = {
+            (a, b)
+            for a in square
+            for b in square
+            if (b[0] - a[0], b[1] - a[1]) in {(1, 0), (0, 1)}
+        }
+        named = lambda name, points: {(name, *p) for p in points}
+        skew = lambda p: ("", sum(p), p[0])
+        by_tile = sorted(square, key=lambda p: (p[0] // 2, p[1] // 2, *p))
+        run_all = lambda time, items=every: runs(self.order(time, items))
+        self.compare(
+            results,
+            [
+                self.distances(original),
+                self.distances(reverse),
+                self.distances(times(lambda i: (0, i, 0), lambda i, j: (1, j, i))),
+                "RAW requires T[0,1] before T[1,0] at {}",
+                runs([("M", i, j) for j in range(4) for i in range(4)]),
+                self.distances(times(lambda i: (i, 0, 0), lambda i, j: (i, 1, j))),
+                self.distances(diagonals),
+                run_all(diagonals),
+                "[True, False, False]",
+                run_all(split),
+                named("G", square) | {(("G", *a), ("G", *b)) for a, b in needs},
+                runs([("G", *p) for p in sorted(square, key=skew)]),
+                {skew(p) for p in square} | {(skew(a), skew(b)) for a, b in needs},
+                "[False, True]",
+                "[True, False, False]",
+                "[False, True]",
+                runs([("R", i) for i in range(10)]),
+                runs([("M", *p) for p in by_tile]),
+                chain([("M", *p) for p in by_tile]),
+                "RAW requires T[0,2] before T[1,1] at {}",
+                run_all(blocks),
+                chain(self.order(blocks, products)),
+                "True",
+                (
+                    "[Band(path=[], levels=0..3, permutable=False, "
+                    "coincident=[False, False, True])]"
+                ),
+                "(False, True)",
+                run_all(blocks),
+                "RAW requires S[0] before T[0,0] at {}",
+                "(True, False)",
+            ],
+        )
 
 
 class Dependences(Course):

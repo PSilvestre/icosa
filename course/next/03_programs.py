@@ -94,7 +94,7 @@ def _(mo):
 def _(ic, solution):
     triangular = ic.Set("[N] -> { R[i,j] : 0 <= i <= j < N and (j - i) % 2 = 0 }")
     solution(
-        triangular.plot(N=8),
+        triangular.bind({"N": 8}).plot(),
         "The inner loop starts at `i`, so `j - i` counts the steps. It must be even.",
     )
 
@@ -149,9 +149,13 @@ def _(mo):
     mo.md(r"""
     To find the schedule of a program, go from the outermost loop inwards:
 
-    1. For a loop, add its variable.
+    1. For a loop, add its variable. If the loop counts downwards, add the variable with a
+       minus sign, because smaller times run first.
     2. For several statements or loops one after the other, add their position: 0, 1, 2, ...
-    3. Fill short tuples with 0.
+    3. Fill short tuples with 0 at the end.
+
+    Every instance must get its own time. The positions in step 2 make sure of this when
+    statements share a loop.
 
     ## Loops of a schedule
 
@@ -192,16 +196,16 @@ def _(domain, ic, loops, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Both schedules run the same instances. Whether both compute the same result is the
-    question of the next notebook.
+    Both schedules run the same instances. *Dependences* shows how to
+    decide whether both compute the same result.
 
     **Exercise.** Write the schedule of this program and check it by printing its loops.
 
     ```c
     for (i = 0; i < 4; ++i) {
-    S:  x[i] = 0;
+    U:  x[i] = 0;
         for (j = 0; j < 4; ++j)
-    T:      x[i] += y[i][j];
+    V:      x[i] += y[i][j];
     }
     ```
     """)
@@ -209,14 +213,14 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(ic, loops, solution):
-    row_domain = ic.Set("{ S[i] : 0 <= i < 4; T[i,j] : 0 <= i,j < 4 }")
-    row_schedule = ic.Relation("{ S[i] -> [i,0,0]; T[i,j] -> [i,1,j] }").restrict(
+    row_domain = ic.Set("{ U[i] : 0 <= i < 4; V[i,j] : 0 <= i,j < 4 }")
+    row_schedule = ic.Relation("{ U[i] -> [i,0,0]; V[i,j] -> [i,1,j] }").restrict(
         row_domain
     )
     solution(
         loops(row_domain, row_schedule),
-        "The loop over `i` contains both statements, so `i` comes first. Inside it, `S` has "
-        "position 0 and the loop over `j` has position 1. `S` is filled with 0.",
+        "The loop over `i` contains both statements, so `i` comes first. Inside it, `U` has "
+        "position 0 and the loop over `j` has position 1. The time of `U` is filled with 0.",
     )
     return (row_domain,)
 
@@ -224,19 +228,19 @@ def _(ic, loops, solution):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** Which loops does `S[i] -> [0,-i,0]; T[i,j] -> [1,i,j]` describe for the
-    same domain?
+    **Exercise.** We keep the domain of `U` and `V`. Which loops does the schedule
+    `U[i] -> [0,-i,0]; V[i,j] -> [1,i,j]` describe? Predict them, then print them.
     """)
 
 
 @app.cell(hide_code=True)
 def _(ic, loops, row_domain, solution):
-    backwards = ic.Relation("{ S[i] -> [0,-i,0]; T[i,j] -> [1,i,j] }").restrict(
+    backwards = ic.Relation("{ U[i] -> [0,-i,0]; V[i,j] -> [1,i,j] }").restrict(
         row_domain
     )
     solution(
         loops(row_domain, backwards),
-        "The position now comes first, so all of `S` runs before all of `T`. `S` runs "
+        "The position now comes first, so all of `U` runs before all of `V`. `U` runs "
         "backwards. Icosa counts the time `t1` upwards and computes `x0` from it.",
     )
 
@@ -248,7 +252,8 @@ def _(mo):
 
     An **access relation** maps an instance to the memory **locations** that it reads or
     writes. A location is a point too: `Z[3]` is an element of an array, and `x[]` is a
-    single variable.
+    single variable. Subscripts must be quasi-affine too. `x[y[i]]` is not, because it
+    depends on data.
     """)
 
 
@@ -291,8 +296,8 @@ def _(ic, show, writes):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Each location must have only one name. If two pointers lead to the same array, use
-    the same tuple name for both.
+    Each location must have only one description. If two pointers lead to the same array,
+    use one tuple name for both and count the coordinates from the same first element.
 
     **Exercise.** Here `q` points to the fifth element of the array `p`. Model the reads
     and writes. Which locations are both read and written?
@@ -308,8 +313,8 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(ic, solution):
     copies = ic.Set("{ C[i] : 0 <= i < 8 }")
-    copy_reads = ic.Relation("{ C[i] -> P[i] }").restrict(copies)
-    copy_writes = ic.Relation("{ C[i] -> P[i+4] }").restrict(copies)
+    copy_reads = ic.Relation("{ C[i] -> p[i] }").restrict(copies)
+    copy_writes = ic.Relation("{ C[i] -> p[i+4] }").restrict(copies)
     solution(
         (copy_reads.range() & copy_writes.range()).points(),
         "`q[i]` is the same location as `p[i+4]`. The last four instances copy values that "
@@ -387,8 +392,9 @@ def _(mo):
     | Schedule | When do they run? | Relation from instances to times |
     | Accesses | Which memory do they use? | Relations from instances to locations |
 
-    A program with this description can be analysed and changed without looking at its
-    code again. The next notebooks keep the domain and the accesses, and change the schedule.
+    The model does not say what a statement computes, only which memory it uses. This is
+    enough to decide whether a new order is safe. *Dependences* does this with the domain
+    and the accesses, and *Loop transformations* changes the schedule.
     """)
 
 
