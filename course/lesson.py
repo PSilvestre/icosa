@@ -3,6 +3,7 @@
 import ast
 import sys
 from html import escape
+from textwrap import dedent
 
 import icosa as ic
 import marimo as mo
@@ -33,9 +34,19 @@ def _code():
     call = ast.parse(source).body[-1].value
     lines = source.splitlines()[: call.lineno - 1]
     if call.args:
-        value = ast.get_source_segment(source, call.args[0])
-        lines.append(f"({value})" if "\n" in value else value)
+        value = ast.get_source_segment(source, call.args[0], padded=True)
+        lines.append(_standalone(dedent(value)))
     return "\n".join(lines).strip()
+
+
+def _standalone(expression):
+    """Add parentheses if the line breaks of an expression need them."""
+    try:
+        if len(ast.parse(expression).body) == 1:
+            return expression
+    except SyntaxError:
+        pass
+    return f"({expression})"
 
 
 def _result(value):

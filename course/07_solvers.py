@@ -134,7 +134,7 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Each point is a row that is allowed, for `a` and `b` up to 3. The row `a = 0`, `b = -2` from
+    The axis `i` shows `a`, and the axis `j` shows `b`. Each point is a row that is allowed, for `a` and `b` up to 3. The row `a = 0`, `b = -2` from
     above is missing.
 
     The conditions do not depend on the size of the loop. If `i` runs up to `N` and `R` starts
