@@ -132,7 +132,7 @@ This is a complete saved solve.
 ```json
 {
   "format": 1,
-  "icosa": "0.23.0",
+  "icosa": "0.24.0",
   "problem": {
     "domain": "{ A[]; B[] }",
     "rules": [{ "name": "read", "kind": "before", "pairs": "{ A[] -> B[] }" }]

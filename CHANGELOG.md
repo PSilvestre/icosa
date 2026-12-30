@@ -3,6 +3,31 @@
 Icosa is experimental. A 0.x minor release can break the API. Work counts can
 change in any release, so measure tight limits again after an upgrade.
 
+## 0.24.0
+
+This release breaks one Rust constructor. The Python interface only gains an
+option.
+
+### Plots
+
+- `Set.plot(arrows={"flow": relation})` draws relations as arrows between the
+  points of one space with one or two coordinates. In Rust, call
+  `icosa_plot::arrows`. See [Plotting](docs/plotting.md).
+- A plot of one grid is cropped to the grid.
+
+### Breaking changes: Rust
+
+- `Request::new(limit, timeout)` takes an `Option<Duration>` in place of the
+  deadline, an `Option<Instant>`. Pass `Some(timeout)` where you passed
+  `Some(Instant::now() + timeout)`. The timeout starts when you create the
+  request. `timeout_ms` in Python is unchanged.
+
+### Course
+
+- Twelve notebooks replace the 76 lessons. Read them on the
+  [website](https://pedrosilvestre.com/projects/icosa/guide/) or run
+  `just course`. The earlier lessons are in the repository at `v0.23.0`.
+
 ## 0.23.0
 
 This release breaks the Rust and Python interfaces. Schedules can differ from

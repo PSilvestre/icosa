@@ -9,7 +9,7 @@
 <p align="center">
   <a href="#quick-start">Rust</a> · <a href="python/README.md">Python</a> ·
   <a href="https://pedrosilvestre.com/projects/icosa/guide/">Course</a> · <a href="docs/plotting.md">Plotting</a> · <a href="docs/scheduling.md">Scheduling</a> · <a href="docs/algebra.md">Algebra</a> ·
-  <a href="https://github.com/PSilvestre/icosa/releases">Releases</a>
+  <a href="https://github.com/greenlionlabs/icosa/releases">Releases</a>
 </p>
 
 Icosa is a Rust library for reasoning about loops. Describe each iteration
@@ -38,7 +38,7 @@ with NumPy. Results use Icosa 0.22.2 (commit `9bb604e`) on 2026-12-25.
 
 ## Quick start
 
-Icosa is experimental. Pin a [release](https://github.com/PSilvestre/icosa/releases)
+Icosa is experimental. Pin a [release](https://github.com/greenlionlabs/icosa/releases)
 in `Cargo.toml`, or [install the Python bindings](python/README.md). Try the
 [interactive tour](python/tour.ipynb) with the development wheel.
 The examples on this page match this checkout. For the guides of a
@@ -46,7 +46,7 @@ release, open the repository at its tag.
 
 ```toml
 [dependencies]
-icosa = { git = "https://github.com/PSilvestre/icosa", tag = "v0.23.0" }
+icosa = { git = "https://github.com/greenlionlabs/icosa", tag = "v0.24.0" }
 ```
 
 Icosa needs Rust 1.100 or later. Choose an example below, save it as
