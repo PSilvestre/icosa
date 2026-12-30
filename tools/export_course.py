@@ -1,10 +1,12 @@
 """Export the course to a single static directory with shared WASM assets."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -40,6 +42,31 @@ async def _():
     return header + setup + body
 
 
+def export(notebooks, wheel, page, output):
+    """Export notebooks one by one into `page`, which keeps their shared assets."""
+    for notebook in notebooks:
+        staged = page.with_name(notebook.name)
+        staged.write_text(browser_source(notebook, wheel))
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "marimo",
+                "export",
+                "html-wasm",
+                str(staged),
+                "--mode",
+                "run",
+                "-o",
+                str(page),
+                "--force",
+            ],
+            check=True,
+        )
+        name = "index" if notebook.stem == "00_start" else notebook.stem
+        (page / "index.html").rename(output / f"{name}.html")
+
+
 def main():
     manifest = tomllib.loads(Path("Cargo.toml").read_text())
     version = manifest["workspace"]["package"]["version"]
@@ -70,29 +97,17 @@ def main():
         shutil.copy(COURSE / "public" / "farkas.js", output / "farkas.mjs")
         catalog = {"version": version, "wheel": wheel.name, "chapters": render(output)}
         (output / "book.json").write_text(json.dumps(catalog, ensure_ascii=False))
-        for notebook in sorted(COURSE.glob("[0-9][0-9]_*.py")):
-            staged = work / notebook.name
-            staged.write_text(browser_source(notebook, wheel.name))
-            page = work / "page"
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "marimo",
-                    "export",
-                    "html-wasm",
-                    str(staged),
-                    "--mode",
-                    "run",
-                    "-o",
-                    str(page),
-                    "--force",
-                ],
-                check=True,
-            )
-            name = "index" if notebook.stem == "00_start" else notebook.stem
-            (page / "index.html").rename(output / f"{name}.html")
-        for entry in page.iterdir():
+        notebooks = sorted(COURSE.glob("[0-9][0-9]_*.py"))
+        workers = os.cpu_count() or 1
+        pages = [work / f"page-{i}" for i in range(workers)]
+        with ThreadPoolExecutor(workers) as pool:
+            exports = [
+                pool.submit(export, notebooks[i::workers], wheel.name, page, output)
+                for i, page in enumerate(pages)
+            ]
+            for done in exports:
+                done.result()
+        for entry in pages[0].iterdir():
             if entry.name == "assets" or entry.suffix in {".ico", ".png", ".json"}:
                 entry.rename(output / entry.name)
         if site.exists():
