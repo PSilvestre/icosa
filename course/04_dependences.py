@@ -7,10 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
+    from lesson import navigation, show, solution
 
-    from lesson import show, solution
-
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -556,6 +555,11 @@ def _(mo):
     *Loop transformations* changes the order step by step. *Scheduling a program* lets
     Icosa search for a good one.
     """)
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(4)
 
 
 if __name__ == "__main__":

@@ -212,8 +212,9 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(ic, schedule, solution):
     users = ic.Relation("{ A[i] -> T[i,j] : 0 <= i,j <= 3 }")
+    product_times = schedule.restrict(users.range())
     solution(
-        users.then(schedule).lex_max().then(schedule.T).simplify(),
+        users.then(product_times).lex_max().then(product_times.T).simplify(),
         "`T[i,3]`, the last iteration of the inner loop. After it, `A[i]` is not needed any more.",
     )
 

@@ -334,7 +334,6 @@ algebra!(
     /// Plot the integer points at a fixed binding or a parameter sweep. `arrows` names
     /// relations to draw between points of one space.
     #[pyo3(signature=(params=None, *, arrows=None, sweep=None, limit=128, **named))]
-    #[allow(clippy::too_many_arguments)]
     fn plot(
         &self,
         py: Python<'_>,

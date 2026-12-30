@@ -7,10 +7,9 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
+    from lesson import navigation, show, solution
 
-    from lesson import show, solution
-
-    return mo, show, solution
+    return mo, navigation, show, solution
 
 
 @app.cell(hide_code=True)
@@ -401,6 +400,11 @@ def _(ic, solution, symbolic):
         "It is always contained. The condition `N <= j < N + 1` means `j = N`, so the difference is one row. It is empty only "
         "when `N` is negative. The two sets are then equal, because both are empty.",
     )
+
+
+@app.cell(hide_code=True)
+def _(navigation):
+    navigation(1)
 
 
 if __name__ == "__main__":

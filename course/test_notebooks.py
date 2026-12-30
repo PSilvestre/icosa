@@ -3,13 +3,18 @@
 import html
 import re
 import runpy
+import subprocess
 import unittest
 from itertools import chain, pairwise, product
 from math import ceil, floor
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import icosa as ic
+from bs4 import BeautifulSoup
+from lesson import CHAPTERS, filename
+from playground import execute
+from reading import DEFAULT_PROGRAM, course
 
 HERE = Path(__file__).parent
 TEXT = r'<pre class="result.*?>(?P<text>.*?)</pre>'
@@ -474,6 +479,431 @@ class Dependences(Course):
         self.assertEqual(len(tie.ambiguous.pairs()), 2)
         with self.assertRaises(ic.Violation):
             tie.problem()
+
+
+class Scheduling(Course):
+    def test_results(self):
+        v, results = run("06_scheduling.py")
+        zeros = [("S", i) for i in range(7)]
+        products = [("T", *p) for p in sorted(PRODUCTS)]
+        four = range(4)
+
+        def by_row(x):
+            return (0, -x[1], 0) if x[0] == "S" else (x[1], -x[2], 1)
+
+        def both(shown):
+            joint, separate = shown.split("\n\n")
+            runs([(name, i) for i in four for name in "PQ"])(joint)
+            runs([(name, i) for name in "PQ" for i in four])(separate)
+
+        chain = [("U", i) for i in four]
+        self.compare(
+            results,
+            [
+                runs(sorted(zeros + products, key=by_row)),
+                (
+                    "[Band(path=[], levels=0..2, permutable=True, "
+                    "coincident=[False, True])]"
+                ),
+                "[DependenceWitness(RAW requires S[4] before T[1,3]), None]",
+                (
+                    "{ S[i] -> [u,v,w,b3,b4] : i = u and i = b3 and 0 = v and 0 = w "
+                    "and 0 = b4 and 0 <= i < 7;\n"
+                    "  T[i,j] -> [u,v,w,b3,b4] : i = -j + u and i = v and i = b3 and "
+                    "j = b4 and 1 = w and 0 <= i < 4 and 0 <= j < 4 }"
+                ),
+                "([False, True], [True, False])",
+                runs([*chain, ("V",)]),
+                runs([chain[0], ("V",), *chain[1:]]),
+                runs(zeros + products),
+                both,
+                repr([[("G", [i, k - i]) for i in range(k + 1)] for k in range(3)]),
+                repr([sum(1 for i in range(5) if i + n < 5) for n in range(5)]),
+                (
+                    "Stalled: cannot extend the selected affine bands within the "
+                    "configured bounds"
+                ),
+                (
+                    "[DependenceWitness(pq requires P[] before Q[]), "
+                    "DependenceWitness(qr requires Q[] before R[]), "
+                    "DependenceWitness(rp requires R[] before P[])]"
+                ),
+                "['rp']",
+                (
+                    "[DependenceWitness(down requires U[2] before U[1] at N=3), "
+                    "DependenceWitness(down requires U[1] before U[0] at N=3), "
+                    "DependenceWitness(ends requires U[0] before U[2] at N=3)]"
+                ),
+                "Exhausted: no schedule in the selected affine family",
+                "(None, 'for t0 in [-2, 0]:\n    x0 = -t0\n    emit U[x0]')",
+                "Limit: work limit reached: request work",
+            ],
+        )
+        for (name, p), (_, time) in v["close"].map().pairs():
+            expected = [*p, 0, 0, *p, 0] if name == "S" else [sum(p), p[0], 1, *p]
+            self.assertEqual(time, expected)
+        self.assertIsNone(v["ring"].diagnose_cycle(N=2))
+        parallel = ic.Solver.pluto(goals=ic.Goals().parallel({"RAW": 1}))
+        self.assertEqual(v["problem"].solve(parallel).map(), v["close"].map())
+
+
+class Solvers(Course):
+    def test_results(self):
+        v, results = run("07_solvers.py")
+        triangle = [(i, j) for i in range(7) for j in range(i + 1)]
+        square = grid(lambda i, j: i in range(4) and j in range(4), "G")
+        window = range(-3, 4)
+
+        def early(a, b):
+            return [p for p in triangle if 6 + a * p[0] + b * p[1] < 0]
+
+        for a, b in product(window, repeat=2):
+            u, w, z = v["multipliers"](a, b)
+            for i, j in triangle:
+                self.assertEqual(u * (6 - i) + w * (i - j) + z * j, 6 + a * i + b * j)
+            found = [tuple(p) for _, p in v["too_early"](a, b).points()]
+            self.assertEqual(found, early(a, b))
+        self.compare(
+            results,
+            [
+                repr([("R", [i, j]) for i, j in early(0, -2)]),
+                "True",
+                {("Row", a, b) for a in window for b in window if not early(a, b)},
+                repr(((1, 3, 0), not early(2, -3))),
+                repr([(1, -1, 2), (6, 0) in early(-2, 3)]),
+                square
+                | {(p, ("G", p[1] + 1, p[2])) for p in square if p[1] < 3}
+                | {(p, ("G", p[1], p[2] + 1)) for p in square if p[2] < 3},
+                (
+                    "{ G[i,j] -> [u,v,w,b3,b4] : i = u and i = b3 and j = v and j = b4 "
+                    "and 0 = w and 0 <= i < 4 and 0 <= j < 4 }"
+                ),
+                "(True, [False, False])",
+                (
+                    "({ G[i,j] -> [u,v,w,b3] : i = -j + u and i = w and j = b3 and "
+                    "0 = v and 0 <= i < 4 and 0 <= j < 4 }, (True, [False]))"
+                ),
+                "[(True, [True, False]), (True, [False])]",
+                (
+                    "[{ G[i,j] -> [u,v,w,b3,b4] : i = -j + v and i = u and i = b3 and "
+                    "j = b4 and 0 = w and 0 <= i < 4 and 0 <= j < 4 }, "
+                    "{ G[i,j] -> [u,v,w,b3] : i = w and j = -2 * i + u and j = b3 and "
+                    "0 = v and 0 <= i < 4 and 0 <= j < 4 }]"
+                ),
+                "[(True, [True, False]), (True, [False])]",
+                runs(
+                    [("S", i) for i in range(7)] + [("T", *p) for p in sorted(PRODUCTS)]
+                ),
+            ],
+        )
+
+
+class Projection(Course):
+    def test_results(self):
+        v, results = run("08_projection.py")
+        square = set(product(range(4), repeat=2))
+        marked = square - {(2, 1), (0, 3)}
+        complete = [i for i in range(4) if all((i, j) in marked for j in range(4))]
+        self.compare(
+            results,
+            [
+                "([N] -> { A[i] : 0 <= i < N }, [N] -> { A[i] : 0 <= i < N })",
+                "{ A[i] : (i) mod 2 = 0 and 0 <= i < 7 }",
+                "[N] -> { A[i,j] : 0 <= i and i + 1 <= j < N }",
+                {("A", *p) for p in marked},
+                repr([("A", [i]) for i in complete]),
+                "[N] -> { X[i] : 3 <= i < N and i < 4 }",
+                repr([("A", list(min(p for p in square if sum(p) >= 2)))]),
+                "[N] -> { Column[i] -> [u] : 0 <= i and N - 1 <= u < N and i <= u }",
+                "True",
+                "{ A[i] -> T[u,v] : i = u and 3 = v and 0 <= i < 4 }",
+                "[None, (0, 0), (0, 3)]",
+                "{ X[i] : i < 4 }",
+                "{ X[i] : (i) mod 2 = 0 }",
+                ("({ A[i] : (-i) mod 4 = 0 and 0 <= i < 9 }, { A[i] : 0 <= i < 9 })"),
+                "{ A[i,j] : j = 2 * i }",
+                {("A", *p) for p in square if sum(p) <= 3},
+                "[('0', '7/3'), ('7/2', '0'), ('0', '0')]",
+            ],
+        )
+        for n in range(4, 8):
+            missing = v["array"] - v["written"].range()
+            self.assertEqual(missing.bind({"N": n}).points(), [("X", [3])])
+
+
+class Counting(Course):
+    def test_results(self):
+        _, results = run("09_counting.py")
+
+        def count(condition, size=16):
+            return [
+                sum(condition(i, j, n) for i in range(2 * n) for j in range(2 * n))
+                for n in range(size)
+            ]
+
+        triangle = count(lambda i, j, n: i <= j < n)
+        self.compare(
+            results,
+            [
+                "(True, False)",
+                (
+                    "(True, True, { B[i,j] -> A[u] : j = -4 * i + u and 0 <= u < 10 "
+                    "and 4 * i <= u < 4 * i + 4 })"
+                ),
+                "(False, [('M', [1, 0])])",
+                (
+                    "{ Input[i] -> [u] : u = 2 * i and 1 <= i < 5;\n"
+                    "  Input[i] -> [u] : u = i + 4 and i < 9 and u < 2 * i }"
+                ),
+                repr([("Input", [n]) for n in range(4, 9)]),
+                repr(triangle[:6]),
+                "True",
+                repr([(c, c) for c in count(lambda i, j, n: i < n and j < n + i, 5)]),
+                repr([len(range(0, n, 3)) for n in range(10)]),
+                "True",
+                repr(
+                    [
+                        sum(2 * i + 1 for i in range(n) for j in range(i, n))
+                        for n in range(6)
+                    ]
+                ),
+                "[N] -> { [] : N - 6 >= 0 }",
+                repr(next(n for n in range(1, 16) if 3 * n < triangle[n])),
+            ],
+        )
+
+
+class Memory(Course):
+    """Replay the storage with a list of cells."""
+
+    def replay(self, size, reach):
+        """Whether each read finds its value when value i is stored in cell i % size."""
+        cells = {}
+        for i in range(8):
+            cells[i % size] = i
+            if any(cells.get(j % size) != j for j in range(max(0, i - reach), i + 1)):
+                return "read_conflict"
+        return "safe"
+
+    def test_results(self):
+        _, results = run("10_memory.py")
+        self.compare(
+            results,
+            [
+                "{'t[]': 3, 't[i]': 0, 't[i % 2]': 2}",
+                "[(('U', [0]), ('W', [2])), (('U', [1]), ('W', [3]))]",
+                "[8, 32]",
+                "32",
+                "[64, 16]",
+                "16",
+                "64",
+                repr([self.replay(size, 1) for size in (1, 2, 3)]),
+                "OrderWitness(R[1] before W[1] at {}, reversed)",
+                repr([self.replay(size, 2) for size in (1, 2, 3)]),
+                "('read_conflict', 'safe')",
+                "read_conflict",
+            ],
+        )
+
+
+class Footprints(Course):
+    def test_results(self):
+        _, results = run("11_footprints.py")
+
+        def tiles(size, reach=1):
+            return [
+                sorted(
+                    {
+                        i + d
+                        for i in range(8)
+                        if i // size == t
+                        for d in range(reach + 1)
+                    }
+                )
+                for t in range(ceil(8 / size))
+            ]
+
+        def work(size, reach=1):
+            return sum(map(len, tiles(size, reach)))
+
+        def missing(reach):
+            return [
+                ((device,), (j,))
+                for device in range(2)
+                for j in range(8)
+                if j // 4 != device
+                and any(abs(i - j) <= reach for i in range(8) if i // 4 == device)
+            ]
+
+        costs = {s: (work(s), len(tiles(s)[0])) for s in (1, 2, 3, 4, 5, 8)}
+        best = [
+            size
+            for size, (a, b) in costs.items()
+            if not any(
+                c <= a and d <= b and (c, d) != (a, b) for c, d in costs.values()
+            )
+        ]
+        middle = repr([("M", [i]) for i in (2, 3, 4)])
+        sums = [("Sum", [i]) for i in range(4)] + [("x", [0]), ("x", [2])]
+        self.compare(
+            results,
+            [
+                middle,
+                middle,
+                pairs(
+                    [((t,), (m,)) for t, tile in enumerate(tiles(4)) for m in tile],
+                    "Tile",
+                    "M",
+                ),
+                repr({size: work(size) for size in (1, 2, 4, 8)}),
+                repr((work(4, 2), 10)),
+                repr(next(size for size in (1, 2, 4, 8) if work(size) - 9 <= 2)),
+                pairs(missing(1), "Device", "x"),
+                pairs([((0,), (1,)), ((1,), (0,))], "Device", "Device"),
+                pairs(missing(2), "Device", "x"),
+                repr((True, sums)),
+                (
+                    "(False, { Sum[i] : 0 <= i < 8; "
+                    "x[i] : (i) mod 2 = 0 and 0 <= i < 8 })"
+                ),
+                repr(costs),
+                repr(best),
+            ],
+        )
+
+
+class Code(Course):
+    def test_results(self):
+        v, results = run("12_code.py")
+
+        def sized(order):
+            """Check loops with a parameter for several sizes."""
+
+            def check(shown):
+                for n in range(6):
+                    runs(order(n))(shown.replace("$N", str(n)))
+
+            return check
+
+        def optional(shown):
+            general, known = shown.split("\n\n")
+            self.assertIn("for x0 in [0, 3] if $N >= 5:", general)
+            runs([(name, i) for name in "AB" for i in range(4)])(known)
+
+        def both(n):
+            return [(x, i) for i in range(n) for x in "AB" if x == "A" or i >= 2]
+
+        zeros = [("S", i) for i in range(7)]
+        products = sorted(PRODUCTS, key=lambda p: (p[0] // 2, -p[1] // 2, p[0], -p[1]))
+        total = [
+            sum((i + 1) * (k - i + 5) for i in range(4) if k - i in range(4))
+            for k in range(7)
+        ]
+        idle = [("Thread", [i // 4, i % 4]) for i in range(10, 12)]
+        self.compare(
+            results,
+            [
+                "([N] -> { [i] : 0 <= i < N }, [N] -> { [i,j] : j <= i < N and 0 <= j })",
+                sized(lambda n: [("A", i, j) for j in range(n) for i in range(j + 1)]),
+                sized(
+                    lambda n: [
+                        ("A", i, t - i)
+                        for t in range(2 * n)
+                        for i in range(n)
+                        if i <= t - i < n
+                    ]
+                ),
+                "for x0 in [0, 19] where x0 ≡ 1 (mod 3):\n    emit A[x0]",
+                (
+                    "for x0 in [0, 10] where x0 ≡ 0 (mod 3) ∪ [0, 10] where "
+                    "x0 ≡ 0 (mod 2):\n    emit A[x0]"
+                ),
+                sized(both),
+                sized(both),
+                optional,
+                self.compile([("A", i, j) for i in range(4) for j in range(i, 4)]),
+                repr([("A", [i, j]) for j in range(3) for i in range(j + 1)]),
+                repr((True, True, idle)),
+                repr({w: len({w * i % 4 for i in range(4)}) for w in (4, 5, 6)}),
+                runs(zeros + [("T", *p) for p in products]),
+                repr((total, total)),
+            ],
+        )
+        self.compile(zeros + [("T", *p) for p in products])(v["tiled"].rust())
+
+    def compile(self, order):
+        """Check a Rust function by compiling and running it."""
+
+        def check(source):
+            main = 'run(&Default::default(), |n, p| println!("{n} {p:?}")).unwrap();'
+            with TemporaryDirectory() as directory:
+                path = Path(directory) / "main.rs"
+                path.write_text(f"{source}\nfn main() {{ {main} }}\n")
+                program = path.with_suffix("")
+                command = ["rustc", "--edition=2024", "-o", program, path]
+                subprocess.run(command, check=True, capture_output=True)
+                shown = subprocess.run(
+                    [program], check=True, capture_output=True, text=True
+                ).stdout
+            self.assertEqual(
+                shown.splitlines(), [f"{name} {list(p)}" for name, *p in order]
+            )
+
+        return check
+
+
+class Website(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.course = course()
+
+    def test_chapters(self):
+        files = {path.stem for path in HERE.glob("[0-9][0-9]_*.py")}
+        self.assertEqual(files, {filename(n + 1) for n in range(len(CHAPTERS))})
+        for number, (_, title) in enumerate(CHAPTERS, 1):
+            source = (HERE / f"{filename(number)}.py").read_text()
+            self.assertIn(f"# {number}. {title}\n", source)
+            self.assertIn(f"navigation({number})", source)
+
+    def test_every_earlier_lesson_has_one_new_home(self):
+        homes = {
+            name[3:]: chapter["slug"]
+            for chapter in self.course["chapters"]
+            for name in chapter["replaces"]
+        }
+        numbers = [name for c in self.course["chapters"] for name in c["replaces"]]
+        self.assertEqual(sorted(int(name[:2]) for name in numbers), list(range(1, 77)))
+        for slug, _ in CHAPTERS:
+            self.assertEqual(homes.get(slug, slug), slug)
+
+    def test_the_visible_code_and_every_exercise_run(self):
+        for chapter in self.course["chapters"]:
+            page = BeautifulSoup(chapter["body"], "html5lib")
+            self.assertEqual(
+                len(page.select("[data-exercise]")), len(chapter["exercises"])
+            )
+            for solution in page.select("details"):
+                solution.decompose()
+            visible = [code.get_text() for code in page.select("pre.python")]
+            execute("\n\n".join(visible))
+            for number, source in enumerate(chapter["exercises"]):
+                with self.subTest(chapter=chapter["slug"], exercise=number):
+                    execute(source)
+
+    def test_programs(self):
+        programs = {program["id"]: program for program in self.course["programs"]}
+        self.assertIn(DEFAULT_PROGRAM, programs)
+        for name, program in programs.items():
+            with self.subTest(program=name):
+                result = execute(program["code"])
+                self.assertTrue(result["text"] or result["figures"])
+
+    def test_a_final_expression_is_shown(self):
+        self.assertEqual(execute("x = 2\nx + 1")["text"], "3\n")
+        self.assertEqual(execute("print(1)")["text"], "1\n")
+        points = 'ic.Set("{ A[0] }").plot()'
+        self.assertEqual(len(execute(points)["figures"]), 1)
+        self.assertEqual(len(execute(f"show({points})")["figures"]), 1)
 
 
 if __name__ == "__main__":

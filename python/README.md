@@ -12,8 +12,8 @@ Each code block starts with its own imports.
 Use `just python-test` to build and test a wheel in an isolated environment.
 
 For a structured introduction, run `just course` from the repository root.
-The [interactive lessons](../course/README.md) include controls, Icosa
-figures and exercises with feedback.
+The [notebooks](../course/README.md) explain polyhedral compilation with
+Icosa. Their exercises have solutions.
 
 ## Start with a grid
 
@@ -613,7 +613,8 @@ to inspect the named endpoints of a finite selection.
 
 The difference between six pairs and four inputs measures repeated work
 only if each tile computes each input once and shares nothing with other
-tiles. Try [the filter example](../course/30_recomputation.py).
+tiles. See
+[Footprints and communication](../course/11_footprints.py).
 
 ### Other counts and bounds
 

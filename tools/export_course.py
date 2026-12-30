@@ -11,7 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from book import render
+from lesson import CHAPTERS, filename
+from reading import course
 
 COURSE = Path("course")
 BUILD = Path("target/course")
@@ -31,14 +32,11 @@ async def _():
     _files = await _fetch(str(_root / "classroom.zip"))
     await _files.unpack_archive(format="zip")
 """
-    if "import icosa" in body:
-        setup += f"""
+    setup += f"""
     import micropip as _pip
 
     await _pip.install(str(_root / "{wheel}"))
 """
-    if "import anywidget" in body:
-        setup += '    await _pip.install("anywidget==0.11.0")\n'
     return header + setup + body
 
 
@@ -63,8 +61,19 @@ def export(notebooks, wheel, page, output):
             ],
             check=True,
         )
-        name = "index" if notebook.stem == "00_start" else notebook.stem
-        (page / "index.html").rename(output / f"{name}.html")
+        (page / "index.html").rename(output / f"{notebook.stem}.html")
+
+
+def contents():
+    """List the notebooks on a plain page."""
+    items = "".join(
+        f'<li><a href="{filename(number)}.html">{title}</a></li>'
+        for number, (_, title) in enumerate(CHAPTERS, 1)
+    )
+    return (
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        f"<title>Icosa course</title><h1>Icosa course</h1><ol>{items}</ol></html>"
+    )
 
 
 def main():
@@ -77,25 +86,11 @@ def main():
         output = work / "web"
         output.mkdir()
         with ZipFile(output / "classroom.zip", "w") as archive:
-            for path in [
-                COURSE / "classroom.py",
-                COURSE / "diagrams.py",
-                COURSE / "figures.py",
-                COURSE / "foundations.py",
-                COURSE / "schedules.py",
-                COURSE / "systems.py",
-                *(COURSE / "practice").glob("*.py"),
-                *(COURSE / "public").glob("*.css"),
-                COURSE / "models.py",
-                COURSE / "playground.py",
-                *(COURSE / "public").glob("*.js"),
-            ]:
-                archive.write(path, path.relative_to(COURSE))
+            for name in ("lesson.py", "playground.py"):
+                archive.write(COURSE / name, name)
         shutil.copy(wheel, output)
-        for asset in ("figures.css", "player.js", "practice.css", "practice.js"):
-            shutil.copy(COURSE / "public" / asset, output)
-        shutil.copy(COURSE / "public" / "farkas.js", output / "farkas.mjs")
-        catalog = {"version": version, "wheel": wheel.name, "chapters": render(output)}
+        (output / "index.html").write_text(contents())
+        catalog = {"version": version, "wheel": wheel.name, **course()}
         (output / "book.json").write_text(json.dumps(catalog, ensure_ascii=False))
         notebooks = sorted(COURSE.glob("[0-9][0-9]_*.py"))
         workers = os.cpu_count() or 1

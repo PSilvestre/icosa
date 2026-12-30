@@ -203,7 +203,7 @@ python-wheel:
 # Install the local wheel and notebook runtime in a separate environment.
 course-setup: python-wheel
     uv venv --clear --force --python 3.13 target/course/venv
-    uv pip install --python target/course/venv/bin/python target/python/shared/*.whl marimo==0.26.1 anywidget==0.11.0 beautifulsoup4==4.14.3 html5lib==1.1
+    uv pip install --python target/course/venv/bin/python target/python/shared/*.whl marimo==0.26.1 beautifulsoup4==4.14.3 html5lib==1.1
 
 # Build the Pyodide extension with the Emscripten SDK for marimo's runtime.
 course-wheel:
@@ -225,15 +225,21 @@ course-wheel:
 course-web: course-setup course-wheel
     PYTHONPATH=course target/course/venv/bin/python -B tools/export_course.py
 
-# Open the course directory. Start with 00_start.py.
+# Open copies of the notebooks in the editor. Delete target/course/work to start again.
 course *args:
-    @test -x target/course/venv/bin/marimo || just course-setup
-    cd course && ../target/course/venv/bin/marimo run . "$@"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test -x target/course/venv/bin/marimo || just course-setup
+    mkdir -p target/course/work
+    for file in course/[0-9][0-9]_*.py course/lesson.py; do
+        test -e "target/course/work/${file##*/}" || cp "$file" target/course/work/
+    done
+    cd target/course/work && ../venv/bin/marimo edit . "$@"
 
-# Exercise every control and quiz, then compile and replay the emitted code.
+# Run the notebooks, exercises and programs, and compare the results with plain loops.
 course-test: course-setup
     cd course && ../target/course/venv/bin/marimo check --strict [0-9][0-9]_*.py
-    target/course/venv/bin/python -B course/test_course.py
+    target/course/venv/bin/python -B course/test_notebooks.py
 
 # Build, install and test a wheel. Then compare its plans and rankings with exhaustive search.
 python-test:

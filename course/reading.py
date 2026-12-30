@@ -1,156 +1,155 @@
-"""Turn a trusted marimo run into a reading copy, without its UI runtime."""
+"""Turn the notebooks and the playground programs into the data of the website."""
 
+import ast
 import json
 import runpy
 from pathlib import Path
-from types import SimpleNamespace
+from textwrap import indent, wrap
 
-import icosa as ic
 from bs4 import BeautifulSoup
-from classroom import LESSONS, ORDER, filename
+from lesson import CHAPTERS, filename
 
-SLUGS = {filename(n): LESSONS[n - 1][0] for n in ORDER}
+HERE = Path(__file__).parent
+DEFAULT_PROGRAM = "product"
+
+# The lessons of the earlier course that each notebook replaces. The website redirects them.
+REPLACES = {
+    "sets": "01_sites 02_strides 38_spaces 42_formulas",
+    "relations": "03_relations 39_functions 40_composition 41_products 64_powers",
+    "programs": "05_accesses 08_schedules 35_guards 37_meaning 53_extraction 54_aliases",
+    "dependences": (
+        "06_dependences 07_order 55_tags 56_optional 57_kills 58_boundary 59_ambiguity "
+        "71_dense"
+    ),
+    "transformations": (
+        "09_transform 10_tiles 11_fusion 12_trees 72_rewrites 73_bands 74_expansion "
+        "75_extension"
+    ),
+    "scheduling": (
+        "15_waves 20_objectives 22_conflicts 31_search 32_parameters 61_ranges"
+    ),
+    "solvers": "13_farkas 14_solvers 60_coordinates",
+    "projection": (
+        "43_projection 44_universal 46_extrema 47_context 48_hulls 65_constraints "
+        "66_affine 67_vertices"
+    ),
+    "counting": (
+        "04_counting 45_division 49_quasi 50_pieces 51_pullback 52_periods 69_guarded "
+        "70_folds"
+    ),
+    "memory": "18_memory 19_reuse 33_budget 34_improve 36_storage 62_streaming",
+    "footprints": (
+        "16_demand 17_precision 21_frontier 27_shards 28_events 29_footprints "
+        "30_recomputation 63_distributed"
+    ),
+    "code": "23_rust 24_c 25_cuda 26_layouts 68_fibers 76_scans",
+}
 
 
-def _fragment(markup):
-    return BeautifulSoup(markup, "html5lib").body
+def _comment(solution):
+    """Return the exercise above a solution as Python comments."""
+    start = solution.find_previous(lambda tag: tag.string == "Exercise.").parent
+    lines = []
+    for block in [start, *start.find_next_siblings()]:
+        text = block.get_text().strip()
+        lines += text.splitlines() if block.name == "div" else wrap(text, 78)
+    return indent("\n".join(lines), "# ", lambda line: True)
 
 
-def _label(widget):
-    return _fragment(json.loads(widget["data-label"])).get_text()
+def _exercises(doc):
+    """Mark every solution. Return for each one the code before it and its exercise."""
+    code, exercises = [], []
+    for element in doc.select("div.language-python, marimo-accordion"):
+        if element.name == "marimo-accordion":
+            exercises.append("\n\n".join([*code, _comment(element)]) + "\n")
+            element.insert_before(
+                doc.new_tag("div", attrs={"data-exercise": len(exercises) - 1})
+            )
+        elif not element.find_parent("marimo-accordion"):
+            code.append(element.get_text().strip())
+    return exercises
 
 
-def _illustrations(doc):
-    for element in doc.select("details[data-inspection], style[data-figures]"):
+def _simplify(doc):
+    """Replace marimo's elements by plain HTML."""
+    for element in doc.select("h1, nav"):
         element.decompose()
-    for frame in doc.select("iframe"):
-        contents = _fragment(frame["srcdoc"])
-        study = contents.select_one(".ic-figure")
-        if study:
-            for other in study.select("[data-frame][hidden]"):
-                other.decompose()
-            frame.replace_with(study)
-            continue
-        charts = contents.select("svg")
-        if not charts:
-            raise ValueError("A notebook frame needs a printable diagram")
-        for chart in charts:
-            frame.insert_before(chart)
-        frame.decompose()
-    for chart in doc.select("svg"):
-        if chart.find_parent(class_="ic-figure"):
-            continue
-        chart.attrs.pop("style", None)
-        if "width" not in chart.attrs:
-            chart["width"] = chart["viewBox"].split()[2]
-            chart["font-family"] = "system-ui, sans-serif"
-            chart["font-size"] = "14"
-        if "viewBox" not in chart.attrs:
-            chart["viewBox"] = f"0 0 {chart['width']} {chart['height']}"
-        for script in chart.select("script"):
-            script.decompose()
-        figure = doc.new_tag("figure")
-        chart.wrap(figure)
-        caption = chart.get("aria-label")
-        if caption and caption != "Icosa diagram":
-            previous = figure.find_previous_sibling()
-            if previous and previous.get_text() == caption:
-                previous.decompose()
-            label = doc.new_tag("figcaption")
-            label.string = caption
-            figure.append(label)
-
-
-def _controls(doc, control):
-    for wrapper in doc.select("marimo-ui-element"):
-        widget = wrapper.find()
-        value = json.loads(widget["data-initial-value"])
-        if widget.name == "marimo-code-editor":
-            replacement = doc.new_tag("pre")
-            code = doc.new_tag("code")
-            code.string = value
-            replacement.append(code)
-        else:
-            replacement = doc.new_tag("div", attrs={"class": "setting"})
-            if widget.name == "marimo-anywidget":
-                a, b = control["coefficients"]
-                replacement["data-farkas"] = json.dumps(control)
-                replacement.string = f"a = {a}, b = {b}"
-            elif widget.name in ("marimo-slider", "marimo-checkbox"):
-                setting = str(value)
-                if widget.name == "marimo-checkbox":
-                    setting = "on" if value else "off"
-                replacement.string = f"{_label(widget)} · {setting}"
-            else:
-                raise ValueError(f"No reading view for {widget.name}")
-        wrapper.replace_with(replacement)
     for accordion in doc.select("marimo-accordion"):
-        (title,) = json.loads(accordion["data-labels"])
+        (label,) = json.loads(accordion["data-labels"])
         accordion.name = "details"
         accordion.attrs = {}
         summary = doc.new_tag("summary")
-        summary.string = _fragment(title).get_text()
+        summary.string = BeautifulSoup(label, "html5lib").get_text()
         accordion.insert(0, summary)
-
-
-def _body(outputs, control):
-    cells = []
-    for output in outputs:
-        if isinstance(output, ic.Figure):
-            cells.append(output.svg())
-        elif output is not None:
-            cells.append(output.text)
-    doc = BeautifulSoup("\n".join(cells), "html5lib")
-    doc.select_one("[data-navigation]").decompose()
-    doc.h1.decompose()
-    _controls(doc, control)
-    for wrap in doc.select("div[style], span.markdown, div.codehilite"):
-        wrap.unwrap()
-    for para in doc.select("span.paragraph"):
-        para.name = "p"
-        para.attrs = {}
-    _illustrations(doc)
-    for link in doc.select("a[href]"):
-        name = link["href"].removeprefix("?file=")
-        link.attrs = {"data-chapter": SLUGS[name]}
+    for code in doc.select("div.language-python > pre"):
+        code["class"] = "python"
+    for wrapper in doc.select("div[style], span.markdown, div.codehilite"):
+        wrapper.unwrap()
+    for paragraph in doc.select("span.paragraph"):
+        paragraph.name = "p"
+        paragraph.attrs = {}
+    for chart in doc.select("svg"):
+        chart.attrs.pop("style", None)
+        chart.wrap(doc.new_tag("figure"))
+    for result in doc.select("pre.result"):
+        result.attrs = {"class": "result"}
     for heading in doc.select("h2"):
         heading.attrs = {}
+    slugs = {title: slug for slug, title in CHAPTERS}
+    for name in doc.select("em"):
+        if name.string in slugs:
+            name.name = "a"
+            name.attrs = {"data-chapter": slugs[name.string]}
     for math in doc.select("marimo-tex"):
         value = math.get_text()
-        if not (
-            value.startswith("||(")
-            and value.endswith("||)")
-            or value.startswith("||[")
-            and value.endswith("||]")
-        ):
-            raise ValueError(f"Unknown math delimiters in {value!r}")
+        block = value.startswith("||[")
+        if value[:3] + value[-3:] != ("||[||]" if block else "||(||)"):
+            raise ValueError(f"unknown math delimiters in {value!r}")
         math.name = "span"
-        math.attrs = {"data-math": "block" if value.startswith("||[") else "inline"}
+        math.attrs = {"data-math": "block" if block else "inline"}
         math.string = value[3:-3]
-    if doc.find(lambda tag: tag.name.startswith("marimo-")):
-        raise ValueError("Unhandled marimo output")
-    return doc.body.decode_contents().strip()
+    if unknown := doc.find(lambda tag: tag.name.startswith("marimo-")):
+        raise ValueError(f"no reading view for {unknown.name}")
 
 
-def read_chapter(number):
-    """Run the chapter at its published settings, then check the quiz answer."""
-    path = Path(__file__).parent / filename(number)
-    app = runpy.run_path(str(path))["app"]
-    outputs, defaults = app.run()
-    answer = defaults["answer"]
-    expected = defaults["expected"]
-    question = _label(_fragment(answer.text).find("marimo-radio"))
-    checked, _ = app.run(
-        defs={"answer": SimpleNamespace(value=expected), "expected": expected}
-    )
-    callout = _fragment(checked[-1].text).find("marimo-callout-output")
-    solution = _fragment(json.loads(callout["data-html"])).get_text()
+def _chapter(number):
+    slug, title = CHAPTERS[number - 1]
+    outputs, _ = runpy.run_path(str(HERE / f"{filename(number)}.py"))["app"].run()
+    cells = [output.text for output in outputs if output is not None]
+    doc = BeautifulSoup("\n".join(cells), "html5lib")
+    exercises = _exercises(doc)
+    _simplify(doc)
     return {
-        "body": _body(outputs[: outputs.index(answer)], defaults["control"].value),
-        "quiz": {
-            "question": question,
-            "options": list(answer.options),
-            "correct": expected,
-            "explanation": solution.removeprefix("Correct. ").strip(),
-        },
+        "slug": slug,
+        "lesson": filename(number),
+        "number": f"{number:02}",
+        "title": title,
+        "body": doc.body.decode_contents().strip(),
+        "replaces": REPLACES[slug].split(),
+        "exercises": exercises,
+    }
+
+
+def _program(path):
+    """Read a program. Its docstring holds the title and a hint."""
+    source = path.read_text()
+    number, name = path.stem.split("_", 1)
+    title, hint = ast.get_docstring(ast.parse(source)).split("\n\n", 1)
+    code = source.split('"""\n', 1)[1].strip()
+    lesson = filename(int(number))
+    return {
+        "id": name,
+        "title": title.rstrip("."),
+        "hint": " ".join(hint.split()),
+        "lesson": lesson,
+        "code": code,
+    }
+
+
+def course():
+    """Run the course and return its chapters and programs."""
+    return {
+        "default_program": DEFAULT_PROGRAM,
+        "chapters": [_chapter(number) for number in range(1, len(CHAPTERS) + 1)],
+        "programs": [_program(p) for p in sorted((HERE / "programs").glob("*.py"))],
     }
