@@ -98,8 +98,8 @@ demo size="8":
     @cargo run --quiet --locked --example wavefront -- {{quote(size)}}
 
 # Check the RNN schedules and export a self-contained viewer. Try just rnn --weight 2.
-rnn *args:
-    @{{quick}} CARGO_TARGET_DIR="$PWD/target/python" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --no-project --python 3.13 --with ./python --with numpy==2.5.5 python -B examples/rnn/demo.py "$@"
+rnn *args: python-wheel
+    @OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --no-project --python 3.13 --with target/python/shared/*.whl --with numpy==2.5.5 python -B examples/rnn/demo.py "$@"
 
 # Check the RNN viewer and animation after just rnn. Add --write to refresh the README.
 rnn-preview *args:
@@ -126,8 +126,11 @@ ci: verify serial diagnostics
 # The CI job that needs clang++, ISL with its headers and LLVM.
 ci-native: (differential "--cases" "128") bench-check adapter-test
 
+# The CI job that needs uv and clang++.
+ci-python: python-test cuda-compile (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering
+
 # The CI job that needs uv, clang++ and Chrome.
-ci-python: python-test rnn rnn-preview cuda-compile (differential-relations "--cases" "8" "--seed" "310") (scans "--runs" "1") lowering course-test
+ci-course: rnn rnn-preview course-test
 
 # The CI job that builds the browser wheel and exports the course.
 ci-web: course-web
@@ -190,10 +193,16 @@ parity *args:
     {{quick}} cargo build --locked --release --example parity --target-dir target
     {{islpy}} -B tools/bench/parity.py "$@"
 
+# Build the wheel that the RNN demo and the course share.
+python-wheel:
+    rm -rf target/python/shared
+    uv venv --quiet --clear --force --python 3.13 target/python/shared-venv
+    {{quick}} CARGO_TARGET_DIR="$PWD/target/python" uvx {{maturin}} build -m python/Cargo.toml --release --locked -i "$PWD/target/python/shared-venv/bin/python" -o target/python/shared
+
 # Install the local wheel and notebook runtime in a separate environment.
-course-setup:
+course-setup: python-wheel
     uv venv --clear --force --python 3.13 target/course/venv
-    {{quick}} CARGO_TARGET_DIR="$PWD/target/python" uv pip install --python target/course/venv/bin/python --reinstall-package icosa ./python marimo==0.26.1 anywidget==0.11.0 beautifulsoup4==4.14.3 html5lib==1.1
+    uv pip install --python target/course/venv/bin/python target/python/shared/*.whl marimo==0.26.1 anywidget==0.11.0 beautifulsoup4==4.14.3 html5lib==1.1
 
 # Build the Pyodide extension with the Emscripten SDK for marimo's runtime.
 course-wheel:
@@ -212,6 +221,7 @@ course-wheel:
     uvx {{maturin}} build --locked --release -j 2 --target wasm32-unknown-emscripten -i python3.14 -m python/Cargo.toml -o target/course/wheels
 
 # Export the notebooks with shared marimo assets and one browser wheel.
+[parallel]
 course-web: course-setup course-wheel
     PYTHONPATH=course target/course/venv/bin/python -B tools/export_course.py
 

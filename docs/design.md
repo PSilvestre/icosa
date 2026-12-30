@@ -270,7 +270,7 @@ parallel.
 ## Contributing
 
 `just verify` runs the checks to pass before every commit. CI runs
-`just ci`, `just ci-native`, `just ci-python` and `just ci-web`. The comment
+`just ci`, `just ci-native`, `just ci-python`, `just ci-course` and `just ci-web`. The comment
 above each recipe names the tools that it needs.
 Test behaviour through the public API in `tests/`.
 `deslop-please` reviews module boundaries, with
