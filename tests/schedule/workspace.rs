@@ -86,7 +86,7 @@ fn automatic_decomposition_shares_the_work_limit() -> Result<()> {
 fn interrupts_take_priority_over_workspace_fallback() -> Result<()> {
     let p: Problem = GRID.parse()?;
     let cancelled = Request::default().with_workspace_limit(0);
-    let expired = Request::new(None, Some(std::time::Instant::now())).with_workspace_limit(0);
+    let expired = Request::new(None, Some(std::time::Duration::ZERO)).with_workspace_limit(0);
     assert!(matches!(expired.run(|| pluto(&p, &AffineOptions::default())), Err(Error::Deadline)));
     cancelled.cancel();
     assert!(matches!(

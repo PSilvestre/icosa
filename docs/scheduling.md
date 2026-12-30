@@ -675,13 +675,13 @@ Small problems stay serial, and more workers can be slower. Measure your own.
 
 ```rust
 use icosa::{Problem, Request, Solver, runtime::{Context, Work}, schedule::AffineOptions};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn main() -> icosa::Result<()> {
     let problem: Problem = "domain={ A[]; B[] }\nread={ A[] -> B[] }".parse()?;
     let solver = Solver::Auto(AffineOptions::default());
     let pool = Context::new(1)?;
-    let request = Request::new(Some(50_000), Some(Instant::now() + Duration::from_secs(2)));
+    let request = Request::new(Some(50_000), Some(Duration::from_secs(2)));
     let result = pool.run(|| request.run(|| problem.solve(&solver)));
     println!("Pivots used: {}", request.count(Work::Pivot));
     result?;

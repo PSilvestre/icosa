@@ -9,11 +9,11 @@ A `Request` bounds one operation, including everything nested in it.
 
 ```rust
 use icosa::{Request, Set, Values, runtime::Work};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn main() -> icosa::Result<()> {
     let set: Set = "[N] -> { A[i,j] : 0 <= i <= j < N }".parse()?;
-    let request = Request::new(Some(100_000), Some(Instant::now() + Duration::from_secs(2)));
+    let request = Request::new(Some(100_000), Some(Duration::from_secs(2)));
     let count = request.run(|| set.cardinality())?;
     println!("{} units, {} pivots", request.total(), request.count(Work::Pivot));
     assert_eq!(count.evaluate(&Values::from([("N".into(), 4.into())]))?, 10.into());
@@ -25,7 +25,8 @@ fn main() -> icosa::Result<()> {
   `cancel()` from another thread.
 - One unit is one event in [`Work`](../src/runtime.rs), such as a pivot, a
   branch node, a feasibility check or a block of parsed input. Time and
-  memory per event vary, so add a deadline when elapsed time matters.
+  memory per event vary, so add a timeout when elapsed time matters. It
+  starts when you create the request, not when you run it.
 - The charge for the same query does not depend on the number of workers.
 - Work counts can change between releases. Measure tight limits again after
   an upgrade.
@@ -77,7 +78,7 @@ a context shared by a group of objects. Icosa passes them per call.
 
 | ISL | Icosa |
 |---|---|
-| `max_operations`, reset, abort | `Request` with a limit, a deadline or `cancel` |
+| `max_operations`, reset, abort | `Request` with a limit, a timeout or `cancel` |
 | `on_error`, last error | `Result` in Rust, exceptions in Python |
 | `schedule_algorithm` | `Solver::Pluto`, `Feautrier`, `Shared` or `Auto` |
 | `schedule_max_coefficient`, `schedule_max_constant_term`, `schedule_parametric` | `AffineOptions::max_coefficient`, `max_offset`, `parametric` |

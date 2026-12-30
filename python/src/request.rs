@@ -1,14 +1,14 @@
 //! Run engine work without the interpreter lock, under requests that signals can stop.
 use crate::diagnostics::{error, evidence, failure};
 use engine as rs;
-use pyo3::{exceptions::PyValueError, prelude::*};
+use pyo3::prelude::*;
 use rs::schedule::explain::Explanation;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 thread_local! {
     /// Whether this thread runs the operation of a `Request`.
@@ -161,16 +161,10 @@ impl Request {
         workspace_limit: Option<usize>,
         explain: bool,
         context: Option<Py<Context>>,
-    ) -> PyResult<Self> {
-        let deadline = timeout_ms
-            .map(|ms| {
-                Instant::now()
-                    .checked_add(Duration::from_millis(ms))
-                    .ok_or_else(|| PyValueError::new_err("timeout too large"))
-            })
-            .transpose()?;
-        let inner = rs::Request::new(limit, deadline).with_workspace_limit(workspace_limit);
-        Ok(Self::over(inner, explain, context))
+    ) -> Self {
+        let timeout = timeout_ms.map(Duration::from_millis);
+        let inner = rs::Request::new(limit, timeout).with_workspace_limit(workspace_limit);
+        Self::over(inner, explain, context)
     }
 
     fn __repr__(&self) -> String {

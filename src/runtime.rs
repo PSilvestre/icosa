@@ -23,7 +23,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 // Keep the array length and the contiguous discriminants in lockstep.
@@ -135,10 +135,15 @@ impl Request {
         Ok(())
     }
 
-    /// Set a total work allowance and an absolute deadline. Each `None`
-    /// leaves that resource unrestricted. Use [`Request::default`] to
-    /// collect counters without imposing either limit.
-    pub fn new(limit: Option<usize>, deadline: Option<Instant>) -> Self {
+    /// Set a total work allowance and a timeout. Each `None` leaves that
+    /// resource unrestricted. Use [`Request::default`] to collect counters
+    /// without imposing either limit.
+    ///
+    /// The timeout starts here, not in [`run`](Self::run), so it includes the wait for a
+    /// worker pool. A zero timeout has already passed. One beyond the range of the clock never
+    /// passes.
+    pub fn new(limit: Option<usize>, timeout: Option<Duration>) -> Self {
+        let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
         let state = State { deadline, limit, ..State::default() };
         Self { state: Arc::new(state), ..Self::default() }
     }

@@ -1,8 +1,5 @@
 # Affine exposes a borrowed exact integer through intercept(). Its term storage stays private.
 field-leak icosa::solver::affine::Affine::constant
-# A deadline set to now is already expired at the first check. Neither test waits.
-time-in-test icosa::requests::controls_distinguish_deadlines_local_limits_and_cancel
-time-in-test icosa::workspace::interrupts_take_priority_over_workspace_fallback
 # Callers read the parts of a checked schedule. Only its constructors and edits change them.
 field-leak icosa::schedule::loops::partial::Schedule::notes
 field-leak icosa::schedule::loops::partial::Schedule::problem

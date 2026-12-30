@@ -526,7 +526,7 @@ mod requests {
         runtime::{Context, Work},
         schedule::{AffineOptions, SharedOptions},
     };
-    use std::time::Instant;
+    use std::time::Duration;
 
     #[test]
     fn parallel_batches_share_one_exact_allowance() -> Result<()> {
@@ -559,8 +559,9 @@ mod requests {
                 .parse()?;
         let solver = Solver::default();
         let solve = || problem.solve(&solver);
-        let expired = Request::new(None, Some(Instant::now()));
+        let expired = Request::new(None, Some(Duration::ZERO));
         assert_eq!(expired.run(solve).unwrap_err(), Error::Deadline);
+        Request::new(None, Some(Duration::MAX)).run(solve)?;
         let stopped = Request::default();
         stopped.cancel();
         assert_eq!(stopped.run(solve).unwrap_err(), Error::Cancelled);
