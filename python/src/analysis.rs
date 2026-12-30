@@ -2,7 +2,7 @@
 pub(super) mod storage;
 
 use crate::{
-    Relation, Set, Values, bindings, declared, plot,
+    Relation, Set, Values, bindings, declared, figure,
     request::{detached, searching},
 };
 use engine as rs;
@@ -118,17 +118,17 @@ impl DemandResult {
         py: Python<'_>,
         params: Option<Values>,
         domain: Option<&Set>,
-        sweep: Option<plot::Sweep<'_>>,
+        sweep: Option<figure::Sweep<'_>>,
         limit: usize,
         named: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<plot::Figure> {
+    ) -> PyResult<figure::Figure> {
         let known = declared(
             std::iter::once(self.0.points())
                 .chain(domain.map(|d| &d.0))
                 .map(|set| set.parameters()),
         );
         let params = bindings(params, named, Some(&known))?;
-        plot::render(py, params, sweep, limit, |p| {
+        figure::render(py, params, sweep, limit, |p| {
             icosa_plot::demand(&self.0, domain.map(|d| &d.0), p, limit)
         })
     }

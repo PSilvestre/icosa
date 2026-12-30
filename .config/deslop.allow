@@ -6,8 +6,6 @@ field-leak icosa::schedule::loops::partial::Schedule::problem
 field-leak icosa::schedule::loops::partial::Schedule::times
 # The timeline draws the edges that an analysis could not decide.
 field-leak icosa::schedule::dependence::Dependences::ambiguous
-# The Python classes return each other, as in `problem.solve().problem`.
-module-cycle icosa::analysis,icosa::builder,icosa::diagnostics,icosa::inspection,icosa::plot,icosa::request,icosa::scheduling
 # A replay prints the tie order that a saved goal names.
 field-leak icosa::schedule::goals::Goals::ties
 # The timeline and the reports read a finished plan. Nothing outside it changes the slots.

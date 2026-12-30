@@ -1,7 +1,7 @@
 //! Run engine work without the interpreter lock, under requests that signals can stop.
-use crate::diagnostics::{error, evidence, failure};
+use crate::errors::{error, failure};
 use engine as rs;
-use pyo3::prelude::*;
+use pyo3::{exceptions::PyValueError, prelude::*};
 use rs::schedule::explain::Explanation;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -246,6 +246,12 @@ impl Request {
         stats.extend(self.inner.counts());
         stats
     }
+}
+
+/// Search evidence as Python dictionaries and lists.
+pub(crate) fn evidence<'py>(py: Python<'py>, report: &Explanation) -> PyResult<Bound<'py, PyAny>> {
+    let json = serde_json::to_string(report).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    py.import("json")?.call_method1("loads", (json,))
 }
 
 /// A reusable worker pool. Pass it to a `Request`.

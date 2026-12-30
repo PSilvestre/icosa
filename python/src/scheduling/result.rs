@@ -4,8 +4,9 @@ use super::{Buffers, Problem, loops, memory_model};
 use crate::{
     Point, Relation, Set, Values,
     analysis::storage::Times,
-    diagnostics::{DependenceWitness, memory_error},
-    notebook, plot, point,
+    diagnostics::DependenceWitness,
+    errors::memory_error,
+    figure, notebook, point,
     request::{detached, searching},
     values,
 };
@@ -84,15 +85,15 @@ impl Schedule {
         py: Python<'_>,
         params: Option<Values>,
         memory: Option<Buffers>,
-        sweep: Option<plot::Sweep<'_>>,
+        sweep: Option<figure::Sweep<'_>>,
         limit: usize,
         named: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<plot::Figure> {
+    ) -> PyResult<figure::Figure> {
         let params = Problem(self.0.problem().clone()).bindings(params, named)?;
         let model = memory.map(|buffers| memory_model(buffers, None));
-        plot::render(py, params, sweep, limit, |p| {
+        figure::render(py, params, sweep, limit, |p| {
             let checked = self.0.instantiate(p, limit)?;
-            plot::timeline(&checked, model.as_ref(), limit)
+            figure::timeline(&checked, model.as_ref(), limit)
         })
     }
 
@@ -331,8 +332,8 @@ pub(crate) struct CheckedPlan(pub(crate) rs::schedule::CheckedPlan);
 impl CheckedPlan {
     /// Plot the execution groups in order.
     #[pyo3(signature=(*, limit=128))]
-    fn plot(&self, py: Python<'_>, limit: usize) -> PyResult<plot::Figure> {
-        plot::render(py, rs::Values::new(), None, limit, |_| icosa_plot::plan(&self.0, limit))
+    fn plot(&self, py: Python<'_>, limit: usize) -> PyResult<figure::Figure> {
+        figure::render(py, rs::Values::new(), None, limit, |_| icosa_plot::plan(&self.0, limit))
     }
 
     fn __repr__(&self) -> String {
@@ -410,8 +411,8 @@ pub(crate) struct MemoryPlan(pub(crate) planning::memory::MemoryPlan);
 impl MemoryPlan {
     /// Plot the lifetime of each value in its slot.
     #[pyo3(signature=(*, limit=128))]
-    fn plot(&self, py: Python<'_>, limit: usize) -> PyResult<plot::Figure> {
-        plot::render(py, rs::Values::new(), None, limit, |_| icosa_plot::memory(&self.0, limit))
+    fn plot(&self, py: Python<'_>, limit: usize) -> PyResult<figure::Figure> {
+        figure::render(py, rs::Values::new(), None, limit, |_| icosa_plot::memory(&self.0, limit))
     }
 
     fn __repr__(&self) -> String {

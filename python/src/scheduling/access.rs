@@ -1,5 +1,5 @@
 //! Dependences between named accesses to storage.
-use super::{Problem, Relation, Rule, Schedule, Set, Values, plot};
+use super::{Problem, Relation, Rule, Schedule, Set, Values, figure};
 use crate::{
     analysis::storage::Times,
     bindings, declared,
@@ -75,14 +75,14 @@ impl Dependences {
         &self,
         py: Python<'_>,
         params: Option<Values>,
-        sweep: Option<plot::Sweep<'_>>,
+        sweep: Option<figure::Sweep<'_>>,
         limit: usize,
         named: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<plot::Figure> {
+    ) -> PyResult<figure::Figure> {
         let facts = [self.0.raw(), self.0.war(), self.0.waw(), self.0.ambiguous()];
         let known = declared(facts.map(|pairs| pairs.parameters()));
         let params = bindings(params, named, Some(&known))?;
-        plot::render(py, params, sweep, limit, |p| icosa_plot::dependences(&self.0, p, limit))
+        figure::render(py, params, sweep, limit, |p| icosa_plot::dependences(&self.0, p, limit))
     }
 
     fn __repr__(&self) -> String {

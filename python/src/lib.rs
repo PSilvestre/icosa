@@ -3,6 +3,8 @@
 mod analysis;
 mod builder;
 mod diagnostics;
+mod errors;
+mod figure;
 mod inspection;
 mod notebook;
 mod piecewise;
@@ -10,8 +12,8 @@ mod plot;
 mod quasi;
 mod request;
 mod scheduling;
-use diagnostics::error;
 use engine as rs;
+use errors::error;
 use num_bigint::BigInt as Int;
 use pyo3::{
     exceptions::{PyTypeError, PyValueError},
@@ -335,12 +337,12 @@ algebra!(
         &self,
         py: Python<'_>,
         params: Option<Values>,
-        sweep: Option<plot::Sweep<'_>>,
+        sweep: Option<figure::Sweep<'_>>,
         limit: usize,
         named: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<plot::Figure> {
+    ) -> PyResult<figure::Figure> {
         let params = bindings(params, named, Some(self.0.parameters()))?;
-        plot::render(py, params, sweep, limit, |p| icosa_plot::domain(&self.0, p, limit))
+        figure::render(py, params, sweep, limit, |p| icosa_plot::domain(&self.0, p, limit))
     },
     /// One point and its parameter bindings, or None for the empty set.
     fn sample(&self, py: Python<'_>) -> PyResult<Option<(Point, Values)>> {
@@ -662,14 +664,14 @@ algebra!(
         py: Python<'_>,
         params: Option<Values>,
         domain: Option<&Set>,
-        sweep: Option<plot::Sweep<'_>>,
+        sweep: Option<figure::Sweep<'_>>,
         limit: usize,
         named: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<plot::Figure> {
+    ) -> PyResult<figure::Figure> {
         let sets = domain.map(|domain| domain.0.parameters());
         let known = declared(sets.into_iter().chain([self.0.parameters()]));
         let params = bindings(params, named, Some(&known))?;
-        plot::render(py, params, sweep, limit, |p| {
+        figure::render(py, params, sweep, limit, |p| {
             icosa_plot::relation(&self.0, domain.map(|d| &d.0), p, limit)
         })
     },
@@ -842,13 +844,15 @@ mod icosa {
             storage::{Donation, Reuse, StorageAnalysis, StorageCheck, Times},
         },
         builder::{Builder, Expr, Predicate, Space, Tuples, indices, param, params, spaces, var},
-        diagnostics::{
-            Cancelled, Conflict, Cycle, CycleAnalysis, Deadline, DependenceWitness, Error,
-            Exhausted, Limit, MemoryBudget, OrderWitness, Stalled, Unbounded, Violation,
+        diagnostics::{Conflict, DependenceWitness, OrderWitness},
+        errors::{
+            Cancelled, Cycle, Deadline, Error, Exhausted, Limit, MemoryBudget, Stalled, Unbounded,
+            Violation,
         },
+        figure::{Figure, curve, tradeoffs},
         inspection::ParametricVertex,
         piecewise::{Piecewise, PreparedPiecewise},
-        plot::{Figure, curve, plot, tradeoffs},
+        plot::plot,
         quasi::{QuasiFold, QuasiPolynomial},
         request::{Context, Request},
         scheduling::loops::LoopNode,
@@ -856,6 +860,7 @@ mod icosa {
             Problem, Rule,
             access::{Accesses, Dependences},
             bound::BoundSchedule,
+            cycle::CycleAnalysis,
             rank,
             result::rewrite::{Rewrite, ScheduleGroup},
             result::{Band, CheckedPlan, Edit, MemoryPlan, Observation, Schedule},

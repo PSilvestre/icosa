@@ -1,14 +1,20 @@
 //! Problems with named rules, and the queries and solvers that take one.
-use super::diagnostics::{Conflict, CycleAnalysis, evidence, memory_error};
 use super::{
-    Int, Relation, Set, Values, bindings, builder, declared, error, event, plot,
-    request::{Request, detached, interruptible, searching},
+    Int, Relation, Set, Values, bindings, builder, declared,
+    diagnostics::Conflict,
+    error,
+    errors::memory_error,
+    event,
+    figure::{self, Figure},
+    request::{Request, detached, evidence, interruptible, searching},
 };
 pub(super) mod access;
 pub(super) mod bound;
+pub(super) mod cycle;
 pub(super) mod loops;
 pub(super) mod result;
 pub(super) mod solver;
+use cycle::CycleAnalysis;
 use engine as rs;
 use planning::{memory::Memory, objectives::RankingFile};
 use pyo3::{
@@ -140,12 +146,12 @@ impl Problem {
         py: Python<'_>,
         params: Option<Values>,
         conflicts: bool,
-        sweep: Option<plot::Sweep<'_>>,
+        sweep: Option<figure::Sweep<'_>>,
         limit: usize,
         named: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<plot::Figure> {
+    ) -> PyResult<Figure> {
         let params = self.bindings(params, named)?;
-        plot::render(py, params, sweep, limit, |p| {
+        figure::render(py, params, sweep, limit, |p| {
             icosa_plot::problem(&self.0, p, conflicts, limit)
         })
     }
