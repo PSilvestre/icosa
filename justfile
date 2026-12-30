@@ -222,7 +222,6 @@ course-wheel:
     uvx {{maturin}} build --locked --release --target wasm32-unknown-emscripten -i python3.14 -m python/Cargo.toml -o target/course/wheels
 
 # Export the notebooks with shared marimo assets and one browser wheel.
-[parallel]
 course-web: course-setup course-wheel
     PYTHONPATH=course target/course/venv/bin/python -B tools/export_course.py
 
