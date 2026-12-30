@@ -1,74 +1,112 @@
-"""Code display, exercise solutions and iteration-space arrows for the notebooks."""
+"""Show code with its result, fold solutions and draw dependence arrows."""
 
-import re
+import ast
+from html import escape
 
+import icosa as ic
 import marimo as mo
 from marimo._runtime.context import get_context
 
-_STEP, _MARGIN = 62, 40
+_NOTHING = object()
 
 
-def _cell(output, wrapper):
-    """Return the code of the calling cell without the wrapper, then its output."""
+def _code():
+    """Return the calling cell's source, with its last call replaced by the first argument."""
     context = get_context()
     source = context.graph.cells[context.cell_id].code
-    code = re.sub(rf"{wrapper}\((.*)\)\s*$", r"\1", source, flags=re.DOTALL).strip()
-    parts = [mo.md(f"```python\n{code}\n```")]
-    if isinstance(output, (bool, int, list, tuple)):
-        parts.append(mo.md(f"```\n{output}\n```"))
-    elif output is not None:
-        parts.append(mo.as_html(output))
-    return mo.vstack(parts)
+    call = ast.parse(source).body[-1].value
+    lines = source.splitlines()[: call.lineno - 1]
+    if call.args:
+        value = ast.get_source_segment(source, call.args[0])
+        lines.append(f"({value})" if "\n" in value else value)
+    return "\n".join(lines).strip()
 
 
-def show(output=None):
-    """Show the code of the calling cell above its output."""
-    return _cell(output, "show")
+def _cell(result):
+    parts = [mo.md(f"```python\n{_code()}\n```")]
+    if isinstance(result, (ic.Figure, mo.Html)):
+        parts.append(mo.as_html(result))
+    elif result is not _NOTHING:
+        shown = result if isinstance(result, str) else repr(result)
+        if isinstance(result, (ic.Set, ic.Relation)):
+            shown = shown.replace("; ", ";\n  ")
+        parts.append(
+            mo.Html(
+                '<pre class="result" style="margin:-0.5rem 0 0;padding:0 0.8rem;'
+                f'font-size:0.8rem;white-space:pre-wrap">{escape(shown)}</pre>'
+            )
+        )
+    return mo.vstack(parts, gap=0)
 
 
-def solution(output):
-    """Fold the code and output of the calling cell under one heading."""
-    return mo.accordion({"Solution": _cell(output, "solution")})
+def show(result=_NOTHING):
+    """Show the code of the calling cell and its result."""
+    return _cell(result)
 
 
-def arrows(*relations):
-    """Draw pairs of two-dimensional points on one grid, one colour per relation."""
-    colours = ("#0b6fa4", "#c2571a")
-    groups = [[(a, b) for (_, a), (_, b) in r.pairs()] for r in relations]
-    points = {tuple(p) for group in groups for pair in group for p in pair}
-    columns, rows = max(i for i, _ in points), max(j for _, j in points)
-    width, height = columns * _STEP + 2 * _MARGIN, rows * _STEP + 2 * _MARGIN
+def solution(result, why):
+    """Fold the code, the result and the reasoning of an exercise."""
+    return mo.accordion({"Solution": mo.vstack([_cell(result), mo.md(why)], gap=0)})
+
+
+def arrows(points, **relations):
+    """Draw each named relation as arrows between the points of a one-space set.
+
+    Stand-in for `points.plot(arrows={...})`, which the plan adds to Icosa.
+    """
+    spots = [tuple(p) for _, p in points.points()]
+    if len({name for name, _ in points.points()}) != 1 or len(spots[0]) != 2:
+        raise ValueError("arrows needs the points of one two-dimensional space")
+    colours = ("#2b7bba", "#c2571a", "#6b8e23")
+    if len(relations) > len(colours):
+        raise ValueError(f"arrows draws at most {len(colours)} relations")
+    step, left, below = 56, 36, 34
+    (i0, j0), (i1, j1) = (tuple(f(axis) for axis in zip(*spots)) for f in (min, max))
+    width = max((i1 - i0) * step + 2 * left, 110 * len(relations) + 20)
+    height = (j1 - j0) * step + below + 56
 
     def at(i, j):
-        return _MARGIN + i * _STEP, height - _MARGIN - j * _STEP
+        return left + (i - i0) * step, height - below - (j - j0) * step
 
     marks = []
-    for n, colour in enumerate(colours):
-        marks.append(
-            f'<marker id="head{n}" viewBox="0 0 8 8" refX="13" refY="4" markerWidth="7" '
-            f'markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="{colour}"/></marker>'
-        )
-    for n, (group, colour) in enumerate(zip(groups, colours)):
-        for source, target in group:
-            (x, y), (u, v) = at(*source), at(*target)
-            reach = max(abs(target[0] - source[0]), abs(target[1] - source[1]))
-            bend = 0.18 * (reach - 1)
-            cx, cy = (x + u) / 2 + bend * (y - v), (y + v) / 2 + bend * (u - x)
+    for n, (label, relation) in enumerate(relations.items()):
+        colour = colours[n]
+        for (_, a), (_, b) in relation.restrict(points, points).pairs():
+            (x, y), (u, v) = at(*a), at(*b)
+            dx, dy = u - x, v - y
+            length = (dx * dx + dy * dy) ** 0.5
+            if not length:
+                raise ValueError(f"{label} relates the point {a} to itself")
+            bend = 0.16 * (max(abs(b[0] - a[0]), abs(b[1] - a[1])) - 1)
+            cx, cy = (x + u) / 2 - bend * dy, (y + v) / 2 + bend * dx
+            tx, ty = u - cx, v - cy
+            reach = (tx * tx + ty * ty) ** 0.5
+            tx, ty = tx / reach, ty / reach
+            ex, ey = u - 6 * tx, v - 6 * ty
+            bx, by = ex - 8 * tx, ey - 8 * ty
             marks.append(
-                f'<path d="M{x} {y}Q{cx} {cy} {u} {v}" fill="none" stroke="{colour}" '
-                f'stroke-width="1.6" marker-end="url(#head{n})"/>'
+                f'<path d="M{x} {y}Q{cx:.1f} {cy:.1f} {bx:.1f} {by:.1f}" fill="none" '
+                f'stroke="{colour}" stroke-width="1.6"/><path fill="{colour}" d="M{ex:.1f} '
+                f"{ey:.1f}L{bx - 4 * ty:.1f} {by + 4 * tx:.1f}L{bx + 4 * ty:.1f} "
+                f'{by - 4 * tx:.1f}z"/>'
             )
-    for i, j in sorted(points):
-        x, y = at(i, j)
-        marks.append(f'<circle cx="{x}" cy="{y}" r="4.5" fill="#1f2933"/>')
-    for i in range(columns + 1):
-        marks.append(f'<text x="{at(i, 0)[0]}" y="{height - 12}">{i}</text>')
-    for j in range(rows + 1):
-        marks.append(f'<text x="14" y="{at(0, j)[1] + 4}">{j}</text>')
-    marks.append(f'<text x="{width - 12}" y="{height - 12}">i</text>')
-    marks.append('<text x="14" y="16">j</text>')
+        marks.append(
+            f'<path d="M{14 + 110 * n} 14h18" stroke="{colour}" stroke-width="3"/>'
+            f'<text x="{38 + 110 * n}" y="18" text-anchor="start">{label}</text>'
+        )
+    marks += [f'<circle cx="{at(*p)[0]}" cy="{at(*p)[1]}" r="4.5"/>' for p in spots]
+    marks += [
+        f'<text x="{at(i, 0)[0]}" y="{height - 10}">{i}</text>'
+        for i in range(i0, i1 + 1)
+    ]
+    marks += [
+        f'<text x="12" y="{at(0, j)[1] + 4}">{j}</text>' for j in range(j0, j1 + 1)
+    ]
+    marks.append(f'<text x="{at(i1, 0)[0] + 22}" y="{height - 10}">i</text>')
+    marks.append(f'<text x="12" y="{at(0, j1)[1] - 16}">j</text>')
+    caption = " and ".join(relations) + " between iterations"
     return mo.Html(
-        f'<svg role="img" aria-label="Arrows between iterations" width="{width}" '
-        f'height="{height}" viewBox="0 0 {width} {height}" text-anchor="middle" '
+        f'<svg role="img" aria-label="{caption}" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" fill="currentColor" text-anchor="middle" '
         f'font-family="system-ui, sans-serif" font-size="13">{"".join(marks)}</svg>'
     )

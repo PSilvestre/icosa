@@ -6,63 +6,67 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    import icosa as ic
     import marimo as mo
 
     from lesson import show, solution
 
-    return ic, mo, show, solution
+    return mo, show, solution
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # 1. Presburger sets
+    # 1. Sets
 
-    The polyhedral model describes a program with sets of integer points and
-    relations between them. This notebook covers the sets.
+    The polyhedral model describes each iteration of a loop as a point with integer
+    coordinates. A whole loop is then a set of points. This notebook shows how to
+    write such sets, plot them and combine them.
 
     ## Affine expressions
 
-    A **quasi-affine expression** is built from integer constants, parameters
-    and variables with these operations.
+    A **quasi-affine expression** is built from integer constants, variables and
+    parameters. A **parameter** is an unknown integer that stays fixed, such as the
+    size `N` of an array.
 
     | Operation | Example |
-    |---|---|
+    |:--|:--|
     | Addition and subtraction | `i + j - 1` |
     | Multiplication by a constant | `3i` |
     | Division by a positive constant, rounded down | `floor(i/2)` |
     | Remainder of a division by a positive constant | `i % 3` |
 
-    A **parameter** is an unknown integer that stays fixed, such as the size `N` of an array.
-
     - Valid: `42`, `N - 1`, `3i + 4`, `floor((i + N)/2)`
     - Invalid: `i*j`, `N*i`, `5/N`, `i % j`
 
-    Multiplying or dividing by a variable or a parameter is not allowed.
-    This restriction is what makes every question in this notebook decidable.
+    You cannot multiply two unknowns or divide by one. Because of this restriction,
+    it is always possible to decide whether a set is empty and whether two sets are equal.
+
+    Two rules differ from most programming languages. `i % 3` is always 0, 1 or 2,
+    even when `i` is negative. `i/2` without `floor` is an exact division, so
+    `i/2 = 1` holds only for `i = 2`.
     """)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Presburger formulas
 
-    A **Presburger formula** combines comparisons of quasi-affine expressions.
+    A **Presburger formula** is a condition on integers. It compares quasi-affine
+    expressions and combines the comparisons.
 
     | Part | Notation |
-    |---|---|
+    |:--|:--|
     | Comparisons | `<`, `<=`, `=`, `!=`, `>=`, `>` |
     | Boolean operations | `and`, `or`, `not`, `implies` |
-    | Quantifiers | `exists k : i = 3k` |
+    | There is an integer `k` such that | `exists k : i = 3k` |
 
     - Valid: `0 <= i and i < N`
     - Invalid: `i + 1`, because it is a number and not a condition
     """)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Sets
@@ -71,50 +75,161 @@ def _(mo):
 
     $$S = \{\, \vec{v} \in \mathbb{Z}^n \mid p(\vec{v}) \,\}$$
 
-    In Icosa, write the tuple before the colon and the formula after it.
-    The tuple can have a name, here `A`.
+    In Icosa, write a tuple, a colon and the formula. The tuple can have a name, here `A`.
     """)
+
+
+@app.cell
+def _(show):
+    import icosa as ic
+
+    show()
+    return (ic,)
 
 
 @app.cell
 def _(ic, show):
     triangle = ic.Set("{ A[i,j] : 0 < i < j < 8 }")
-    show(triangle.plot())
+    show(triangle)
     return (triangle,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `points()` lists the elements of a finite set and `count()` returns how many there are.
+    Icosa prints the same set in another form. For integers, `0 < i` and `1 <= i` are
+    the same condition, and so are `i < j` and `i + 1 <= j`.
+
+    `plot()` draws one dot per point. The first coordinate `i` runs to the right and
+    the second coordinate `j` runs upwards.
+    """)
+
+
+@app.cell
+def _(show, triangle):
+    show(triangle.plot())
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `count()` returns the number of points and `points()` lists them.
     """)
 
 
 @app.cell
 def _(ic, show):
     small = ic.Set("{ A[i,j] : 0 < i < j < 4 }")
-    show((small.count(), small.points()))
+    show(small.count())
+    return (small,)
 
 
 @app.cell
+def _(show, small):
+    show(small.points())
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Sparse sets
+    ## Shapes from inequalities
 
-    A remainder in the formula leaves regular gaps.
+    An affine inequality keeps all points on one side of a line, including the line
+    itself. This region is a **half-space**. Here is `i <= j` inside a square window.
+    `0 <= i,j < 8` puts the same bounds on `i` and on `j`.
     """)
 
 
 @app.cell
 def _(ic, show):
-    sparse = ic.Set("{ A[i,j] : 0 < i,j < 8 and (i + j) % 3 != 0 }")
-    show(sparse.plot())
+    window = ic.Set("{ A[i,j] : 0 <= i,j < 8 }")
+    above = ic.Set("{ A[i,j] : i <= j }")
+    show((window & above).plot())
+    return (window,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Joining inequalities with `and` intersects their half-spaces. The result is a
+    **polyhedron**. It is **convex**: the straight line between two of its points
+    never leaves it.
+
+    To describe a shape, write one inequality for each edge.
+
+    ### Exercises
+
+    Define each set and plot it. Try it in a new cell before you open the solution.
+
+    **a)** A triangle with 7 points in the bottom row, which starts at (0, 0), and 4 rows.
+
+    ```
+          x
+        x x x
+      x x x x x
+    x x x x x x x
+    ```
+    """)
+
+
+@app.cell(hide_code=True)
+def _(ic, solution):
+    upward = ic.Set("{ A[i,j] : 0 <= j and j <= i and i + j <= 6 }")
+    solution(
+        upward.plot(),
+        "The bottom edge gives `0 <= j`. The left edge passes through (0,0) and (3,3), "
+        "where `i = j`, and the shape lies to its right, so `j <= i`. The right edge "
+        "passes through (3,3) and (6,0), where `i + j = 6`, so `i + j <= 6`.",
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    **b)** A diamond that is 7 points wide and 7 points high. Its left corner is (0, 0).
+
+    ```
+          x
+        x x x
+      x x x x x
+    x x x x x x x
+      x x x x x
+        x x x
+          x
+    ```
+    """)
+
+
+@app.cell(hide_code=True)
+def _(ic, solution):
+    diamond = ic.Set("{ A[i,j] : -i <= j <= i and i - 6 <= j <= 6 - i }")
+    solution(
+        diamond.plot(),
+        "The two edges at the left corner are `j = i` and `j = -i`. The two edges at "
+        "the right corner (6,0) are `j = 6 - i` and `j = i - 6`. The points lie between them.",
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Sparse sets
+
+    A remainder can remove points at regular intervals. This set leaves out the
+    points where `i + j` is a multiple of 3.
+    """)
 
 
 @app.cell
+def _(ic, show):
+    sparse = ic.Set("{ A[i,j] : 0 <= i,j < 8 and (i + j) % 3 != 0 }")
+    show(sparse.plot())
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    `i % 3 = 0` is short for `exists k : i = 3k`. Both describe the multiples of 3.
+    `i % 3 = 0` means the same as `exists k : i = 3k`. Both describe the multiples of 3.
     """)
 
 
@@ -125,13 +240,11 @@ def _(ic, show):
     show(by_remainder == by_quantifier)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Integer points only
-
-    A formula can have rational solutions and no integer ones. The set is then empty.
-    Below, $1 \le 3i \le 2$ holds for $i = 1/2$ but for no integer.
+    Only integer points count. The formula `1 <= 3i <= 2` holds for `i = 1/2`, but for
+    no integer, so the set is empty.
     """)
 
 
@@ -140,109 +253,90 @@ def _(ic, show):
     show(ic.Set("{ A[i] : 1 <= 3i <= 2 }").is_empty())
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Exercises
-
-    Define each set and plot it.
-
-    **a)** An upward triangle with a base of 7 points and a height of 4.
-
-    ```
-          x
-        x x x
-      x x x x x
-    x x x x x x x
-    ```
+    **Exercise.** Define an 8 × 8 chessboard pattern with fields of 2 × 2 points.
+    The field that contains (0, 0) belongs to the set.
     """)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(ic, solution):
-    upward = ic.Set("{ A[i,j] : 0 <= j < 4 and j <= i < 7 - j }")
-    solution(upward.plot())
+    fields = ic.Set("{ A[i,j] : 0 <= i,j < 8 and (floor(i/2) + floor(j/2)) % 2 = 0 }")
+    solution(
+        fields.plot(),
+        "`floor(i/2)` numbers the columns of fields and `floor(j/2)` the rows. "
+        "Neighbouring fields differ by one in one of the two numbers, so the remainder alternates.",
+    )
 
 
-@app.cell
-def _(mo):
-    mo.md(r"""
-    **b)** A diamond with a width and height of 7 points.
-
-    ```
-          x
-        x x x
-      x x x x x
-    x x x x x x x
-      x x x x x
-        x x x
-          x
-    ```
-    """)
-
-
-@app.cell
-def _(ic, solution):
-    diamond = ic.Set("{ A[i,j] : -4 < j < 4 and j <= i < 7 - j and -j <= i < 7 + j }")
-    solution(diamond.plot())
-
-
-@app.cell
-def _(mo):
-    mo.md(r"""
-    **c)** The black squares of an 8 × 8 chessboard. The square (0, 0) is black.
-    """)
-
-
-@app.cell
-def _(ic, solution):
-    black = ic.Set("{ A[i,j] : 0 <= i,j < 8 and (i + j) % 2 = 0 }")
-    solution(black.plot())
-
-
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Set operations
 
     | Operation | Icosa |
-    |---|---|
-    | Union | `a | b` |
+    |:--|:--|
+    | Union | `a \| b` |
     | Intersection | `a & b` |
     | Difference | `a - b` |
-    | Subset | `a <= b` |
+    | Is `a` a subset of `b`? | `a <= b` |
     | Equality | `a == b` |
 
-    The results are exact, even when they are not convex, as in this union.
+    The union of a triangle and a square is one set with two parts.
     """)
 
 
 @app.cell
 def _(ic, show, triangle):
     square = ic.Set("{ A[i,j] : 4 < i < 8 and 0 < j < 4 }")
-    show((triangle | square).plot())
+    show(triangle | square)
     return (square,)
 
 
 @app.cell
+def _(show, square, triangle):
+    show((triangle | square).plot())
+
+
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    **Exercise.** Check that `triangle` and `square` have no point in common.
+    The difference removes points. Here it leaves the border of the window.
     """)
 
 
 @app.cell
+def _(ic, show, window):
+    inner = ic.Set("{ A[i,j] : 0 < i,j < 7 }")
+    show((window - inner).plot())
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    **Exercise.** Show in two ways that `triangle` and `square` have no point in common. Use a different operation each time.
+    """)
+
+
+@app.cell(hide_code=True)
 def _(solution, square, triangle):
-    solution((triangle & square).is_empty())
+    by_intersection = (triangle & square).is_empty()
+    by_difference = triangle - square == triangle
+    solution(
+        (by_intersection, by_difference),
+        "The intersection is empty. Removing `square` from `triangle` also changes nothing.",
+    )
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Spaces
 
-    The name and the number of dimensions of a tuple form its **space**.
-    Points in different spaces are different, even when their coordinates agree.
+    The name and the number of coordinates of a tuple form its **space**. Points in
+    different spaces are different, even when their coordinates are equal.
     """)
 
 
@@ -251,11 +345,11 @@ def _(ic, show):
     show(ic.Set("{ A[i] : 0 <= i < 3 }") == ic.Set("{ B[i] : 0 <= i < 3 }"))
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    One set can hold points from several spaces, separated by `;`.
-    Programs use this to give each statement its own name.
+    A set can contain several spaces, separated by `;`. One set can therefore describe
+    several statements of a program, each with its own name.
     """)
 
 
@@ -265,35 +359,52 @@ def _(ic, show):
     show(both.plot())
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Parameters
 
-    List the parameters in front of the set. The result describes one set for every value of `N`.
+    List the parameters in front of the set. This set describes a triangle for every value of `N`.
     """)
 
 
 @app.cell
 def _(ic, show):
     symbolic = ic.Set("[N] -> { A[i,j] : 0 <= i <= j < N }")
-    show(symbolic.bind({"N": 5}).plot())
+    show(symbolic)
     return (symbolic,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    Set operations work for all values of the parameters at once.
-
-    **Exercise.** Show that the triangle for `N` is always contained in the triangle for `N + 1`.
+    `bind` replaces parameters with numbers. `plot()`, `count()` and `points()` need a number for every parameter.
     """)
 
 
 @app.cell
+def _(show, symbolic):
+    show(symbolic.bind({"N": 5}).plot())
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The set operations work without numbers. Their answer holds for every value of `N`.
+
+    **Exercise.** Is the triangle for `N` always contained in the triangle for `N + 1`?
+    Is it ever equal to it? Predict both answers, then check them.
+    """)
+
+
+@app.cell(hide_code=True)
 def _(ic, solution, symbolic):
     larger = ic.Set("[N] -> { A[i,j] : 0 <= i <= j < N + 1 }")
-    solution(symbolic <= larger)
+    solution(
+        (symbolic <= larger, larger - symbolic),
+        "It is always contained. The condition `N <= j < N + 1` means `j = N`, so the difference is one row. It is empty only "
+        "when `N` is negative. The two sets are then equal, because both are empty.",
+    )
 
 
 if __name__ == "__main__":
