@@ -7,7 +7,6 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-
     from lesson import show, solution
 
     return mo, show, solution
@@ -80,12 +79,13 @@ def _(mo):
     The distance `[0, 1, -1]` belongs to the dependences from `T` to `T`: one step forward
     in `i` and one step back in `j`. The distances that start with 1 lead from `S` to `T`.
 
-    **A schedule is legal if the first nonzero entry of every distance is positive.** Then
-    every target runs later than its source.
+    **A schedule is legal if every distance has a nonzero entry and the first one is
+    positive.** Then every target runs later than its source.
 
     ## Reversal and interchange
 
-    **Reversal** runs a loop backwards. Its variable gets a minus sign.
+    **Reversal** runs a loop backwards. Its variable gets a minus sign. Reversal alone rarely
+    helps, but it can make another transformation legal. *Tiling* below uses it.
     """)
 
 
@@ -120,8 +120,9 @@ def _(mo):
     mo.md(r"""
     The distance is now `[0, -1, 1]`, so the interchange is rejected.
 
-    `Schedule.from_map` makes the same check. It returns a schedule if the map is legal
-    and raises `Violation` otherwise.
+    `Schedule.from_map` makes the same check and raises `Violation` if the map is not legal.
+    It also needs a different time for every instance. `reject` runs an action and returns
+    the error message if the action is illegal.
     """)
 
 
@@ -148,8 +149,9 @@ def _(mo):
     M:      C[i][j] = X[i][j] + Y[i][j];
     ```
 
-    Interchange decides which index changes fastest. C stores a matrix row by row, so a
-    program is usually faster if `j` changes fastest.
+    Interchange decides which index changes fastest. Here it makes `i` change fastest. C
+    stores a matrix row by row, so this order is usually slower. In a program that is written
+    this way, interchange makes it faster.
     """)
 
 
@@ -167,7 +169,8 @@ def _(mo):
     mo.md(r"""
     ## Fusion and fission
 
-    **Fusion** puts two loops into one. Here `S[i]` and the products of row `i` share the
+    **Fusion** puts two loops into one. Instances that use the same data then run closer
+    together, so the data is more often still in the cache. Here `S[i]` and the products of row `i` share the
     outer loop.
     """)
 
@@ -225,7 +228,7 @@ def _(mo):
     mo.md(r"""
     **Fission** is the opposite of fusion. It splits a loop, so that all instances of the
     first statement run before all instances of the second. Give each statement its own
-    first coordinate.
+    first coordinate. This helps when only one of the statements can run in parallel.
     """)
 
 
@@ -253,6 +256,8 @@ def _(mo):
         for (j = 0; j < 4; ++j)
     G:      x[i][j] = f(x[i-1][j], x[i][j-1]);
     ```
+
+    The code leaves out the border. Neighbours outside the grid are inputs.
     """)
 
 
@@ -274,8 +279,9 @@ def _(mo):
     first one with a nonzero distance. Here the outer loop carries the first dependence
     and the inner loop the second one, so neither loop is parallel.
 
-    **Skewing** adds one loop variable to another. The outer loop now runs over the
-    diagonals `i + j`.
+    **Skewing** adds one loop variable to another: `[i,j]` becomes `[i,i+j]`. This alone does
+    not change the order. After an interchange the time is `[i+j,i]`, and the outer loop runs
+    over the diagonals `i + j`. This can make the inner loop parallel.
     """)
 
 
@@ -403,7 +409,8 @@ def _(addition, ic, matrix, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The arrows lead from each instance to the next one. They show the four tiles.
+    The two outer loops run over the tiles, and the two inner loops over the points of one
+    tile. The arrows lead from each instance to the next one.
     """)
 
 
@@ -439,7 +446,8 @@ def _(mo):
     result of `T[0,2]`. The reason is the distance `[0, 1, -1]`: a dependence that goes
     back in `j` can lead to an earlier tile.
 
-    After the reversal of `j` the distance is `[0, 1, 1]`, and no dependence goes back.
+    After the reversal of `j` the distance between products is `[0, 1, 1]`, and none of them
+    goes back. The first level already orders `S` before `T`, and its size 1 keeps it that way.
     """)
 
 
@@ -449,6 +457,15 @@ def _(ic, problem, reversed_j, show):
     tiled = reversal.edit([ic.Edit.tile([1, 2, 2])])
     show(tiled.loops())
     return reversal, tiled
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `t1` and `t2` count the tiles of `T`. `j` runs backwards, so Icosa counts `t5` upwards and
+    computes `x1 = -t5`. The loop of `S` is cut into blocks too, because `S` and `T` share the
+    levels.
+    """)
 
 
 @app.cell
@@ -499,7 +516,8 @@ def _(reversal, show):
 def _(mo):
     mo.md(r"""
     Icosa sees a single band with all three levels. It is not permutable, because the first
-    level must stay outside. `split_band` separates it from the other two.
+    level must stay outside. `split_band([], 0, 1)` cuts the first band at the root of
+    the schedule (`[]`) after its first level.
     """)
 
 
@@ -520,9 +538,9 @@ def _(mo):
 
     ## Schedule trees
 
-    `tile([1, 2, 2])` also cut the loop of `S` into blocks, because `S` and `T` share the
-    levels. A **schedule tree** gives each statement its own branch. `Edit.split` creates the
-    branches and runs them one after the other. `path` finds a branch, and an edit with this
+    In the tiled product, the loop of `S` was cut into blocks as well. A **schedule tree**
+    avoids this. It is a schedule with branches, and each branch holds a group of instances,
+    here one statement. `Edit.split` creates the branches and runs them one after the other. `path` finds a branch, and an edit with this
     path changes only that branch.
     """)
 
@@ -558,9 +576,11 @@ def _(ic, products, reject, reversal, show, zeros):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    `guarantees` tells whether a schedule always runs the first instance of each given pair
+    earlier.
+
     **Exercise.** Split the matrix addition into the rows `i < 2` and `i >= 2` without an
-    order. Is this legal? `guarantees` tells whether a schedule always runs the first
-    instance of each given pair earlier. Does it still guarantee `M[0,0]` before `M[2,0]`?
+    order. Is this legal? Does it still guarantee `M[0,0]` before `M[2,0]`?
     """)
 
 
@@ -591,11 +611,12 @@ def _(mo):
     | Interchange | `[j,i]` | `Edit.interchange` |
     | Fusion | the same outer coordinate for both statements | |
     | Fission | a separate first coordinate per statement | `Edit.split` |
-    | Skewing | `[i+j,i]` | |
+    | Skewing | `[i,i+j]`, here followed by an interchange to `[i+j,i]` | |
     | Strip-mining | `[floor(i/4), i]` | `Edit.strip` |
     | Tiling | `[floor(i/2), floor(j/2), i, j]` | `Edit.tile` |
 
-    Icosa has no edits for unroll-and-jam, diamond tiling or index-set splitting.
+    Icosa has no edits for unroll-and-jam or diamond tiling, and it does not split index sets
+    automatically.
     *Scheduling a program* searches for a good schedule instead of building it by hand.
     """)
 

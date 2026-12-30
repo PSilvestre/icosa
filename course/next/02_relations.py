@@ -7,7 +7,6 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-
     from lesson import show, solution
 
     return mo, show, solution
@@ -19,8 +18,8 @@ def _(mo):
     # 2. Relations
 
     A **relation** is a set of pairs. Each pair leads from a source point to a target
-    point. Relations describe which memory a statement accesses, which instance runs
-    later, and which instance needs the result of another one.
+    point. Relations describe which memory a program uses, in which
+    order its steps run, and which step needs the result of another one.
 
     ## Pairs
 
@@ -46,8 +45,8 @@ def _(ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    A source can have several targets, one target, or none. `domain()` returns all
-    sources and `range()` all targets.
+    `A[2]` has three targets and `A[0]` has one. `domain()` returns every point that has a
+    target, and `range()` returns all targets.
     """)
 
 
@@ -88,7 +87,7 @@ def _(double, ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    All operations on sets also work on relations: `|`, `&`, `-`, `<=`, `==` and `is_empty()`.
+    The operations `|`, `&`, `-`, `<=`, `==` and `is_empty()` work on relations too. `pairs()` takes the place of `points()`.
     """)
 
 
@@ -176,8 +175,8 @@ def _(double, ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The target of `a` and the source of `b` must be in the same space. Points in other
-    spaces never meet, so `increment.then(double)` is empty.
+    The target of `a` and the source of `b` must be in the same space. If
+    the spaces differ, the result is empty. `increment.then(double)` is an example.
 
     **Exercise.** Build the relation that goes two steps to the right in `grid` from
     `right`. How many pairs does it have?
@@ -208,8 +207,8 @@ def _(ic, solution):
     inside = step.restrict(line, line)
     solution(
         (inside.then(inside).pairs(), step.then(step).restrict(line, line).pairs()),
-        "The way from 1 to 3 goes through 2. If every step must stay in `line`, this way is "
-        "blocked. If only the ends must lie in `line`, it is allowed.",
+        "The path from 1 to 3 goes through 2. If every step must stay in `line`, this path is "
+        "not possible. If only the ends must lie in `line`, it is.",
     )
     return (step,)
 
@@ -257,6 +256,9 @@ def _(grid, ic, show):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    `A[2,3]` has the same `i` and a larger `j`. All points with `i = 3` come later too,
+    whatever their `j` is.
+
     **Exercise.** Two points of `grid` lie on the same diagonal if `i + j` is equal. Link
     each point to all points on its diagonal that come later in `before`. Plot the relation.
     """)
@@ -295,7 +297,8 @@ def _(mo):
     mo.md(r"""
     One or more steps of `A[i] -> A[i+1]` reach every larger integer.
 
-    The closure of some relations cannot be written with a Presburger formula. Icosa then
+    The closure of some relations cannot be written with a Presburger formula, and for others
+    the search takes too long. Icosa then
     returns a relation that contains all correct pairs and possibly more. `is_exact` tells
     whether the result is known to be exact.
     """)

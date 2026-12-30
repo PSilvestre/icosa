@@ -7,7 +7,6 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-
     from lesson import show, solution
 
     return mo, show, solution
@@ -95,7 +94,7 @@ def _(ic, solution):
     triangular = ic.Set("[N] -> { R[i,j] : 0 <= i <= j < N and (j - i) % 2 = 0 }")
     solution(
         triangular.bind({"N": 8}).plot(),
-        "The inner loop starts at `i`, so `j - i` counts the steps. It must be even.",
+        "The inner loop starts at `i` and adds 2 each time, so `j - i` is always even.",
     )
 
 
@@ -154,8 +153,9 @@ def _(mo):
     2. For several statements or loops one after the other, add their position: 0, 1, 2, ...
     3. Fill short tuples with 0 at the end.
 
-    Every instance must get its own time. The positions in step 2 make sure of this when
-    statements share a loop.
+    In a program without parallel loops, every instance has its own time. The positions in
+    step 2 make sure of this when statements share a loop. *Dependences* explains what equal
+    times mean.
 
     ## Loops of a schedule
 
@@ -251,9 +251,9 @@ def _(mo):
     ## Accesses
 
     An **access relation** maps an instance to the memory **locations** that it reads or
-    writes. A location is a point too: `Z[3]` is an element of an array, and `x[]` is a
-    single variable. Subscripts must be quasi-affine too. `x[y[i]]` is not, because it
-    depends on data.
+    writes. A location is also written as a point: `Z[3]` is an
+    element of an array, and `x[]` is a single variable. The index of an array must be
+    quasi-affine. `x[y[i]]` is not allowed, because its index depends on data.
     """)
 
 
@@ -393,8 +393,8 @@ def _(mo):
     | Accesses | Which memory do they use? | Relations from instances to locations |
 
     The model does not say what a statement computes, only which memory it uses. This is
-    enough to decide whether a new order is safe. *Dependences* does this with the domain
-    and the accesses, and *Loop transformations* changes the schedule.
+    enough to decide whether a new order is safe. *Dependences* uses all three parts to decide this,
+    and *Loop transformations* changes the schedule.
     """)
 
 
