@@ -3,8 +3,8 @@ set positional-arguments
 
 # The crates that build without Python, ISL or CUDA.
 crates := "--workspace --exclude icosa-python --exclude icosa-isl-tree"
-# Optimized builds that only compare answers. Wheels and benchmarks keep one codegen unit.
-quick := "env CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+# Optimized builds that only compare answers. Shipped wheels and timed benchmarks keep the full release profile.
+quick := "env CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_LTO=off"
 maturin := "maturin@1.17.0"
 islpy := env("ISLPY_PYTHON", "uv run --quiet --no-project --python 3.13 --with islpy==2026.2.2 python")
 
@@ -133,7 +133,8 @@ ci-python: python-test cuda-compile (differential-relations "--cases" "8" "--see
 ci-course: rnn rnn-preview course-test
 
 # The CI job that builds the browser wheel and exports the course.
-ci-web: course-web
+ci-web:
+    {{quick}} just course-web
 
 # Check links, headings and private paths in the documentation, then the links of the API reference.
 docs:
@@ -163,7 +164,7 @@ allocations *args:
 
 # Write the generated loops that `scans`, `lowering` and `footprint` measure.
 scan-programs:
-    cargo run --quiet --locked --example scan_programs -- target/scans
+    {{quick}} cargo run --quiet --locked --release --example scan_programs -- target/scans
 
 # Compare compiled scans of the same schedules with those of ISL.
 scans *args: scan-programs
@@ -218,7 +219,7 @@ course-wheel:
     export PYODIDE_ABI_VERSION=2026_0 PYEMSCRIPTEN_PLATFORM_VERSION=2026_0
     export RUSTFLAGS="-C link-arg=-sSIDE_MODULE=2 -C link-arg=-sWASM_BIGINT"
     export CARGO_TARGET_DIR="$PWD/target/wasm"
-    uvx {{maturin}} build --locked --release -j 2 --target wasm32-unknown-emscripten -i python3.14 -m python/Cargo.toml -o target/course/wheels
+    uvx {{maturin}} build --locked --release --target wasm32-unknown-emscripten -i python3.14 -m python/Cargo.toml -o target/course/wheels
 
 # Export the notebooks with shared marimo assets and one browser wheel.
 [parallel]
@@ -236,7 +237,7 @@ course-test: course-setup
     target/course/venv/bin/python -B course/test_course.py
 
 # Build, install and test a wheel. Then compare its plans and rankings with exhaustive search.
-python-test $CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16":
+python-test:
     #!/usr/bin/env bash
     set -euo pipefail
     export CARGO_TARGET_DIR="$PWD/target/python"
@@ -244,7 +245,7 @@ python-test $CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16":
     uv venv --clear --force "$CARGO_TARGET_DIR/venv"
     interpreter="$CARGO_TARGET_DIR/venv/bin/python"
     wheels=$(mktemp -d "$CARGO_TARGET_DIR/wheels.XXXXXX")
-    uvx {{maturin}} build -m python/Cargo.toml --release --locked -i "$interpreter" -o "$wheels"
+    {{quick}} uvx {{maturin}} build -m python/Cargo.toml --release --locked -i "$interpreter" -o "$wheels"
     uv pip install --no-index --reinstall --python "$interpreter" "$wheels"/*.whl
     uv pip install --python "$interpreter" islpy==2026.2.2
     "$interpreter" -B -m unittest discover -v -s python/tests
