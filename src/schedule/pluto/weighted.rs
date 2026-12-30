@@ -1,13 +1,17 @@
 //! Split only additive objectives. Inside a large connected component,
 //! fix a direction and optimize one offset ceiling per named rule.
+use super::dense::fits;
 use super::links::{Link, required, restrict};
-use super::route::{CLUSTER, DEPTH, Pass, Solver, Start, fits, gives_way, is_spent};
+use super::state::{DEPTH, Pass, Solver, Start, gives_way, is_spent};
 use super::{Candidate, Kind, Next, Row, Solved, explain, groups, place, stalled, width};
 use crate::{
     Cap, Error, Int, Result,
     schedule::search::{Score, Search},
     solver::Bounds,
 };
+
+/// The statements that a scalar row of a weighted search can keep at one time.
+const CLUSTER: usize = 4;
 
 #[derive(Clone, Copy)]
 enum Direction<'a> {

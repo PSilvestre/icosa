@@ -2,11 +2,13 @@
 mod axes;
 mod cluster;
 mod coefficients;
+mod dense;
 mod groups;
 mod links;
 mod route;
 mod rows;
 mod sinks;
+mod state;
 mod weighted;
 use super::{
     Goals, Kind, Problem, Schedule,

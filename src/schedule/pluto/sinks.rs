@@ -1,5 +1,5 @@
 //! Place terminal consumers in a loop already solved for their last inputs.
-use super::{Hyperplane, Kind, Row, groups::Incidence, links::Link, route::Solver};
+use super::{Hyperplane, Kind, Row, groups::Incidence, links::Link, state::Solver};
 use crate::{Int, Result};
 
 pub(super) struct Sink {

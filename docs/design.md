@@ -90,7 +90,9 @@ Scheduling
 | `solve/file.rs` | Files of solves and schedules |
 | `search/` | Shared clocks: offset bounds, candidate search, preference costs and the reuse of an earlier clock |
 | `pluto.rs`, `pluto/` | Affine rows: component order, coefficient constraints and bands |
-| `pluto/route.rs` | Which model to try, in which order and with which allowance |
+| `pluto/route.rs` | Which search to try, and in which order |
+| `pluto/state.rs` | The options, budget and limits that the searches of one solve share |
+| `pluto/dense.rs` | The dense model of a small problem or component, with its allowance |
 | `pluto/links.rs` | The pairs that rows must order, with the proofs that equal links share |
 | `pluto/rows.rs` | Affine rows as the levels of a schedule, and back |
 | `loops/mod.rs` | `Level`, `Entry` and `Times`, including fork insertion and entry validation |

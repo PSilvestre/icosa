@@ -3,7 +3,7 @@
 use super::{
     AffineOptions, Hyperplane, Kind, Row, groups,
     links::{Link, required},
-    route::Solver,
+    state::Solver,
 };
 use crate::{
     Affine, Cap, Error, Int, Matrix, Name, Optimum, Rational, Result, Simplex,

@@ -1,12 +1,16 @@
 //! Decompose validity into ordered components. Try a common loop before
 //! committing to a scalar row that separates the components.
 use super::axes::{Cut, Scope};
+use super::dense::fits;
 use super::groups::{Group, Incidence, components, count, direction, join, partition, spacing};
 use super::links::{Link, required, restrict};
-use super::route::{DEPTH, FUSION, Pass, Solver, Start, fits};
+use super::state::{DEPTH, Pass, Solver, Start};
 use super::{Kind, Next, Row, Solved, explain, place, sinks, stalled, width};
 use crate::{Cap, Error, Result, algebra::Side, name::Var, runtime};
 use std::collections::BTreeSet;
+
+/// The statements that greedy fusion can join in one group.
+const FUSION: usize = 64;
 
 #[derive(Clone, Copy)]
 struct Level {

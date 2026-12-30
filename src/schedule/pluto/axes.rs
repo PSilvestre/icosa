@@ -1,7 +1,7 @@
 //! Discover directions across statements and check their offsets against the scoped links.
 use super::groups::{Incidence, components, direction, plane};
 use super::links::{Link, distances, required, restrict};
-use super::route::Solver;
+use super::state::Solver;
 use super::{Candidate, Hyperplane, Kind, Row, offset_graph, offsets, place, width};
 use crate::{Int, Result, algebra::Side};
 use std::collections::BTreeSet;
