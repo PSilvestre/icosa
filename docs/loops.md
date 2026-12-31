@@ -114,7 +114,8 @@ set of active statements changes. Every other level has one loop. If the caller 
 stop a loop at run time, use `form(Loops::all(), Form::Whole)`.
 
 Blocks start at the first iteration. Aligned blocks start at multiples of `by`, so
-that a remainder by `by` is constant in each copy.
+that a remainder by `by` is constant in each copy. A loop with several lower bounds has
+aligned blocks too. A mark or a need of an unrolled loop applies to its loop over blocks.
 
 To unroll and jam, tile a loop, move the point loop inward with
 `Edit::Interchange`, and request `Flat` for it within the whole tiles.
@@ -127,7 +128,7 @@ names parameters and indices where it fails.
 | Need | Meaning |
 |---|---|
 | `Fixed` | Every run has the same number of iterations. `Scan::count` holds it. |
-| `Plain` | Nothing inside depends on a test: no `If`, no guard, no union of ranges and no loop that is sometimes empty. |
+| `Plain` | Nothing inside depends on a test: no `If`, no guard, no union of ranges and no loop that is either empty or runs once. |
 
 ## Give calls a value
 

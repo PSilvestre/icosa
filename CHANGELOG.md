@@ -3,6 +3,46 @@
 Icosa is experimental. A 0.x minor release can break the API. Work counts can
 change in any release, so measure tight limits again after an upgrade.
 
+## Unreleased
+
+This release breaks the lowering calls of the Rust and Python interfaces. The order of the
+instances is unchanged.
+
+### Control over generated loops
+
+- A `Shape` cuts a schedule around regions, separates or keeps whole loops, unrolls them by a
+  factor or completely, and marks them. It works for any level, region or mark.
+  See [Generate loops](docs/loops.md).
+- `Schedule::whole` returns the full tiles, also of skewed domains.
+- `Shape::need` proves that a loop has a constant number of iterations or contains no test.
+  If not, the error names parameters and indices where it fails.
+- `Shape::index` gives each call a value, such as the slot of a ring buffer. In the copies of an
+  aligned, unrolled loop it is a constant.
+- `outline` moves marked loops into kernels and leaves launches in the host program.
+- The facts about parameters can be any set. The generated code checks them first.
+- `lower` accepts schedules with a level such as `i % 2`. It returned `Unsupported`.
+- Loops no longer repeat a guard that their bounds imply.
+- Python has `Shape`, `Loops`, `Form`, `Kernel`, `rust`, `outline` and `Schedule.whole`.
+
+### Breaking changes: Rust
+
+- `Schedule::lower(&context, &shape)` takes a set of facts and a `Shape` in place of `&known` and
+  `split`. Pass `&Set::from(&known)` for fixed values and `&Set::universe()` for none.
+  `Shape::default()` replaces `Split::Ordered`, and
+  `Shape::default().form(Loops::all(), Form::Whole)` replaces `Split::Whole`.
+- `LoopNode` has the new variants `Assume`, `Mark` and `Launch`. `Scan` has a field `count`, and
+  `Call` has `indices`.
+- `Edit::Mark` has a field `level`. Pass `None` for a mark that stays in front of its group.
+
+### Breaking changes: Python
+
+- `Schedule.loops`, `loop_tree` and `rust` take `context` in place of `known`, and `shape` in
+  place of `split`.
+
+### Breaking changes: C
+
+- The generated function returns 3 if the parameters are outside the context.
+
 ## 0.24.0
 
 This release breaks one Rust constructor. The Python interface only gains an
