@@ -2,6 +2,7 @@
 use super::{Entry, Schedule};
 use crate::algebra::{Side, Space, Stride};
 use crate::name::Var;
+use crate::runtime::Limit;
 use crate::solver::{Atom, Formula, Test, locals};
 use crate::{Affine, Error, Name, Result, Set, invalid};
 use num_traits::One;
@@ -164,15 +165,20 @@ impl Schedule {
     }
 }
 
-/// `values` with as few pieces as possible, where only the points of `all` matter.
+/// `values` with as few pieces as possible, where only the points of `all` matter. A shape that
+/// is too hard to simplify stays.
 fn merged(values: &Set, all: &Set) -> Result<Set> {
-    let values = values.simplify()?;
-    if values.piece_count() < 2 {
-        return Ok(values);
-    }
-    match values.integer_hull() {
-        Ok(hull) if hull.intersection(all)?.is_subset(&values)? => Ok(hull),
-        Ok(_) | Err(Error::Limit(_) | Error::Unsupported(_)) => Ok(values),
+    let shorter = |shorter: Result<Set>| match shorter {
+        Ok(set) => Ok(Some(set)),
+        Err(Error::Limit(Limit::Cap(_)) | Error::Unsupported(_)) => Ok(None),
         Err(error) => Err(error),
+    };
+    let values = shorter(values.simplify())?.unwrap_or_else(|| values.clone());
+    if values.piece_count() > 1
+        && let Some(hull) = shorter(values.integer_hull())?
+        && hull.intersection(all)?.is_subset(&values)?
+    {
+        return Ok(hull);
     }
+    Ok(values)
 }

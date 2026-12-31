@@ -66,28 +66,19 @@ fn assert_unconditional(nodes: &[LoopNode]) {
     assert_ne!(nodes, []);
     for node in nodes {
         match node {
-            LoopNode::Scan { ranges, body, .. } => {
-                assert!(ranges.iter().all(|range| range.guard.is_empty()));
-                assert_unconditional(body);
-            }
-            LoopNode::Let { body, .. } | LoopNode::Mark { body, .. } => assert_unconditional(body),
-            LoopNode::If { .. } | LoopNode::Assume { .. } => panic!("unexpected test: {node:?}"),
-            LoopNode::Call { .. } => {}
+            LoopNode::Scan { ranges, .. } => assert!(ranges.iter().all(|r| r.guard.is_empty())),
+            LoopNode::If { .. } => panic!("unexpected test: {node:?}"),
+            LoopNode::Call { .. } => continue,
+            _ => {}
         }
+        assert_unconditional(node.body());
     }
 }
 
 /// The most scans around one call.
 fn scan_depth(nodes: &[LoopNode]) -> usize {
-    let depth = |node: &LoopNode| match node {
-        LoopNode::Scan { body, .. } => 1 + scan_depth(body),
-        LoopNode::Let { body, .. }
-        | LoopNode::If { body, .. }
-        | LoopNode::Assume { body, .. }
-        | LoopNode::Mark { body, .. } => scan_depth(body),
-        LoopNode::Call { .. } => 0,
-    };
-    nodes.iter().map(depth).max().unwrap_or_default()
+    let scans = |node: &LoopNode| usize::from(matches!(node, LoopNode::Scan { .. }));
+    nodes.iter().map(|node| scans(node) + scan_depth(node.body())).max().unwrap_or_default()
 }
 
 /// The ranges and the body of the only scan, below any assignments.
@@ -103,15 +94,10 @@ fn only_scan(nodes: &[LoopNode]) -> (&[LoopRange], &[LoopNode]) {
 fn calls(nodes: &[LoopNode]) -> Vec<(Name, usize)> {
     let mut found = Vec::new();
     for node in nodes {
-        match node {
-            LoopNode::Let { body, .. }
-            | LoopNode::Scan { body, .. }
-            | LoopNode::Assume { body, .. }
-            | LoopNode::Mark { body, .. } => found.extend(calls(body)),
-            LoopNode::If { body, .. } => {
-                found.extend(calls(body).into_iter().map(|(name, tests)| (name, tests + 1)));
-            }
-            LoopNode::Call { name, .. } => found.push((*name, 0)),
+        let tests = usize::from(matches!(node, LoopNode::If { .. }));
+        found.extend(calls(node.body()).into_iter().map(|(name, inner)| (name, tests + inner)));
+        if let LoopNode::Call { name, .. } = node {
+            found.push((*name, 0));
         }
     }
     found

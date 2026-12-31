@@ -1,5 +1,5 @@
 //! Prints a loop program as one Rust function.
-use super::program::{LoopIndex, LoopNode, LoopRange, grouped};
+use super::program::{Indices, LoopIndex, LoopNode, LoopRange, grouped};
 use super::shape::Shape;
 use crate::algebra::{Condition, Floor};
 use crate::schedule::Schedule;
@@ -10,12 +10,52 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::iter;
 
-const HEADER: &str = "\
-pub fn run(
-    params: &std::collections::BTreeMap<String, i128>,
-    mut emit: impl FnMut(&str, &[i128]),
-) -> Result<(), &'static str> {
-";
+/// The callbacks of a program.
+#[derive(Clone, Copy)]
+struct Callbacks {
+    /// Each call gives a second array, with the index values.
+    values: bool,
+    /// Kernels have a callback of their own.
+    launches: bool,
+}
+
+impl Callbacks {
+    fn of(nodes: &[LoopNode]) -> Self {
+        let mut found = Self { values: false, launches: false };
+        for node in nodes {
+            let inner = Self::of(node.body());
+            let (values, launch) = match node {
+                LoopNode::Call { indices, .. } => (!indices.is_empty(), false),
+                LoopNode::Launch { indices, .. } => (!indices.is_empty(), true),
+                _ => (false, false),
+            };
+            found.values |= inner.values || values;
+            found.launches |= inner.launches || launch;
+        }
+        found
+    }
+
+    /// The name of each callback and the types of its arguments.
+    fn all(self) -> impl Iterator<Item = (&'static str, String)> {
+        let values = if self.values { ", &[i128]" } else { "" };
+        let launch = self.launches.then(|| ("launch", format!("usize, &[i128]{values}")));
+        iter::once(("emit", format!("&str, &[i128]{values}"))).chain(launch)
+    }
+
+    /// Arguments that pass on each callback.
+    fn passed(self) -> Vec<String> {
+        self.all().map(|(name, _)| format!("&mut {name}")).collect()
+    }
+
+    /// Arguments that do nothing.
+    fn quiet(self) -> Vec<String> {
+        let ignored = |types: String| {
+            types.split(", ").map(|ty| format!("_: {ty}")).collect::<Vec<_>>().join(", ")
+        };
+        self.all().map(|(_, types)| format!("&mut |{}| {{}}", ignored(types))).collect()
+    }
+}
+
 /// Visits the union of closed intervals in order, without the holes between them.
 const INTERVALS: &str = "
         fn intervals<const N: usize>(mut ranges: [(I, I); N]) -> impl Iterator<Item = I> {
@@ -69,6 +109,7 @@ struct Emitter<'a> {
     helpers: BTreeSet<&'static str>,
     /// The checked operations that the text calls.
     operations: BTreeSet<&'static str>,
+    callbacks: Callbacks,
     depth: usize,
     body: String,
 }
@@ -356,6 +397,50 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// `text`, which is not a literal, as an element of an array for a callback.
+    fn argument(&self, text: String) -> String {
+        if self.wide { text } else { format!("{text} as i128") }
+    }
+
+    /// The last argument of a call with these index values. Where they have several cases, new
+    /// lines choose one first.
+    fn values(&mut self, indices: &[Indices]) -> Result<String> {
+        if !self.callbacks.values {
+            return Ok(String::new());
+        }
+        let mut items = Vec::new();
+        for (k, Indices { cases, .. }) in indices.iter().enumerate() {
+            let mut arrays = Vec::with_capacity(cases.len());
+            for (_, values) in cases {
+                let mut array = Vec::with_capacity(values.len());
+                for form in values {
+                    let text = self.expression(form)?;
+                    array.push(match form.value() {
+                        Some(_) => text,
+                        None => self.argument(grouped(text)),
+                    });
+                }
+                arrays.push(array);
+            }
+            if let [array] = arrays.as_mut_slice() {
+                items.append(array);
+                continue;
+            }
+            let mut choice = String::new();
+            for ((tests, _), array) in cases.iter().zip(&arrays) {
+                if !tests.is_empty() {
+                    write!(choice, "if {} ", self.clause(tests)?).unwrap();
+                }
+                let end = if tests.is_empty() { "" } else { " else " };
+                write!(choice, "{{ [{}] }}{end}", array.join(", ")).unwrap();
+            }
+            let arity = cases.first().map_or(0, |(_, values)| values.len());
+            self.line(&format!("let v{k}: [i128; {arity}] = {choice};"));
+            items.extend((0..arity).map(|i| format!("v{k}[{i}]")));
+        }
+        Ok(format!(", &[{}]", items.join(", ")))
+    }
+
     fn render(&mut self, nodes: &[LoopNode]) -> Result<()> {
         for (i, node) in nodes.iter().enumerate() {
             match node {
@@ -393,11 +478,18 @@ impl Emitter<'_> {
                     self.line(&format!("// {name}"));
                     self.render(body)?;
                 }
-                LoopNode::Call { name, arity } => {
-                    let cast = if self.wide { "" } else { " as i128" };
-                    let coordinates: Vec<_> = (0..*arity).map(|k| format!("x{k}{cast}")).collect();
+                LoopNode::Call { name, arity, indices } => {
+                    let values = self.values(indices)?;
+                    let coordinates = (0..*arity).map(|k| self.argument(format!("x{k}")));
+                    let coordinates = coordinates.collect::<Vec<_>>().join(", ");
                     let name = name.to_string();
-                    self.line(&format!("emit({name:?}, &[{}]);", coordinates.join(", ")));
+                    self.line(&format!("emit({name:?}, &[{coordinates}]{values});"));
+                }
+                LoopNode::Launch { kernel, arguments, indices } => {
+                    let values = self.values(indices)?;
+                    let arguments = arguments.iter().map(|&x| self.argument(self.variable(x)));
+                    let arguments = arguments.collect::<Vec<_>>().join(", ");
+                    self.line(&format!("launch({kernel}, &[{arguments}]{values});"));
                 }
             }
         }
@@ -426,15 +518,18 @@ fn function(
     nodes: &[LoopNode],
     params: &BTreeMap<Name, usize>,
     wide: bool,
+    callbacks: Callbacks,
 ) -> Result<(String, bool)> {
-    let (helpers, operations) = (BTreeSet::new(), BTreeSet::new());
-    let mut emitter = Emitter { params, wide, helpers, operations, depth: 2, body: String::new() };
+    let (helpers, operations, body) = (BTreeSet::new(), BTreeSet::new(), String::new());
+    let mut emitter = Emitter { params, wide, helpers, operations, callbacks, depth: 2, body };
     emitter.render(nodes)?;
     let integer = emitter.integer();
     let mut text = format!("    fn {name}(");
     text.extend(params.values().map(|slot| format!("p{slot}: {integer}, ")));
-    let used = if name == "context" { "_emit" } else { "emit" };
-    write!(text, "{used}: &mut impl FnMut(&str, &[i128]))").unwrap();
+    let callbacks = callbacks.all().filter(|_| name != "context");
+    let callbacks = callbacks.map(|(name, types)| format!("{name}: &mut impl FnMut({types})"));
+    text.push_str(&callbacks.collect::<Vec<_>>().join(", "));
+    text.push(')');
     text.push_str(if wide { " -> Result<(), &'static str> {\n" } else { " {\n" });
     if !emitter.helpers.is_empty() {
         writeln!(text, "        type I = {integer};").unwrap();
@@ -455,31 +550,40 @@ fn function(
 }
 
 /// One self-contained Rust function `run` that gives `emit` the name and the `i128` coordinates
-/// of each call.
+/// of each call. With index values in the program, `emit` also gets those of the call in one
+/// array. With launches, a second function `launch` gets the number of the kernel, the arguments
+/// and the index values.
 ///
 /// The scan uses plain `i64` arithmetic for the parameters that [`LoopNode::parameter_limit`]
 /// proves safe. For others it uses checked `i128` arithmetic and runs once without calls first.
 /// So `run` returns an error for a missing parameter, an overflow or parameters outside the
 /// context before the first call.
 pub fn rust(nodes: &[LoopNode]) -> Result<String> {
-    let mut text = HEADER.to_owned();
+    let callbacks = Callbacks::of(nodes);
+    let mut text = String::from("pub fn run(\n");
+    text.push_str("    params: &std::collections::BTreeMap<String, i128>,\n");
+    for (name, types) in callbacks.all() {
+        writeln!(text, "    mut {name}: impl FnMut({types}),").unwrap();
+    }
+    text.push_str(") -> Result<(), &'static str> {\n");
     if nodes.is_empty() {
         text.push_str("    let _ = (params, &mut emit);\n    Ok(())\n}\n");
         return Ok(text);
     }
     let params: BTreeMap<Name, usize> = LoopNode::parameters(nodes).into_iter().zip(0..).collect();
     let (context, nodes) = assumed(nodes).unwrap_or((vec![], nodes));
+    let print = |name, nodes, wide| function(name, nodes, &params, wide, callbacks);
     if !context.is_empty() {
-        text.push_str(&function("context", &context, &params, true)?.0);
+        text.push_str(&print("context", &context, true)?.0);
     }
     let limit = LoopNode::parameter_limit(nodes);
     if limit.is_some() {
-        text.push_str(&function("narrow", nodes, &params, false)?.0);
+        text.push_str(&print("narrow", nodes, false)?.0);
     }
     let checked = limit.is_none() || !params.is_empty();
     let mut fallible = false;
     if checked {
-        let (wide, can_fail) = function("wide", nodes, &params, true)?;
+        let (wide, can_fail) = print("wide", nodes, true)?;
         text.push_str(&wide);
         fallible = can_fail;
     }
@@ -492,16 +596,15 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
         text.push_str("    let _ = params;\n");
     }
     let slots: Vec<_> = params.values().map(|slot| format!("p{slot}")).collect();
-    let arguments = |cast: &str, emit: &str| {
+    let arguments = |cast: &str, callbacks: Vec<String>| {
         let slots = slots.iter().map(|slot| format!("{slot}{cast}"));
-        slots.chain([emit.to_owned()]).collect::<Vec<_>>().join(", ")
+        slots.chain(callbacks).collect::<Vec<_>>().join(", ")
     };
     if !context.is_empty() {
-        let quiet = arguments("", "&mut |_: &str, _: &[i128]| {}");
-        writeln!(text, "    context({quiet})?;").unwrap();
+        writeln!(text, "    context({})?;", arguments("", vec![])).unwrap();
     }
     if let Some(limit) = limit {
-        let narrow = format!("narrow({});", arguments(" as i64", "&mut emit"));
+        let narrow = format!("narrow({});", arguments(" as i64", callbacks.passed()));
         if !checked {
             writeln!(text, "    {narrow}\n    Ok(())\n}}").unwrap();
             return Ok(text);
@@ -517,10 +620,9 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
         .unwrap();
     }
     if fallible {
-        let quiet = arguments("", "&mut |_: &str, _: &[i128]| {}");
-        writeln!(text, "    wide({quiet})?;").unwrap();
+        writeln!(text, "    wide({})?;", arguments("", callbacks.quiet())).unwrap();
     }
-    writeln!(text, "    wide({})\n}}", arguments("", "&mut emit")).unwrap();
+    writeln!(text, "    wide({})\n}}", arguments("", callbacks.passed())).unwrap();
     Ok(text)
 }
 

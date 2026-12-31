@@ -117,7 +117,8 @@ impl Decoder {
                 }
                 "mark" => {
                     let name = field(input)?.to_owned();
-                    self.notes.marks.push(Mark { path: at.path.clone(), depth: at.depth, name });
+                    let (path, depth) = (at.path.clone(), at.depth);
+                    self.notes.marks.push(Mark { path, depth, name, moves: false });
                 }
                 "band" => self.band(input, &mut at)?,
                 kind @ ("sequence" | "set") => return self.children(input, &at, kind == "set"),

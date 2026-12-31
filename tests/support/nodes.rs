@@ -1,6 +1,6 @@
 //! Run loop nodes without a compiler.
 use icosa::algebra::{Condition, Floor, Test};
-use icosa::schedule::{LoopIndex, LoopNode, LoopRange};
+use icosa::schedule::{Indices, Kernel, LoopIndex, LoopNode, LoopRange};
 use icosa::{Affine, Int, Values};
 use num_integer::Integer;
 use num_traits::{Signed, Zero};
@@ -9,15 +9,25 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A run of loop nodes for fixed parameters.
 pub(crate) struct Machine<'a> {
     params: &'a Values,
+    kernels: &'a [Kernel],
     values: BTreeMap<LoopIndex, Int>,
     pub(crate) calls: Vec<String>,
+    /// The values of each mark and launch.
+    pub(crate) sizes: Vec<String>,
     /// The first node that broke a promise.
     pub(crate) broken: Option<String>,
 }
 
 impl<'a> Machine<'a> {
-    pub(crate) fn new(params: &'a Values) -> Self {
-        Self { params, values: BTreeMap::new(), calls: Vec::new(), broken: None }
+    pub(crate) fn new(params: &'a Values, kernels: &'a [Kernel]) -> Self {
+        Self {
+            params,
+            kernels,
+            values: BTreeMap::new(),
+            calls: Vec::new(),
+            sizes: Vec::new(),
+            broken: None,
+        }
     }
 
     fn form(&self, form: &Affine) -> Int {
@@ -73,6 +83,17 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The index values, each list after a space.
+    fn indices(&self, indices: &[Indices]) -> String {
+        let mut out = String::new();
+        for Indices { cases, .. } in indices {
+            let (_, values) = cases.iter().find(|(tests, _)| self.holds(tests)).unwrap();
+            let values: Vec<_> = values.iter().map(|form| self.form(form).to_string()).collect();
+            out += &format!(" {}", values.join(","));
+        }
+        out
+    }
+
     /// Record the calls and check the count of a scan and that no mark is empty.
     pub(crate) fn run(&mut self, nodes: &[LoopNode]) {
         for node in nodes {
@@ -98,15 +119,31 @@ impl<'a> Machine<'a> {
                         self.inside(*index, value, body);
                     }
                 }
-                LoopNode::Mark { body, .. } => {
+                LoopNode::Mark { indices, body, .. } => {
+                    self.sizes.push(self.indices(indices));
                     let before = self.calls.len();
                     self.run(body);
                     self.promise(self.calls.len() > before, node);
                 }
-                LoopNode::Call { name, arity } => {
+                LoopNode::Call { name, arity, indices } => {
                     let x = |(k, _)| self.values[&LoopIndex::Coordinate(k)].to_string();
                     let point: Vec<_> = (0..).zip(0..*arity).map(x).collect();
-                    self.calls.push(format!("{name}[{}]", point.join(",")));
+                    let values = self.indices(indices);
+                    self.calls.push(format!("{name}[{}]{values}", point.join(",")));
+                }
+                LoopNode::Launch { kernel, arguments, indices } => {
+                    self.sizes.push(self.indices(indices));
+                    let Kernel { parameters, body } = &self.kernels[*kernel];
+                    let mut params = self.params.clone();
+                    for ((_, name), x) in parameters.iter().zip(arguments) {
+                        params.insert(*name, self.values[x].clone());
+                    }
+                    let mut inner = Machine::new(&params, self.kernels);
+                    inner.run(body);
+                    self.promise(!inner.calls.is_empty(), node);
+                    self.calls.append(&mut inner.calls);
+                    self.sizes.append(&mut inner.sizes);
+                    self.broken = self.broken.take().or(inner.broken);
                 }
             }
         }

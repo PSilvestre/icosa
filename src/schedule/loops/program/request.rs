@@ -1,5 +1,6 @@
 //! The requests of a shape on the levels of one schedule.
 use super::cuts::Cut;
+use super::index::Lookup;
 use super::parts::Part;
 use super::simplify::Context;
 use crate::algebra::Side;
@@ -7,8 +8,8 @@ use crate::name::Var;
 use crate::schedule::Schedule;
 use crate::schedule::loops::shape::{Form, Loops, Need, Place, Shape};
 use crate::solver::{Formula, known};
-use crate::{Affine, Result, Set, invalid};
-use std::collections::BTreeMap;
+use crate::{Affine, Name, Result, Set, invalid};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Values of the first `depth` levels, and the complement. Level `k` is temporary `k` until it
 /// has a binding.
@@ -28,7 +29,7 @@ impl Region {
     }
 
     /// Whether a level from `level` on decides membership.
-    pub(super) fn is_open(&self, level: usize) -> bool {
+    fn is_open(&self, level: usize) -> bool {
         self.depth > level
     }
 
@@ -77,6 +78,25 @@ impl Region {
     }
 }
 
+/// What a node knows about the levels around it.
+#[derive(Clone)]
+pub(super) struct Prefix {
+    /// The regions where the levels have their values.
+    pub(super) regions: Vec<Region>,
+    /// The levels with an affine form in the indices around the node.
+    pub(super) values: BTreeMap<usize, Affine>,
+}
+
+impl Prefix {
+    /// The prefix where `level` has the value `value`.
+    pub(super) fn at(&self, level: usize, value: &Affine) -> Self {
+        let regions = self.regions.iter().map(|region| region.at(level, value)).collect();
+        let mut values = self.values.clone();
+        values.insert(level, value.clone());
+        Self { regions, values }
+    }
+}
+
 /// The loops of one level that a request can select.
 #[derive(Clone)]
 pub(super) struct Site<'a> {
@@ -86,8 +106,8 @@ pub(super) struct Site<'a> {
     pub(super) tests: Formula,
     /// What holds around the loops.
     pub(super) context: &'a Context,
-    /// The regions where the level has its binding.
-    pub(super) regions: &'a [Region],
+    /// The levels up to this one.
+    pub(super) prefix: &'a Prefix,
 }
 
 /// A request, and whether it selected a loop.
@@ -117,7 +137,7 @@ impl<T: Copy> Request<T> {
         if !self.fits(site.parts, site.level) {
             return Ok(false);
         }
-        if let Some(region) = self.region.map(|k| &site.regions[k]) {
+        if let Some(region) = self.region.map(|k| &site.prefix.regions[k]) {
             let outside = region.meets(site.parts, &site.tests, site.context, false)?;
             if outside.is_some() {
                 self.outside = self.outside.take().or(outside);
@@ -152,6 +172,7 @@ pub(super) struct Plan {
     pub(super) regions: Vec<Region>,
     pub(super) forms: Vec<Request<Form>>,
     pub(super) needs: Vec<Request<Need>>,
+    pub(super) lookups: Vec<Lookup>,
 }
 
 /// Whether a level is the same for all instances of each statement.
@@ -164,6 +185,7 @@ impl Plan {
         schedule: &Schedule,
         shape: &Shape,
         fixed: &BTreeMap<Var, Affine>,
+        facts: &Formula,
     ) -> Result<Self> {
         let mut regions = Vec::new();
         let mut region = |set: &Set, cuts: bool| -> Result<usize> {
@@ -182,7 +204,11 @@ impl Plan {
         for (loops, what) in &shape.needs {
             needs.push(Request::new(loops, *what, &mut region)?);
         }
-        Ok(Self { regions, forms, needs })
+        let mut lookups = Vec::new();
+        for index in &shape.indices {
+            lookups.extend(Lookup::new(schedule, index, fixed, facts)?);
+        }
+        Ok(Self { regions, forms, needs, lookups })
     }
 
     /// Check the levels of the requests before any loop exists.
@@ -214,13 +240,27 @@ impl Plan {
             if let Some(Form::Unroll { by: 0, .. }) = form {
                 return Err(invalid("a block needs at least one iteration"));
             }
-            if let Some(Form::Mark(name)) = form
-                && parts.iter().any(|part| part.name == name)
-            {
-                return Err(invalid(format!("mark {name} has the name of a statement")));
-            }
+        }
+        let requested = self.forms.iter().filter_map(|request| match request.what {
+            Form::Mark(name) => Some(name),
+            _ => None,
+        });
+        let scheduled = parts.iter().flat_map(|part| part.marks.iter().map(|mark| mark.1));
+        let marks: BTreeSet<Name> = requested.chain(scheduled).collect();
+        if let Some(part) = parts.iter().find(|part| marks.contains(&part.name)) {
+            return Err(invalid(format!("mark {} has the name of a statement", part.name)));
+        }
+        let unknown = |lookup: &&Lookup| lookup.marks && !marks.contains(&lookup.target);
+        if let Some(Lookup { target, .. }) = self.lookups.iter().find(unknown) {
+            return Err(invalid(format!("no statement or mark has the name {target}")));
         }
         Ok(())
+    }
+
+    /// Whether a request below `level` reads its value.
+    pub(super) fn reads(&self, level: usize) -> bool {
+        self.regions.iter().any(|region| region.is_open(level))
+            || self.lookups.iter().any(|lookup| lookup.marks && lookup.arity > level)
     }
 
     /// Whether a request can select a loop of `parts` at one of `levels`.

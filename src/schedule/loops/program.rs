@@ -3,6 +3,8 @@ mod copies;
 mod cuts;
 mod finish;
 mod generate;
+mod index;
+mod outline;
 mod parts;
 mod proof;
 mod request;
@@ -17,6 +19,7 @@ use crate::schedule::{Schedule, Shape};
 use crate::solver::{Atom, Formula, Test, known};
 use crate::{Affine, Error, Int, Name, Result, Set, invalid};
 use num_traits::One;
+pub use outline::{Kernel, outline};
 use request::Plan;
 use simplify::Context;
 use std::collections::BTreeMap;
@@ -72,9 +75,19 @@ pub enum LoopNode {
     /// call comes before it.
     Assume { any: Vec<Vec<Condition>>, body: Vec<LoopNode> },
     /// A name for `body`, which has an instance in every run.
-    Mark { name: Name, level: usize, body: Vec<LoopNode> },
+    Mark { name: Name, level: usize, indices: Vec<Indices>, body: Vec<LoopNode> },
     /// Call the statement with coordinates `0..arity`.
-    Call { name: Name, arity: usize },
+    Call { name: Name, arity: usize, indices: Vec<Indices> },
+    /// Run kernel number `kernel` of [`outline`](super::outline) with the values of `arguments`.
+    Launch { kernel: usize, arguments: Vec<LoopIndex>, indices: Vec<Indices> },
+}
+
+/// The values of one [`Shape::index`]. The first case whose conditions all hold gives them. The
+/// last case has no condition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Indices {
+    pub name: Name,
+    pub cases: Vec<(Vec<Condition>, Vec<Affine>)>,
 }
 
 fn atom(condition: &Condition) -> Atom {
@@ -135,6 +148,29 @@ fn point<'r>(mut ranges: impl Iterator<Item = &'r LoopRange> + Clone) -> Option<
 }
 
 impl LoopNode {
+    /// The nodes inside. A call and a launch have none.
+    pub fn body(&self) -> &[Self] {
+        match self {
+            Self::Let { body, .. }
+            | Self::If { body, .. }
+            | Self::Scan { body, .. }
+            | Self::Assume { body, .. }
+            | Self::Mark { body, .. } => body,
+            Self::Call { .. } | Self::Launch { .. } => &[],
+        }
+    }
+
+    fn body_mut(&mut self) -> Option<&mut Vec<Self>> {
+        match self {
+            Self::Let { body, .. }
+            | Self::If { body, .. }
+            | Self::Scan { body, .. }
+            | Self::Assume { body, .. }
+            | Self::Mark { body, .. } => Some(body),
+            Self::Call { .. } | Self::Launch { .. } => None,
+        }
+    }
+
     /// Take over the body of the next node if both nodes bind or test the same.
     fn absorb(&mut self, next: &mut Self) -> bool {
         match (self, next) {
@@ -160,16 +196,7 @@ fn share(nodes: &mut Vec<LoopNode>) {
             nodes.push(node);
         }
     }
-    for node in nodes {
-        match node {
-            LoopNode::Let { body, .. }
-            | LoopNode::If { body, .. }
-            | LoopNode::Assume { body, .. }
-            | LoopNode::Mark { body, .. }
-            | LoopNode::Scan { body, .. } => share(body),
-            LoopNode::Call { .. } => {}
-        }
-    }
+    nodes.iter_mut().filter_map(LoopNode::body_mut).for_each(share);
 }
 
 /// The points of a set of parameters.
@@ -202,7 +229,7 @@ impl Schedule {
         let facts = facts.replace(known(&fixed));
         let parts = self.parts(&fixed)?;
         let context = Context::given(&facts);
-        let plan = Plan::new(self, shape, &fixed)?;
+        let plan = Plan::new(self, shape, &fixed, &facts)?;
         let mut nodes = generate::lower(parts, plan, &context)?;
         context.tighten(&mut nodes)?;
         let mut nodes = finish::substituted(nodes, &BTreeMap::new());
@@ -218,16 +245,11 @@ impl Schedule {
             proof: &mut impl FnMut(usize) -> Result<bool>,
         ) -> Result<()> {
             for node in nodes {
-                match node {
-                    LoopNode::Scan { level, parallel, body, .. } => {
-                        *parallel = proof(*level)?;
-                        mark(body, proof)?;
-                    }
-                    LoopNode::Let { body, .. }
-                    | LoopNode::If { body, .. }
-                    | LoopNode::Assume { body, .. }
-                    | LoopNode::Mark { body, .. } => mark(body, proof)?,
-                    LoopNode::Call { .. } => {}
+                if let LoopNode::Scan { level, parallel, .. } = node {
+                    *parallel = proof(*level)?;
+                }
+                if let Some(body) = node.body_mut() {
+                    mark(body, proof)?;
                 }
             }
             Ok(())

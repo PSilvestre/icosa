@@ -1,6 +1,6 @@
 //! Shorter nodes with the same calls.
-use super::{Context, LoopIndex, LoopNode, LoopRange, whole};
-use crate::algebra::{Condition, Floor};
+use super::{Context, Indices, LoopIndex, LoopNode, LoopRange, whole};
+use crate::algebra::{Condition, Floor, Side};
 use crate::name::Var;
 use crate::solver::known;
 use crate::{Affine, Name, Result};
@@ -16,6 +16,15 @@ fn floor(Floor { numerator, divisor }: Floor, constants: &Constants) -> Floor {
 
 fn conditions(all: Vec<Condition>, constants: &Constants) -> Vec<Condition> {
     let replaced = |c: Condition| Condition { form: c.form.replace(&known(constants)), ..c };
+    all.into_iter().map(replaced).collect()
+}
+
+fn indices(all: Vec<Indices>, constants: &Constants) -> Vec<Indices> {
+    let case = |(tests, values): (Vec<Condition>, Vec<Affine>)| {
+        let values = values.iter().map(|value| value.replace(&known(constants))).collect();
+        (conditions(tests, constants), values)
+    };
+    let replaced = |i: Indices| Indices { cases: i.cases.into_iter().map(case).collect(), ..i };
     all.into_iter().map(replaced).collect()
 }
 
@@ -52,10 +61,14 @@ pub(super) fn substituted(nodes: Vec<LoopNode>, constants: &Constants) -> Vec<Lo
                 let any = any.into_iter().map(|all| conditions(all, constants)).collect();
                 out.push(LoopNode::Assume { any, body: substituted(body, constants) });
             }
-            LoopNode::Mark { name, level, body } => {
-                out.push(LoopNode::Mark { name, level, body: substituted(body, constants) });
+            LoopNode::Mark { name, level, indices: old, body } => {
+                let (indices, body) = (indices(old, constants), substituted(body, constants));
+                out.push(LoopNode::Mark { name, level, indices, body });
             }
-            LoopNode::Call { .. } => out.push(node),
+            LoopNode::Call { name, arity, indices: old } => {
+                out.push(LoopNode::Call { name, arity, indices: indices(old, constants) });
+            }
+            LoopNode::Launch { .. } => out.push(node),
         }
     }
     out
@@ -72,7 +85,7 @@ fn bind(
     let Some(constant) = value.numerator.value().map(|n| n.div_floor(&value.divisor)) else {
         constants.remove(&index.var());
         let body = substituted(body, &constants);
-        if matches!(index, LoopIndex::Coordinate(_)) || reads(&body, index.var()) {
+        if matches!(index, LoopIndex::Coordinate(_)) || outer(&body).contains(&index) {
             out.push(LoopNode::Let { index, value, body });
         } else {
             out.extend(body);
@@ -89,58 +102,73 @@ fn bind(
     }
 }
 
-/// Call `visit` with each form of `nodes`.
-fn forms(nodes: &[LoopNode], visit: &mut impl FnMut(&Affine)) {
-    for node in nodes {
-        match node {
-            LoopNode::Let { value, body, .. } => {
-                visit(&value.numerator);
-                forms(body, visit);
-            }
-            LoopNode::If { any, body } | LoopNode::Assume { any, body } => {
+impl LoopNode {
+    /// Call `visit` with each form that the node itself reads.
+    fn forms(&self, visit: &mut impl FnMut(&Affine)) {
+        match self {
+            LoopNode::Let { value, .. } => visit(&value.numerator),
+            LoopNode::If { any, .. } | LoopNode::Assume { any, .. } => {
                 any.iter().flatten().for_each(|test| visit(&test.form));
-                forms(body, visit);
             }
-            LoopNode::Mark { body, .. } => forms(body, visit),
-            LoopNode::Scan { ranges, body, .. } => {
+            LoopNode::Scan { ranges, .. } => {
                 for range in ranges {
                     range.guard.iter().for_each(|test| visit(&test.form));
                     range.lower.iter().chain(&range.upper).for_each(|b| visit(&b.numerator));
                     visit(&range.phase);
                 }
-                forms(body, visit);
             }
-            LoopNode::Call { .. } => {}
+            LoopNode::Mark { indices, .. }
+            | LoopNode::Call { indices, .. }
+            | LoopNode::Launch { indices, .. } => {
+                for (tests, values) in indices.iter().flat_map(|i| &i.cases) {
+                    tests.iter().for_each(|test| visit(&test.form));
+                    values.iter().for_each(&mut *visit);
+                }
+            }
         }
     }
 }
 
-fn reads(nodes: &[LoopNode], x: Var) -> bool {
-    let mut found = false;
-    forms(nodes, &mut |form: &Affine| found |= form.contains(x));
-    found
+/// The indices that `nodes` read and do not bind.
+pub(super) fn outer(nodes: &[LoopNode]) -> BTreeSet<LoopIndex> {
+    let mut read = BTreeSet::new();
+    for node in nodes {
+        let mut inner = outer(node.body());
+        if let LoopNode::Let { index, .. } | LoopNode::Scan { index, .. } = node {
+            inner.remove(index);
+        }
+        read.append(&mut inner);
+        node.forms(&mut |form: &Affine| read.extend(LoopIndex::terms(form).map(|(x, _)| x)));
+        match node {
+            LoopNode::Call { arity, .. } => {
+                read.extend(Side::Input.vars(*arity).map(LoopIndex::of));
+            }
+            LoopNode::Launch { arguments, .. } => read.extend(arguments),
+            _ => {}
+        }
+    }
+    read.retain(|x| !matches!(x, LoopIndex::Parameter(_)));
+    read
 }
 
 impl LoopNode {
     /// The parameters that `nodes` read.
     pub fn parameters(nodes: &[Self]) -> BTreeSet<Name> {
         let mut names = BTreeSet::new();
-        forms(nodes, &mut |form: &Affine| names.extend(form.parameters().map(|(name, _)| name)));
+        for node in nodes {
+            node.forms(&mut |form| names.extend(form.parameters().map(|(name, _)| name)));
+            names.append(&mut Self::parameters(node.body()));
+        }
         names
     }
 }
 
 /// Whether no range has two bounds on one side.
 fn is_tight(nodes: &[LoopNode]) -> bool {
-    nodes.iter().all(|node| match node {
-        LoopNode::Let { body, .. }
-        | LoopNode::If { body, .. }
-        | LoopNode::Assume { body, .. }
-        | LoopNode::Mark { body, .. } => is_tight(body),
-        LoopNode::Scan { ranges, body, .. } => {
-            ranges.iter().all(|r| r.lower.len() < 2 && r.upper.len() < 2) && is_tight(body)
-        }
-        LoopNode::Call { .. } => true,
+    nodes.iter().all(|node| {
+        let tight = |r: &LoopRange| r.lower.len() < 2 && r.upper.len() < 2;
+        is_tight(node.body())
+            && !matches!(node, LoopNode::Scan { ranges, .. } if !ranges.iter().all(tight))
     })
 }
 
@@ -155,16 +183,13 @@ impl Context {
                 LoopNode::Let { index, value, body } => {
                     self.bound(index.var(), value)?.tighten(body)?;
                 }
-                LoopNode::If { body, .. }
-                | LoopNode::Assume { body, .. }
-                | LoopNode::Mark { body, .. } => self.tighten(body)?,
                 LoopNode::Scan { index, ranges, body, .. } => {
                     for range in &mut *ranges {
                         self.shorten(index.var(), range)?;
                     }
                     self.within(index.var(), ranges, None)?.tighten(body)?;
                 }
-                LoopNode::Call { .. } => {}
+                _ => node.body_mut().map_or(Ok(()), |body| self.tighten(body))?,
             }
         }
         Ok(())

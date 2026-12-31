@@ -23,8 +23,9 @@ pub enum Edit {
     /// Insert `floor(level / size)` before level `level` of the listed statements, in a
     /// schedule without branches. The other statements get a zero before their tail.
     Strip { statements: Vec<Name>, level: usize, size: u32 },
-    /// Name the group.
-    Mark { path: Vec<usize>, name: String },
+    /// Name the group, or its levels from `level` on, counted from the start of the group. Without
+    /// a level the mark stays in front of the group. Otherwise it moves with the level.
+    Mark { path: Vec<usize>, level: Option<usize>, name: String },
 }
 
 /// `floor(level / size)`.
@@ -80,7 +81,9 @@ impl Draft {
             }
         }
         for mark in &mut self.notes.marks {
-            if mark.path.starts_with(path) && mark.depth > start {
+            if mark.path.starts_with(path)
+                && (mark.depth > start || mark.moves && mark.depth == start)
+            {
                 mark.depth += by;
             }
         }
@@ -94,9 +97,14 @@ impl Draft {
             Edit::Tile { path, sizes } => self.tile(path, sizes),
             Edit::Interchange { path, a, b } => self.interchange(path, *a, *b),
             Edit::Strip { statements, level, size } => self.strip(statements, *level, *size),
-            Edit::Mark { path, name } => {
-                let depth = group(&self.entries, path)?.start;
-                self.notes.marks.push(Mark { path: path.clone(), depth, name: name.clone() });
+            Edit::Mark { path, level, name } => {
+                let group = group(&self.entries, path)?;
+                if level.is_some_and(|level| level >= group.len()) {
+                    return Err(invalid("missing loop level"));
+                }
+                let depth = group.start + level.unwrap_or_default();
+                let (path, name, moves) = (path.clone(), name.clone(), level.is_some());
+                self.notes.marks.push(Mark { path, depth, name, moves });
                 Ok(())
             }
         }
@@ -124,6 +132,14 @@ impl Draft {
         }
         for entry in self.members(path) {
             entry.levels.swap(group.start + a, group.start + b);
+        }
+        let (a, b) = (group.start + a, group.start + b);
+        for mark in self.notes.marks.iter_mut().filter(|mark| mark.moves && mark.path == path) {
+            mark.depth = match mark.depth {
+                depth if depth == a => b,
+                depth if depth == b => a,
+                depth => depth,
+            };
         }
         self.band(path, group);
         Ok(())

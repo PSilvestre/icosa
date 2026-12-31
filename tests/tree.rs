@@ -165,7 +165,7 @@ fn halves() -> Result<Schedule> {
         vec!["[N]->{A[i]:-3<=i<N and i%2=0}".parse()?, "[N]->{A[i]:-3<=i<N and i%2=1}".parse()?];
     Ok(clock(&p, &["A"])?.edit(&[
         split(0, halves, true),
-        Edit::Mark { path: vec![0], name: "even".into() },
+        Edit::Mark { path: vec![0], level: None, name: "even".into() },
         tile(&[0], &[3]),
     ])?)
 }
@@ -190,7 +190,10 @@ fn filtered_paths_match_the_compiled_serial_trace() -> Result<()> {
     let shape = |entry: &Entry| (entry.path(), entry.levels().len(), entry.tail());
     assert_eq!(times.entries().map(shape).collect::<Vec<_>>(), [(vec![0], 5, 3), (vec![1], 4, 2)]);
     assert_eq!(placed(&schedule), [(vec![0], 1, 3), (vec![1], 1, 2)]);
-    assert_eq!(schedule.notes().marks, [Mark { path: vec![0], depth: 1, name: "even".into() }]);
+    assert_eq!(
+        schedule.notes().marks,
+        [Mark { path: vec![0], depth: 1, name: "even".into(), moves: false }]
+    );
     let notes = Notes { bands: schedule.bands()?, ..schedule.notes().clone() };
     let rebuilt = Schedule::new(p.clone(), times.clone(), notes)?;
     assert!(schedule.order(None)?.is_equal(&rebuilt.order(None)?)?);
@@ -307,7 +310,7 @@ fn an_anchor_includes_the_branch_rank_and_only_its_active_filter() -> Result<()>
         let claim = |child: usize| Band { path: vec![child], ..band(1..2, true, &[true]) };
         let notes = Notes {
             bands: vec![claim(0), claim(1)],
-            marks: vec![Mark { path: vec![0], depth: 1, name: "fixed".into() }],
+            marks: vec![Mark { path: vec![0], depth: 1, name: "fixed".into(), moves: false }],
             anchors: vec![anchor],
             ..Notes::default()
         };
@@ -404,12 +407,17 @@ fn an_outer_tile_moves_the_notes_below_it() -> Result<()> {
         "{A[i,j]:0<=i<4 and 0<=j<4 and j%2=0}".parse()?,
         "{A[i,j]:0<=i<4 and 0<=j<4 and j%2=1}".parse()?,
     ];
-    let schedule = banded(&p, "{A[i,j]->[i,j]}", vec![band(0..2, false, &[])])?
-        .edit(&[split(1, halves, false), Edit::Mark { path: vec![1], name: "odd".into() }])?;
+    let schedule = banded(&p, "{A[i,j]->[i,j]}", vec![band(0..2, false, &[])])?.edit(&[
+        split(1, halves, false),
+        Edit::Mark { path: vec![1], level: None, name: "odd".into() },
+    ])?;
     assert_eq!(placed(&schedule), [(vec![], 0, 1), (vec![0], 2, 3), (vec![1], 2, 3)]);
     let tiled = schedule.edit(&[tile(&[], &[2])])?;
     assert_eq!(placed(&tiled), [(vec![], 0, 2), (vec![0], 3, 4), (vec![1], 3, 4)]);
-    assert_eq!(tiled.notes().marks, [Mark { path: vec![1], depth: 3, name: "odd".into() }]);
+    assert_eq!(
+        tiled.notes().marks,
+        [Mark { path: vec![1], depth: 3, name: "odd".into(), moves: false }]
+    );
     assert!(tiled.order(None)?.is_equal(&schedule.order(None)?)?);
     Ok(())
 }
@@ -445,7 +453,7 @@ fn edits_keep_the_tie_breaks_and_never_move_them() -> Result<()> {
 fn an_explicit_entry_stays_whole_on_a_union_domain() -> Result<()> {
     let p: Problem = "domain={A[i]:0<=i<4; A[i]:6<=i<9}\nnext={A[i]->A[i+1]}".parse()?;
     let schedule = p.solve(&Solver::default())?;
-    let marked = schedule.edit(&[Edit::Mark { path: vec![], name: "all".into() }])?;
+    let marked = schedule.edit(&[Edit::Mark { path: vec![], level: None, name: "all".into() }])?;
     for schedule in [&schedule, &marked] {
         assert_eq!(schedule.times().entries().count(), 1);
         let rows = schedule.rows().expect("affine rows");

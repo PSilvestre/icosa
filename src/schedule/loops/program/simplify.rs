@@ -24,7 +24,7 @@ impl Default for Context {
 }
 
 /// The bounds that give each floor its value.
-fn defined(floors: &[Floor]) -> Formula {
+pub(super) fn defined(floors: &[Floor]) -> Formula {
     let bounds = floors.iter().zip(0..).flat_map(|(floor, k)| floor.bounds(Side::Output.var(k)));
     Formula::all(bounds)
 }
@@ -58,7 +58,8 @@ fn example(point: &Assignment) -> String {
         Var::Output(_) | Var::Local(_) => None,
     };
     let values = point.iter().filter_map(|(&x, value)| Some(format!("{} = {value}", named(x)?)));
-    values.collect::<Vec<_>>().join(", ")
+    let values = values.collect::<Vec<_>>().join(", ");
+    if values.is_empty() { "every point".into() } else { values }
 }
 
 impl Context {
@@ -78,6 +79,7 @@ impl Context {
         let tests = self.reduced(tests);
         match tests.clauses() {
             [_] => context.facts = self.facts.and(&tests)?,
+            _ if self.cases.clauses().len() > 1 => context.cases = self.cases.and(&tests)?,
             _ => context.cases = tests,
         }
         Ok(context)
@@ -95,6 +97,11 @@ impl Context {
         let bounds = context.reduced(&Formula::all(floor.bounds(x)));
         context.facts = context.facts.and(&bounds)?;
         Ok(context)
+    }
+
+    /// `form` with the known values in it.
+    pub(super) fn replaced(&self, form: &Affine) -> Affine {
+        form.replace(&known(&self.values))
     }
 
     /// What the context says about the variables of `tests`, together with them.
@@ -124,19 +131,22 @@ impl Context {
 
     /// The greatest value of `form` where `tests` hold, if a constant bounds it.
     pub(super) fn greatest(&self, tests: &Formula, form: &Affine) -> Result<Option<Int>> {
-        let form = form.replace(&known(&self.values));
+        let form = self.replaced(form);
         let bounds = self.joint(tests)?.image_bounds(&form)?;
         Ok(bounds.map_or(Some(Int::ZERO), |bounds| bounds.max))
     }
 
-    /// The iterations of `range` in some run of the loop.
-    pub(super) fn iterations(&self, x: Var, range: &LoopRange) -> Result<Option<Int>> {
+    /// The iterations of `range` in some run of the loop, and the values around it.
+    pub(super) fn iterations(&self, x: Var, range: &LoopRange) -> Result<Option<(Int, String)>> {
         let mut all = self.facts.clone();
         if self.cases.clauses().len() > 1 {
             all = all.and(&self.cases)?;
         }
-        let point = all.sample()?.unwrap_or_default();
+        let mut point = all.sample()?.unwrap_or_default();
         let tests = self.reduced(&range.tests(&Affine::variable(x)));
+        for y in tests.names().into_iter().filter(|&y| y != x) {
+            point.entry(y).or_default();
+        }
         let at = |y: Var| {
             if y == x || y.is_local() {
                 Affine::variable(y)
@@ -145,9 +155,10 @@ impl Context {
             }
         };
         let bounds = tests.replace(at).image_bounds(&Affine::variable(x))?;
-        let Some(bounds) = bounds else { return Ok(Some(Int::ZERO)) };
+        let Some(bounds) = bounds else { return Ok(Some((Int::ZERO, example(&point)))) };
         let ends = bounds.max.zip(bounds.min);
-        Ok(ends.map(|(last, first)| (last - first).div_floor(&range.step) + 1))
+        let count = |(last, first): (Int, Int)| (last - first).div_floor(&range.step) + 1;
+        Ok(ends.map(|ends| (count(ends), example(&point))))
     }
 
     /// The context where `x` has a value of `ranges`, or the value `equal`. No range gives no test.
@@ -157,19 +168,21 @@ impl Context {
         ranges: &[LoopRange],
         equal: Option<&Affine>,
     ) -> Result<Self> {
-        let x = Affine::variable(x);
         let mut cases = Formula::default();
         for range in ranges {
-            cases.append(range.tests(&x));
+            cases.append(range.tests(&Affine::variable(x)));
         }
         // Only a test that every range states holds in the whole body.
         let stated = |atom: &&Atom| cases.clauses().iter().all(|row| row.contains(atom));
         let common = cases.clauses().iter().take(1).flatten().filter(stated).cloned();
-        let equal = equal.map(|value| Atom::eq(x.clone() - value.clone()));
-        let facts = self.facts.and(&self.reduced(&Formula::all(common.chain(equal))))?;
-        let cases = if ranges.len() > 1 { self.reduced(&cases) } else { self.cases.clone() };
-        let found = facts.values();
         let mut values = self.values.clone();
+        let facts = self.facts.and(&self.reduced(&Formula::all(common)))?;
+        let cases = if ranges.len() > 1 { self.reduced(&cases) } else { self.cases.clone() };
+        let equal = equal.map(|value| (x, self.replaced(value)));
+        let equal = BTreeMap::from_iter(equal);
+        let (facts, cases) = (facts.replace(known(&equal)), cases.replace(known(&equal)));
+        values.extend(equal);
+        let found = facts.values();
         if found.is_empty() {
             return Ok(Self { values, facts, cases });
         }
@@ -194,7 +207,7 @@ impl Context {
 
     /// The tests of `tests` that the context does not prove where `more` holds. `None` if they
     /// cannot hold.
-    fn open(&self, more: &Formula, tests: &Formula) -> Result<Option<Clause>> {
+    pub(super) fn open(&self, more: &Formula, tests: &Formula) -> Result<Option<Clause>> {
         let [row] = tests.clauses() else { return Ok(None) };
         let reduced = self.reduced(tests);
         let read = more.clauses().iter().chain(reduced.clauses()).flatten();
@@ -352,11 +365,11 @@ impl Context {
 
 /// The floors that the conjunctions of one node read, each once and after those that it reads.
 #[derive(Default)]
-struct Slots(Vec<Floor>);
+pub(super) struct Slots(Vec<Floor>);
 
 impl Slots {
     /// The conditions of `row`, whose floors are positions in `floors`, on these slots.
-    fn place(&mut self, row: &[Atom], floors: &[Floor]) -> Result<Vec<Condition>> {
+    pub(super) fn place(&mut self, row: &[Atom], floors: &[Floor]) -> Result<Vec<Condition>> {
         let mut names = BTreeMap::new();
         let mut conditions = Vec::with_capacity(row.len());
         for Atom(form, test) in row {
@@ -389,8 +402,14 @@ impl Slots {
         Ok(form.rename(|x| names.get(&x).copied().unwrap_or(x)))
     }
 
+    /// The same for `values`.
+    pub(super) fn forms(&mut self, values: &[Affine], floors: &[Floor]) -> Result<Vec<Affine>> {
+        let mut names = BTreeMap::new();
+        values.iter().map(|value| self.form(value, floors, &mut names)).collect()
+    }
+
     /// `node` inside a binding of each slot.
-    fn bind(self, node: LoopNode) -> LoopNode {
+    pub(super) fn bind(self, node: LoopNode) -> LoopNode {
         self.0.into_iter().enumerate().rev().fold(node, |node, (k, value)| {
             let index = LoopIndex::of(Side::Output.var(k));
             LoopNode::Let { index, value, body: vec![node] }

@@ -1,0 +1,187 @@
+//! The values of relations at calls and marks.
+use super::parts::Part;
+use super::simplify::{Context, Slots, defined};
+use super::{Indices, atom};
+use crate::algebra::{Floor, Side, Space};
+use crate::name::Var;
+use crate::schedule::Schedule;
+use crate::solver::{Atom, Formula, Piece, known};
+use crate::{Affine, Error, Name, Relation, Result, Set, Test, invalid};
+use std::collections::BTreeMap;
+
+/// The values that one relation gives to a statement or to a mark.
+pub(super) struct Lookup {
+    name: Name,
+    pub(super) target: Name,
+    pub(super) arity: usize,
+    /// Whether the target is a mark, whose coordinates are the levels around it.
+    pub(super) marks: bool,
+    pieces: Vec<Piece>,
+}
+
+/// A point of `space` where `points` hold.
+fn sample(space: &Space, points: Formula) -> Result<Option<String>> {
+    let set = Set::derived(BTreeMap::from([(space.clone(), points)]), &[]);
+    Ok(set.sample()?.map(|(point, _)| point.to_string()))
+}
+
+/// The inputs with two outputs in `pairs`, of which each has `arity` coordinates.
+fn doubled(pairs: &Formula, arity: usize) -> Result<Formula> {
+    let twin = |x: Var| Side::Output.index(x).map_or(x, |k| Side::Temporary.var(k));
+    let both = pairs.and(&pairs.clone().rename(twin))?;
+    let mut doubled = Formula::default();
+    for k in 0..arity {
+        let (a, b) = (Side::Output.var(k), Side::Temporary.var(k));
+        let apart = Atom(Affine::variable(a) - Affine::variable(b), Test::Unequal);
+        let outputs = Side::Output.vars(arity).chain(Side::Temporary.vars(arity));
+        doubled.append(both.and(&Formula::all([apart]))?.project(outputs)?);
+    }
+    Ok(doubled)
+}
+
+impl Lookup {
+    /// The lookups of `relation`, which has one value for each instance of its statements where
+    /// `facts` hold.
+    pub(super) fn new(
+        schedule: &Schedule,
+        (name, relation): &(Name, Relation),
+        fixed: &BTreeMap<Var, Affine>,
+        facts: &Formula,
+    ) -> Result<Vec<Self>> {
+        let domain = schedule.problem().domain();
+        let mut lookups: Vec<Self> = Vec::new();
+        for (source, target) in relation.keys() {
+            let points = relation.points_in(&(source.clone(), target.clone())).cloned();
+            let mut pairs = points.unwrap_or_default().replace(known(fixed));
+            let instances = domain.points_in(source);
+            if let Some(instances) = instances {
+                pairs = pairs.and(&instances.replace(known(fixed)))?.and(facts)?;
+                let some = pairs.clone().project(Side::Output.vars(target.arity()))?;
+                let missing = instances.replace(known(fixed)).and(facts)?.minus(&some)?;
+                if let Some(point) = sample(source, missing)? {
+                    return Err(invalid(format!("index {name} has no value at {point}")));
+                }
+            } else if domain.spaces().any(|space| space.name() == source.name()) {
+                let source = source.name();
+                return Err(invalid(format!("index {name} has the wrong arity for {source}")));
+            }
+            if let Some(point) = sample(source, doubled(&pairs, target.arity())?)? {
+                return Err(invalid(format!("index {name} has several values at {point}")));
+            }
+            let same = |old: &Self| (old.target, old.arity) == (source.name(), source.arity());
+            if lookups.iter().any(same) {
+                let source = source.name();
+                return Err(invalid(format!("index {name} has values of two shapes for {source}")));
+            }
+            let axes: Vec<_> = Side::Output.vars(target.arity()).collect();
+            lookups.push(Self {
+                name: *name,
+                target: source.name(),
+                arity: source.arity(),
+                marks: instances.is_none(),
+                pieces: pairs.explicit_pieces(&axes, source.arity())?,
+            });
+        }
+        Ok(lookups)
+    }
+
+    /// The values in `context`, where `inputs` are the coordinates of a mark. A statement has its
+    /// own.
+    fn at(
+        &self,
+        inputs: Option<&BTreeMap<usize, Affine>>,
+        context: &Context,
+        slots: &mut Slots,
+    ) -> Result<Indices> {
+        let mut all = BTreeMap::new();
+        if let Some(inputs) = inputs {
+            for k in 0..self.arity {
+                let level = inputs.get(&k).ok_or(Error::Unsupported(
+                    "a mark with values below a level that no enclosing node gives",
+                ))?;
+                all.insert(Side::Input.var(k), level.clone());
+            }
+            // A mark has a value wherever it runs.
+            let mut some = Formula::default();
+            for piece in &self.pieces {
+                let guards = Formula::all(piece.guards().iter().map(atom));
+                let floors = Side::Output.vars(piece.floors().len());
+                some.append(defined(piece.floors()).and(&guards)?.project(floors)?);
+            }
+            if let Some(example) = context.counterexample(&some.replace(known(&all)))? {
+                let Self { name, target, .. } = self;
+                return Err(invalid(format!(
+                    "index {name} has no value for {target} at {example}"
+                )));
+            }
+        }
+        let mut cases = Vec::new();
+        for piece in &self.pieces {
+            let (floors, names) = context.evaluated(piece.floors(), &all);
+            let guards = Formula::all(piece.guards().iter().map(atom)).replace(known(&names));
+            let Some(row) = context.open(&defined(&floors), &guards)? else { continue };
+            let is_last = row.is_empty();
+            let values = piece.values().iter().map(|value| {
+                let value = value.replace(&known(&names));
+                let shorter = context.replaced(&value);
+                if shorter.value().is_some() { shorter } else { value }
+            });
+            let values = slots.forms(&values.collect::<Vec<_>>(), &floors)?;
+            cases.push((slots.place(&row, &floors)?, values));
+            if is_last {
+                break;
+            }
+        }
+        // Some case holds, so the last one needs no test, and one with equal values goes.
+        if let Some((mut tests, values)) = cases.pop() {
+            tests.clear();
+            cases.retain(|(_, other)| *other != values);
+            cases.push((tests, values));
+        }
+        Ok(Indices { name: self.name, cases })
+    }
+}
+
+/// The values of `lookups` where one of `parts` has an instance with these `tests` of `x`.
+pub(super) fn indices<'l>(
+    lookups: impl Iterator<Item = &'l Lookup>,
+    parts: &[Part],
+    (tests, x): (&Formula, Option<Var>),
+    inputs: Option<&BTreeMap<usize, Affine>>,
+    context: &Context,
+) -> Result<(Vec<Indices>, Slots)> {
+    let mut slots = Slots::default();
+    let mut lookups = lookups.peekable();
+    if lookups.peek().is_none() {
+        return Ok((vec![], slots));
+    }
+    let mut present = Formula::default();
+    for part in parts {
+        present.append(part.guard.and(tests)?.project(part.free.iter().copied().chain(x))?);
+    }
+    let context = context.given_also(&present)?;
+    let indices = lookups.map(|lookup| lookup.at(inputs, &context, &mut slots));
+    Ok((indices.collect::<Result<_>>()?, slots))
+}
+
+impl Context {
+    /// The floors with their variables replaced by known values, and the affine values of those
+    /// that divide exactly.
+    fn evaluated(
+        &self,
+        floors: &[Floor],
+        inputs: &BTreeMap<Var, Affine>,
+    ) -> (Vec<Floor>, BTreeMap<Var, Affine>) {
+        let mut names = inputs.clone();
+        let mut open = Vec::with_capacity(floors.len());
+        for (k, Floor { numerator, divisor }) in floors.iter().enumerate() {
+            let numerator = self.replaced(&numerator.replace(&known(&names)));
+            let floor = Floor { numerator, divisor: divisor.clone() };
+            if let Some(value) = floor.exact() {
+                names.insert(Side::Output.var(k), value);
+            }
+            open.push(floor);
+        }
+        (open, names)
+    }
+}

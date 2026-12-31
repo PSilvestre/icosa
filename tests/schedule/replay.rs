@@ -222,7 +222,7 @@ fn a_schedule_file_keeps_occurrences_tails_and_notes() -> icosa::Result<()> {
             filters: vec!["{A[i]:0<=i<8 and i%2=0}".parse()?, "{A[i]:0<=i<8 and i%2=1}".parse()?],
             unordered: true,
         },
-        Edit::Mark { path: vec![0], name: "even".into() },
+        Edit::Mark { path: vec![0], level: None, name: "even".into() },
         Edit::Tile { path: vec![0], sizes: vec![3] },
     ])?;
     assert_same(&Schedule::from_json(SPLIT)?, &split)?;

@@ -18,7 +18,7 @@ pub use emit::rust;
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive};
 pub use partial::{Anchor, Band, Edit, Mark, Notes, Rewrite, Schedule};
-pub use program::{LoopIndex, LoopNode, LoopRange};
+pub use program::{Indices, Kernel, LoopIndex, LoopNode, LoopRange, outline};
 pub use shape::{Form, Loops, Need, Shape};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -1,5 +1,5 @@
 //! The parameters for which a scan in 64 bits cannot overflow.
-use super::{LoopIndex, LoopNode, LoopRange};
+use super::{Indices, LoopIndex, LoopNode, LoopRange};
 use crate::algebra::{Condition, Floor};
 use crate::{Affine, Int, Test};
 use num_integer::Integer;
@@ -81,6 +81,16 @@ impl Proof {
         Some(())
     }
 
+    fn values(&mut self, indices: &[Indices]) -> Option<()> {
+        for (tests, values) in indices.iter().flat_map(|i| &i.cases) {
+            self.conditions(tests)?;
+            for value in values {
+                self.form(value)?;
+            }
+        }
+        Some(())
+    }
+
     /// The bounds of a range limit each index inside it. A loop also computes the value that is
     /// one step past them, and a parallel loop the distance between them.
     fn range(&mut self, range: &LoopRange, parallel: bool) -> Option<Magnitude> {
@@ -116,8 +126,13 @@ impl Proof {
                     self.indices.insert(*index, size);
                     self.nodes(body)?;
                 }
-                LoopNode::Mark { body, .. } => self.nodes(body)?,
-                LoopNode::Call { .. } => {}
+                LoopNode::Mark { indices, body, .. } => {
+                    self.values(indices)?;
+                    self.nodes(body)?;
+                }
+                LoopNode::Call { indices, .. } | LoopNode::Launch { indices, .. } => {
+                    self.values(indices)?;
+                }
             }
         }
         Some(())

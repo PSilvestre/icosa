@@ -33,7 +33,10 @@ fn check_notes(copy: &Schedule, ordered: bool) -> icosa::Result<()> {
         assert_eq!((entry.branches(), entry.path().len()), ([0].as_slice(), 1));
         assert_eq!(entry.levels()[0].unordered, !ordered);
     }
-    assert_eq!(copy.notes().marks, [Mark { path: vec![0], depth: 1, name: "evens".into() }]);
+    assert_eq!(
+        copy.notes().marks,
+        [Mark { path: vec![0], depth: 1, name: "evens".into(), moves: false }]
+    );
     let bands = copy.bands()?;
     let evens = bands.iter().find(|band| band.path == [0]).expect("lost band");
     assert!(evens.levels == (1..2) && evens.permutable && evens.coincident == [true]);
@@ -195,7 +198,7 @@ fn root_expansion_retains_original_domain_after_edit() -> Result {
     let text = r#"{ domain: "{ A[] }", child: { contraction: "{ E[i] -> A[] }",
         expansion: "{ A[] -> E[i] : 0<=i<2 }", child: { schedule: "[{ E[i] -> [i] }]" } } }"#;
     let tree = import_staged(&old, text, &[], &q, &after)?;
-    let tree = tree.edit(&[Edit::Mark { path: vec![], name: "copies".into() }])?;
+    let tree = tree.edit(&[Edit::Mark { path: vec![], level: None, name: "copies".into() }])?;
     let copy = tree.export()?;
     assert!(copy.contains("expansion") && copy.contains("copies"));
     check_loops(tree.schedule())?;

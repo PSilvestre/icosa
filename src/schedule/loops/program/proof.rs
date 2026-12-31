@@ -33,10 +33,10 @@ pub(super) fn fixed(nodes: &mut [LoopNode], context: &Context) -> Result<()> {
                     let last = first.clone() + Affine::constant(&range.step * more);
                     range.tests(&first).and(&range.tests(&last))?.project([x])
                 };
-                let Some(n) = context.iterations(x, range)? else {
+                let Some((n, run)) = context.iterations(x, range)? else {
                     return Err(failed("a run is too long".into()));
                 };
-                let at = |example: String| failed(format!("not {n} iterations at {example}"));
+                let at = |example: String| failed(format!("{n} at {run}, but not at {example}"));
                 if let Some(example) = context.example(&least(&n)?)? {
                     return Err(at(example));
                 }
@@ -48,7 +48,7 @@ pub(super) fn fixed(nodes: &mut [LoopNode], context: &Context) -> Result<()> {
                 *count = n.to_u64();
             }
             LoopNode::Mark { body, .. } | LoopNode::Assume { body, .. } => fixed(body, context)?,
-            LoopNode::Call { .. } => {}
+            LoopNode::Call { .. } | LoopNode::Launch { .. } => {}
         }
     }
     Ok(())
@@ -115,7 +115,7 @@ pub(super) fn plain(nodes: &mut Vec<LoopNode>, context: &Context, inside: bool) 
             LoopNode::Mark { body, .. } | LoopNode::Assume { body, .. } => {
                 plain(body, context, inside)?;
             }
-            LoopNode::Call { .. } => {}
+            LoopNode::Call { .. } | LoopNode::Launch { .. } => {}
         }
         nodes.push(node);
     }

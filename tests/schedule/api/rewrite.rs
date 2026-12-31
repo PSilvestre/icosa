@@ -107,8 +107,10 @@ fn every_replica_obeys_the_original_edges() -> Result<()> {
             filters: vec!["{X[i]:0<=i<2}".parse()?, second.parse()?],
         })
     };
-    let marked = expanded
-        .edit(&[partition("{B[]}")?, Edit::Mark { path: vec![0], name: "after".into() }])?;
+    let marked = expanded.edit(&[
+        partition("{B[]}")?,
+        Edit::Mark { path: vec![0], level: None, name: "after".into() },
+    ])?;
     assert!(marked.schedule().guarantees(&"{X[i]->B[]:0<=i<2}".parse()?)?);
     marked.schedule().lower(&Set::universe(), &Shape::default())?;
     let extra =
@@ -132,7 +134,8 @@ fn an_inserted_write_cannot_be_repeated_after_an_edit() -> Result<()> {
     let scratch = Accesses { must_writes: "{S[]->T[]}".parse()?, ..Accesses::default() };
     let extended = scratch.analyze(new.problem().domain(), new.times())?;
     let inserted = Bound::new(old, empty)?.extend(new, &"{[]->S[]}".parse()?, 0, &extended)?;
-    let marked = inserted.edit(&[Edit::Mark { path: vec![], name: "scratch".into() }])?;
+    let marked =
+        inserted.edit(&[Edit::Mark { path: vec![], level: None, name: "scratch".into() }])?;
     let forged =
         Accesses { reads: "{S[]->T[]}".parse()?, entry: "{T[]}".parse()?, ..Accesses::default() };
     let replicas = schedule("domain={A[];C[i]:0<=i<2}", "{A[]->[0];C[i]->[i+1]}")?;
@@ -153,7 +156,7 @@ fn rewrites_keep_the_orders_of_inserted_instances() -> Result<()> {
     let effects = scratch.analyze(new.problem().domain(), new.times())?;
     let bound = Bound::new(old, empty)?;
     let tile = Rewrite::TileBand { path: vec![], band: 0, sizes: vec![2] };
-    let mark = Rewrite::Group(Edit::Mark { path: vec![], name: "after".into() });
+    let mark = Rewrite::Group(Edit::Mark { path: vec![], level: None, name: "after".into() });
     let tiled = bound.rewrite(&[tile])?;
     let inserted = tiled.extend(new.clone(), &"{[]->S[]}".parse()?, 0, &effects)?;
     assert!(tiled.extend(new, &"{[]->X[]}".parse()?, 0, &effects).is_err());

@@ -327,7 +327,7 @@ impl Accesses {
 /// };
 /// let effects = accesses.analyze(old.problem().domain(), old.times())?;
 /// let bound = Bound::new(old, effects)?;
-/// let marked = bound.edit(&[Edit::Mark { path: vec![], name: "copy".into() }])?;
+/// let marked = bound.edit(&[Edit::Mark { path: vec![], level: None, name: "copy".into() }])?;
 /// assert!(marked.schedule().guarantees(&"{ W[] -> R[] }".parse()?)?);
 /// # Ok::<(), icosa::Error>(())
 /// ```

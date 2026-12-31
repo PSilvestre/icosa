@@ -1,22 +1,8 @@
-//! Loops in the form that a shape requests.
-#[path = "support/nodes.rs"]
-mod nodes;
-use icosa::schedule::{Form, Loops, Need, Shape, Step};
-use icosa::{Edit, Error, Problem, Relation, Schedule, Set, Values};
-use nodes::Machine;
+//! Random shapes and random tiles against direct enumeration.
+use super::{Result, check, mapped, params, tile};
+use icosa::schedule::{Form, Loops, Need, Shape};
+use icosa::{Edit, Error, Point, Relation, Schedule, Set};
 use std::collections::BTreeSet;
-
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-fn mapped(problem: &str, map: &str) -> icosa::Result<Schedule> {
-    let problem: Problem = problem.parse()?;
-    let times = map.parse::<Relation>()?.restrict_domain(problem.domain())?;
-    Schedule::from_map(problem, &times)
-}
-
-fn tile(sizes: &[u32]) -> Edit {
-    Edit::Tile { path: vec![], sizes: sizes.to_vec() }
-}
 
 /// Numbers from zero up to a bound.
 struct Dice(u64);
@@ -35,43 +21,6 @@ impl Dice {
     fn within(&mut self, low: i64, high: i64) -> i64 {
         low + self.roll((high - low + 1) as usize) as i64
     }
-}
-
-/// Check that the loops run the instances of the schedule in order, and return them as text.
-fn check(schedule: &Schedule, shape: &Shape, inputs: impl Iterator<Item = i64>) -> Result<String> {
-    let nodes = schedule.lower(&Set::universe(), shape)?;
-    let text: String = nodes.iter().map(|node| format!("{node}\n")).collect();
-    for n in inputs {
-        let params = Values::from([("N".into(), n.into())]);
-        let plan = schedule.instantiate(&params, 1 << 14)?;
-        let points = plan.plan().0.iter().flat_map(Step::points);
-        let expected: Vec<_> = points.map(ToString::to_string).collect();
-        let mut machine = Machine::new(&params);
-        machine.run(&nodes);
-        if machine.calls != expected || machine.broken.is_some() {
-            let (map, broken) = (schedule.map()?, machine.broken.unwrap_or_default());
-            let found = machine.calls;
-            return Err(format!("N = {n}\n{map}\n{text}{broken}\n{found:?}\n{expected:?}").into());
-        }
-    }
-    Ok(text)
-}
-
-#[test]
-fn whole_tiles_of_a_skewed_cube_have_constant_bounds() -> Result<()> {
-    let map = "{S[i,j,k]->[i,i+j,i+k]}";
-    let small = mapped("domain=[N]->{S[i,j,k]:0<=i,j,k<N}", map)?.edit(&[tile(&[3, 2, 2])])?;
-    let large = mapped("domain=[N]->{S[i,j,k]:0<=i,j,k<N}", map)?.edit(&[tile(&[32, 32, 32])])?;
-    let shape = Shape::default().cut(small.whole(3)?);
-    check(&small, &shape, -1..10)?;
-    let full = large.whole(3)?;
-    let mut shape = Shape::default().cut(full.clone());
-    for level in 3..6 {
-        let inner = Loops::at(level).within(full.clone());
-        shape = shape.need(inner.clone(), Need::Fixed).need(inner, Need::Plain);
-    }
-    large.lower(&Set::universe(), &shape)?;
-    Ok(())
 }
 
 fn statement(dice: &mut Dice, name: &str) -> (String, String) {
@@ -112,11 +61,17 @@ fn schedule(dice: &mut Dice) -> icosa::Result<Schedule> {
         &format!("domain=[N]->{{{}}}", domains.join(";")),
         &format!("[N]->{{{}}}", maps.join(";")),
     )?;
-    match dice.roll(3) {
-        0 => plain.edit(&[tile(&[2 + dice.roll(3) as u32, 2 + dice.roll(3) as u32])]),
-        1 => plain.edit(&[tile(&[2 + dice.roll(4) as u32])]),
-        _ => Ok(plain),
+    let mut edits = Vec::new();
+    if dice.roll(4) == 0 {
+        let level = [None, Some(0), Some(1), Some(2)][dice.roll(4)];
+        edits.push(Edit::Mark { path: vec![], level, name: "mark".into() });
     }
+    match dice.roll(3) {
+        0 => edits.push(tile(&[2 + dice.roll(3) as u32, 2 + dice.roll(3) as u32])),
+        1 => edits.push(tile(&[2 + dice.roll(4) as u32])),
+        _ => {}
+    }
+    plain.edit(&edits)
 }
 
 fn region(dice: &mut Dice, schedule: &Schedule) -> icosa::Result<Set> {
@@ -144,6 +99,17 @@ fn form(dice: &mut Dice) -> Form {
 }
 
 type Ask = Box<dyn Fn(Shape) -> Shape>;
+
+/// Two values of each call, as a relation and as the text of a call.
+const SLOT: &str =
+    "[N]->{A[i,j,k]->[i%3,floor((j+N)/2)];A[i]->[i%3,N];A[i,j]->[i%3,floor((j+N)/2)];B[i]->[i%3,N];
+    B[i,j]->[i%3,floor((j+N)/2)];C[i]->[i%3,N];C[i,j]->[i%3,floor((j+N)/2)]}";
+
+fn slot(point: &Point, n: i64) -> String {
+    let x: Vec<i64> = point.coordinates.iter().map(|x| x.try_into().unwrap()).collect();
+    let second = x.get(1).map_or(n, |j| (j + n).div_euclid(2));
+    format!("{point} {},{second}", x[0].rem_euclid(3))
+}
 
 /// Random requests, each with a text.
 fn requests(dice: &mut Dice, schedule: &Schedule) -> icosa::Result<Vec<(String, Ask)>> {
@@ -173,8 +139,11 @@ fn requests(dice: &mut Dice, schedule: &Schedule) -> icosa::Result<Vec<(String, 
 
 /// Whether `asks` keep the calls and their order. `None` if the shape is refused.
 fn keeps(schedule: &Schedule, asks: &[(String, Ask)]) -> Option<Result<()>> {
-    let shape = asks.iter().fold(Shape::default(), |shape, (_, ask)| ask(shape));
-    match check(schedule, &shape, -2..9) {
+    let names = schedule.problem().domain();
+    let slots = SLOT.parse::<Relation>().and_then(|slots| slots.restrict_domain(names)).unwrap();
+    let shape = Shape::default().index("slot", slots);
+    let shape = asks.iter().fold(shape, |shape, (_, ask)| ask(shape));
+    match check(schedule, &shape, -2..9, slot) {
         Ok(_) => Some(Ok(())),
         Err(error) => match error.downcast_ref::<Error>() {
             Some(Error::Invalid(_) | Error::Limit(_)) => None,
@@ -204,8 +173,7 @@ fn whole_tiles_lose_no_point() -> Result<()> {
         let schedule = schedule.edit(&[tile(&[a as u32, b as u32])])?;
         let whole = schedule.whole(2)?;
         for n in 0..12 {
-            let params = Values::from([("N".into(), n.into())]);
-            let whole: Vec<_> = whole.points(&params, 1 << 10)?;
+            let whole: Vec<_> = whole.points(&params(n), 1 << 10)?;
             let whole: BTreeSet<_> = whole.into_iter().map(|p| p.coordinates).collect();
             for (u, v) in (-3..6).flat_map(|u| (-8..14).map(move |v| (u, v))) {
                 let rows = u * a..(u + 1) * a;
@@ -227,7 +195,10 @@ fn random_shapes_keep_the_calls_and_their_order() -> Result<()> {
     let (mut passed, mut refused) = (0, 0);
     for _ in 0..80 {
         let Ok(schedule) = schedule(&mut dice) else { continue };
-        let mut asks = requests(&mut dice, &schedule)?;
+        let mut asks = match requests(&mut dice, &schedule) {
+            Err(Error::Limit(_)) => continue,
+            asks => asks?,
+        };
         let Some(result) = keeps(&schedule, &asks) else {
             refused += 1;
             continue;

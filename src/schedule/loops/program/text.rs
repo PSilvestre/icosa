@@ -1,5 +1,5 @@
 //! Forms, conditions and loops as text.
-use super::{LoopIndex, LoopNode, LoopRange};
+use super::{Indices, LoopIndex, LoopNode, LoopRange};
 use crate::algebra::{Condition, Floor};
 use crate::{Affine, Int, Test};
 use num_integer::Integer;
@@ -49,7 +49,7 @@ impl Condition {
     }
 }
 
-fn index(x: LoopIndex) -> String {
+pub(super) fn index(x: LoopIndex) -> String {
     match x {
         LoopIndex::Outer(k) => format!("t{k}"),
         LoopIndex::Coordinate(k) => format!("x{k}"),
@@ -97,6 +97,21 @@ fn interval(x: &str, range: &LoopRange) -> String {
     text
 }
 
+/// The values after a call, a mark or a launch.
+fn values(indices: &[Indices]) -> String {
+    let mut out = String::new();
+    for Indices { name, cases } in indices {
+        let cases = cases.iter().map(|(tests, values)| {
+            let values: Vec<_> = values.iter().map(|value| LoopIndex::sum(value, index)).collect();
+            let test =
+                if tests.is_empty() { String::new() } else { format!(" if {}", clause(tests)) };
+            format!("[{}]{test}", values.join(", "))
+        });
+        write!(out, " {name}={}", cases.collect::<Vec<_>>().join(" else ")).unwrap();
+    }
+    out
+}
+
 impl LoopNode {
     fn lines(&self, depth: usize, out: &mut Vec<String>) {
         let (head, body, inner) = match self {
@@ -111,16 +126,24 @@ impl LoopNode {
                 let any: Vec<_> = any.iter().map(|all| clause(all)).collect();
                 (format!("assume {}", any.join(" or ")), body.as_slice(), depth)
             }
-            Self::Mark { name, body, .. } => (format!("mark {name}:"), body.as_slice(), depth + 1),
+            Self::Mark { name, indices, body, .. } => {
+                (format!("mark {name}{}:", values(indices)), body.as_slice(), depth + 1)
+            }
+            Self::Launch { kernel, arguments, indices } => {
+                let arguments: Vec<_> = arguments.iter().map(|&x| index(x)).collect();
+                let head = format!("launch {kernel}({}){}", arguments.join(", "), values(indices));
+                (head, [].as_slice(), depth)
+            }
             Self::Scan { index: x, parallel, ranges, body, .. } => {
                 let x = index(*x);
                 let ranges: Vec<_> = ranges.iter().map(|range| interval(&x, range)).collect();
                 let kind = if *parallel { "parallel for" } else { "for" };
                 (format!("{kind} {x} in {}:", ranges.join(" ∪ ")), body.as_slice(), depth + 1)
             }
-            Self::Call { name, arity } => {
+            Self::Call { name, arity, indices } => {
                 let coordinates: Vec<_> = (0..*arity).map(|k| format!("x{k}")).collect();
-                (format!("emit {name}[{}]", coordinates.join(", ")), [].as_slice(), depth)
+                let head = format!("emit {name}[{}]{}", coordinates.join(", "), values(indices));
+                (head, [].as_slice(), depth)
             }
         };
         out.push("    ".repeat(depth) + &head);

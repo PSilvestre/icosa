@@ -58,6 +58,10 @@ pub struct Mark {
     pub path: Vec<usize>,
     pub depth: usize,
     pub name: String,
+    /// Whether it moves with the level at `depth`. Otherwise it stays in front of the group if it
+    /// starts there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moves: bool,
 }
 
 /// The levels before `depth` may not move for the instances of `prefix`.
