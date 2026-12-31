@@ -249,7 +249,7 @@ def _(mo):
     all forms.
 
     **Exercise.** Remove the inner loop of the full tiles completely with
-    `ic.Form.flat()`. Why does this fail without `within(full)`?
+    `ic.Form.flat()`. What changes without `within(full)`?
     """)
 
 
@@ -258,8 +258,8 @@ def _(blocks, ic, in_full_tiles, separate_tiles, solution):
     flat = separate_tiles.form(in_full_tiles, ic.Form.flat())
     solution(
         blocks.loops(shape=flat),
-        "The last tile has between one and seven instances. The number depends on `N`, so "
-        "there is no fixed number of copies.",
+        "Without `within(full)`, the last tile becomes copies too. It has at most seven "
+        "instances. Their number depends on `N`, so most copies are behind a test.",
     )
 
 

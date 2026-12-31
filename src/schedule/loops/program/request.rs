@@ -8,8 +8,9 @@ use crate::name::Var;
 use crate::schedule::loops::shape::{Form, Loops, Need, Place, Shape};
 use crate::schedule::loops::tiles::Points;
 use crate::solver::{Formula, known};
-use crate::{Affine, Name, Result, Set, invalid};
+use crate::{Affine, Name, Result, Set, Test, invalid};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// Values of the first `depth` levels, and the complement. Level `k` is temporary `k` until it
@@ -33,8 +34,18 @@ impl Region {
         Ok(Self { depth, inside, outside, cut })
     }
 
-    fn is_cut(&self) -> bool {
-        self.cut.is_some()
+    /// Why loops can lie partly in the region.
+    fn hint(&self) -> &'static str {
+        let tests = self.inside.clauses().iter().flatten();
+        let mut tests =
+            tests.filter(|atom| atom.0.variables().any(|x| !matches!(x, Var::Parameter(_))));
+        if self.cut.is_none() {
+            ". Cut the region, so that it has loops of its own"
+        } else if tests.any(|atom| matches!(atom.1, Test::Divisible(..))) {
+            ". A cut separates intervals of a level, not remainders"
+        } else {
+            ""
+        }
     }
 
     /// Whether a level from `level` on decides membership.
@@ -220,8 +231,7 @@ impl Selection {
         }
         let outside = self.outside.as_ref();
         let outside = outside.map_or_default(|at| format!(". One is outside at {at}"));
-        let is_cut = self.region.is_none_or(|k| regions[k].is_cut());
-        let hint = if is_cut { "" } else { ". Cut the region, so that it has loops of its own" };
+        let hint = self.region.map_or("", |k| regions[k].hint());
         Err(invalid(format!("a request selects none of {loops}{outside}{hint}")))
     }
 }
@@ -241,30 +251,33 @@ fn is_constant(parts: &[Part], level: usize) -> bool {
 
 impl Plan {
     /// The requests of `shape` for the statements in `domain`, where the parameters in `fixed`
-    /// have these values and `facts` hold. `points` gives the values of a region, also for a cut.
+    /// have these values and `facts` hold.
     pub(super) fn new<'s>(
         shape: &'s Shape,
         domain: &Set,
-        fixed: &BTreeMap<Var, Affine>,
-        facts: &Formula,
-        points: impl Fn(&Set, bool) -> Result<Points>,
+        (fixed, facts): (&BTreeMap<Var, Affine>, &Formula),
+        cut: impl Fn(&Set) -> Result<Points>,
+        region: impl Fn(&Set) -> Result<Points>,
     ) -> Result<Self> {
         let mut regions = Vec::new();
         let mut sets: Vec<&Set> = Vec::new();
-        // The position of a region. The cuts come first, so a request can share them.
-        let mut place = |set, is_cut| -> Result<usize> {
+        for set in &shape.cuts {
+            if !sets.contains(&set) {
+                regions.push(Region::new(cut(set)?, fixed)?);
+                sets.push(set);
+            }
+        }
+        // A request shares the region of a cut.
+        let mut place = |set| -> Result<usize> {
             if let Some(known) = sets.iter().position(|&old| old == set) {
                 return Ok(known);
             }
-            regions.push(Region::new(points(set, is_cut)?, fixed)?);
+            regions.push(Region::new(region(set)?, fixed)?);
             sets.push(set);
             Ok(sets.len() - 1)
         };
-        for set in &shape.cuts {
-            place(set, true)?;
-        }
         let mut selected = |loops: &'s Loops| -> Result<Selection> {
-            let region = loops.region.as_ref().map(|set| place(set, false)).transpose()?;
+            let region = loops.region.as_ref().map(&mut place).transpose()?;
             Ok(Selection::new(loops, region))
         };
         let mut forms = Vec::with_capacity(shape.forms.len());
@@ -328,18 +341,27 @@ impl Plan {
         self.lookups.iter().filter(move |lookup| lookup.is_for(target, marks))
     }
 
-    /// Whether a request of one of the kinds can select a loop of `parts` at one of `levels`.
-    pub(super) fn asks(
-        &self,
-        parts: &[Part],
-        mut levels: impl Iterator<Item = usize>,
-        kinds: &[Kind],
-    ) -> bool {
+    /// Whether a request can select a loop of `parts` at one of `levels`.
+    pub(super) fn touches(&self, parts: &[Part], levels: Range<usize>) -> bool {
+        self.asks(parts, levels, |_| true)
+    }
+
+    /// Whether a request can decide how the loops of `parts` at `level` are separated.
+    pub(super) fn separates(&self, parts: &[Part], level: usize) -> bool {
+        self.asks(parts, level..level + 1, |kind| kind == Kind::Separation)
+    }
+
+    /// Whether a request can change or prove a loop of `parts` at `level` after the separation.
+    pub(super) fn changes(&self, parts: &[Part], level: usize) -> bool {
+        self.asks(parts, level..level + 1, |kind| kind != Kind::Separation)
+    }
+
+    fn asks(&self, parts: &[Part], mut levels: Range<usize>, which: fn(Kind) -> bool) -> bool {
         levels.any(|level| {
             let forms = self.forms.iter().map(|(selection, form)| (selection, form.kind()));
             let needs = self.needs.iter().map(|(selection, _)| (selection, Kind::Need));
             let mut all = forms.chain(needs);
-            all.any(|(selection, kind)| kinds.contains(&kind) && selection.fits(parts, level))
+            all.any(|(selection, kind)| which(kind) && selection.fits(parts, level))
         })
     }
 
@@ -411,15 +433,11 @@ pub(super) enum Copies {
 
 /// Which question a request answers. Forms of one kind replace each other.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+enum Kind {
     Separation,
     Copies,
     Mark,
     Need,
-}
-
-impl Kind {
-    pub(super) const ALL: [Self; 4] = [Self::Separation, Self::Copies, Self::Mark, Self::Need];
 }
 
 impl Form {

@@ -3,7 +3,7 @@ mod helpers;
 use icosa::{
     Affine, Int, Name,
     algebra::{Condition, Floor, Test},
-    schedule::{Indices, LoopIndex, LoopNode, LoopRange},
+    schedule::{Callbacks, Indices, LoopIndex, LoopNode, LoopRange},
 };
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -79,45 +79,17 @@ fn quoted(name: Name) -> Result<String> {
     Ok(out)
 }
 
-/// The functions that the caller supplies.
-#[derive(Clone, Copy)]
-struct Callbacks {
-    /// Some statement runs outside the kernels.
-    calls: bool,
-    /// Each gets a second array, with the index values.
-    values: bool,
-    /// Kernels have a function of their own.
-    launches: bool,
+/// The names of the functions that the caller supplies.
+fn names(callbacks: Callbacks) -> impl Iterator<Item = &'static str> {
+    std::iter::once("emit").chain(callbacks.launches.then_some("launch"))
 }
 
-impl Callbacks {
-    fn of(nodes: &[LoopNode]) -> Self {
-        let call = |node: &LoopNode| matches!(node, LoopNode::Call { .. });
-        let launch = |node: &LoopNode| matches!(node, LoopNode::Launch { .. });
-        let valued = |node: &LoopNode| match node {
-            LoopNode::Call { indices, .. } | LoopNode::Launch { indices, .. } => {
-                !indices.is_empty()
-            }
-            _ => false,
-        };
-        Self {
-            calls: LoopNode::walk(nodes).any(call),
-            values: LoopNode::walk(nodes).any(valued),
-            launches: LoopNode::walk(nodes).any(launch),
-        }
-    }
-
-    fn names(self) -> impl Iterator<Item = &'static str> {
-        std::iter::once("emit").chain(self.launches.then_some("launch"))
-    }
-
-    /// The parameters of a function that calls them.
-    fn declared(self) -> String {
-        let values = if self.values { ARRAY } else { "" };
-        let first = |name| if name == "emit" { "const char *" } else { "size_t" };
-        let declare = |name| format!("void (*{name})(void *, {}{ARRAY}{values})", first(name));
-        self.names().map(declare).collect::<Vec<_>>().join(",\n    ")
-    }
+/// The parameters of a function that calls them.
+fn declared(callbacks: Callbacks) -> String {
+    let values = if callbacks.values { ARRAY } else { "" };
+    let first = |name| if name == "emit" { "const char *" } else { "size_t" };
+    let declare = |name| format!("void (*{name})(void *, {}{ARRAY}{values})", first(name));
+    names(callbacks).map(declare).collect::<Vec<_>>().join(",\n    ")
 }
 
 /// An array literal and its length, as arguments.
@@ -464,7 +436,7 @@ fn function(
     let mut arguments: Vec<_> =
         parameters.values().map(|slot| format!("int64_t p{slot}")).collect();
     if role != Role::Context {
-        arguments.splice(0..0, ["void *ctx".into(), callbacks.declared()]);
+        arguments.splice(0..0, ["void *ctx".into(), declared(callbacks)]);
     }
     let arguments = arguments.join(", ");
     let mut head = format!("static {result} {}_{suffix}({arguments}) {{\n", options.name);
@@ -497,19 +469,19 @@ pub fn emit(nodes: &[LoopNode], options: &Options<'_>) -> Result<String> {
     let name = options.name;
     let parameters: BTreeMap<Name, usize> =
         LoopNode::parameters(nodes).into_iter().zip(0..).collect();
-    let callbacks = Callbacks::of(nodes);
+    let callbacks = LoopNode::callbacks(nodes);
     let slots: Vec<_> = parameters.values().map(|slot| format!("p{slot}")).collect();
     let call = |suffix: &str, functions: Vec<&str>| {
         let slots = slots.iter().map(String::as_str);
         let arguments: Vec<_> = functions.into_iter().chain(slots).collect();
         format!("{name}_{suffix}({})", arguments.join(", "))
     };
-    let run_with = |suffix| call(suffix, std::iter::once("ctx").chain(callbacks.names()).collect());
+    let run_with = |suffix| call(suffix, std::iter::once("ctx").chain(names(callbacks)).collect());
 
     let mut functions = String::new();
     let mut run = format!(
         "int {name}(void *ctx, int (*lookup)(void *, const char *, int64_t *),\n    {}) {{\n",
-        callbacks.declared()
+        declared(callbacks)
     );
     if parameters.is_empty() {
         run.push_str("    (void)lookup;\n");
@@ -546,7 +518,7 @@ pub fn emit(nodes: &[LoopNode], options: &Options<'_>) -> Result<String> {
         let (checked, can_fail) = print(Role::Checked, nodes)?;
         functions.push_str(&checked);
         if can_fail {
-            let quiet = std::iter::once("ctx").chain(callbacks.names().map(|_| "NULL"));
+            let quiet = std::iter::once("ctx").chain(names(callbacks).map(|_| "NULL"));
             writeln!(run, "    if ({}) return 2;", call("checked", quiet.collect())).unwrap();
         }
         writeln!(run, "    return {};", run_with("checked")).unwrap();

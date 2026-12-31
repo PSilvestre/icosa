@@ -28,17 +28,17 @@ enum Verdict {
 }
 
 impl Context {
-    /// `node`, if one of the conjunctions `any` holds. Each one reads its own floors. Nothing if
-    /// all of them are impossible here, and `node` alone if they need no test.
+    /// `nodes`, if one of the conjunctions `any` holds. Each one reads its own floors. Nothing if
+    /// all of them are impossible here, and `nodes` alone if they need no test.
     pub(super) fn guarded(
         &self,
         any: impl IntoIterator<Item = (Vec<Floor>, Formula)>,
-        node: LoopNode,
+        nodes: Vec<LoopNode>,
     ) -> Result<Vec<LoopNode>> {
         Ok(match self.verdict(any)? {
             Verdict::Never => vec![],
-            Verdict::Always => vec![node],
-            Verdict::Open(slots, any) => vec![slots.bind(LoopNode::If { any, body: vec![node] })],
+            Verdict::Always => nodes,
+            Verdict::Open(slots, any) => vec![slots.bind(LoopNode::If { any, body: nodes })],
         })
     }
 

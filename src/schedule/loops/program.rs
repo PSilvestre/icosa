@@ -102,6 +102,17 @@ pub struct Indices {
     pub cases: Vec<(Vec<Condition>, Vec<Affine>)>,
 }
 
+/// What a printed program tells its caller. A program always has the callback for calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Callbacks {
+    /// Some statement runs outside the kernels.
+    pub calls: bool,
+    /// Kernels run, and have a callback of their own.
+    pub launches: bool,
+    /// Each callback also gets the index values.
+    pub values: bool,
+}
+
 fn atom(condition: &Condition) -> Atom {
     Atom(condition.form.clone(), condition.test.clone())
 }
@@ -210,6 +221,21 @@ impl LoopNode {
         })
     }
 
+    /// The callbacks that a printed form of `nodes` needs.
+    pub fn callbacks(nodes: &[Self]) -> Callbacks {
+        let mut callbacks = Callbacks::default();
+        for node in Self::walk(nodes) {
+            let (used, indices) = match node {
+                Self::Call { indices, .. } => (&mut callbacks.calls, indices),
+                Self::Launch { indices, .. } => (&mut callbacks.launches, indices),
+                _ => continue,
+            };
+            *used = true;
+            callbacks.values |= !indices.is_empty();
+        }
+        callbacks
+    }
+
     /// The outermost [`Self::Assume`] of a program with nothing inside, and the nodes that it
     /// covers. So a printer can check the facts before any call.
     pub fn context(nodes: &[Self]) -> (Vec<Self>, &[Self]) {
@@ -273,8 +299,8 @@ impl Schedule {
         let parts = self.parts(&fixed)?;
         let context = Context::given(&facts);
         let domain = self.problem().domain();
-        let plan =
-            Plan::new(shape, domain, &fixed, &facts, |set, is_cut| self.region(set, is_cut))?;
+        let known = (&fixed, &facts);
+        let plan = Plan::new(shape, domain, known, |set| self.cut(set), |set| self.region(set))?;
         let nodes = generate::lower(&parts, plan, &context)?;
         Context::default().assuming(&facts, finish::shorter(nodes, &context)?)
     }

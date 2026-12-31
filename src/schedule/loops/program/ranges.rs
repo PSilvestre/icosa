@@ -33,11 +33,11 @@ impl Context {
                 kept = self.insert(kept, member)?;
             }
         }
-        self.joined(kept.into_iter().map(|member| member.range).collect())
+        self.always(kept.into_iter().map(|member| member.range).collect())
     }
 
     /// `ranges`, where those that differ only in their guards are one if some guard always holds.
-    fn joined(&self, ranges: Vec<LoopRange>) -> Result<Vec<LoopRange>> {
+    fn always(&self, ranges: Vec<LoopRange>) -> Result<Vec<LoopRange>> {
         if ranges.len() < 2 || ranges.iter().all(|range| range.guard.is_empty()) {
             return Ok(ranges);
         }

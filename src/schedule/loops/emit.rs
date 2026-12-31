@@ -1,5 +1,5 @@
 //! Prints a loop program as one Rust function.
-use super::program::{Indices, LoopIndex, LoopNode, LoopRange, grouped, outer};
+use super::program::{Callbacks, Indices, LoopIndex, LoopNode, LoopRange, grouped, outer};
 use super::shape::Shape;
 use crate::algebra::{Condition, Floor};
 use crate::schedule::Schedule;
@@ -10,34 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::iter;
 
-/// The callbacks of a program.
-#[derive(Clone, Copy)]
-struct Callbacks {
-    /// Some statement runs outside the kernels.
-    calls: bool,
-    /// Each call gives a second array, with the index values.
-    values: bool,
-    /// Kernels have a callback of their own.
-    launches: bool,
-}
-
 impl Callbacks {
-    fn of(nodes: &[LoopNode]) -> Self {
-        let call = |node: &LoopNode| matches!(node, LoopNode::Call { .. });
-        let launch = |node: &LoopNode| matches!(node, LoopNode::Launch { .. });
-        let valued = |node: &LoopNode| match node {
-            LoopNode::Call { indices, .. } | LoopNode::Launch { indices, .. } => {
-                !indices.is_empty()
-            }
-            _ => false,
-        };
-        Self {
-            calls: LoopNode::walk(nodes).any(call),
-            values: LoopNode::walk(nodes).any(valued),
-            launches: LoopNode::walk(nodes).any(launch),
-        }
-    }
-
     /// The name of each callback and the types of its arguments.
     fn all(self) -> impl Iterator<Item = (&'static str, String)> {
         let values = if self.values { ", &[i128]" } else { "" };
@@ -503,21 +476,36 @@ impl Emitter<'_> {
     }
 }
 
-/// The scan of `nodes` as the function `name` inside `run`, and whether it can fail.
+/// What a function inside `run` does.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    /// Check the facts about the parameters.
+    Context,
+    /// Run the scan with `i64` arithmetic.
+    Narrow,
+    /// Run the scan with checked `i128` arithmetic.
+    Wide,
+}
+
+/// The function of one role over `nodes`, and whether it can fail.
 fn function(
-    name: &str,
+    role: Role,
     nodes: &[LoopNode],
     params: &BTreeMap<Name, usize>,
-    wide: bool,
     callbacks: Callbacks,
 ) -> Result<(String, bool)> {
+    let (name, wide) = match role {
+        Role::Context => ("context", true),
+        Role::Narrow => ("narrow", false),
+        Role::Wide => ("wide", true),
+    };
     let (helpers, operations, body) = (BTreeSet::new(), BTreeSet::new(), String::new());
     let mut emitter = Emitter { params, wide, helpers, operations, callbacks, depth: 2, body };
     emitter.render(nodes)?;
     let integer = emitter.integer();
     let mut text = format!("    fn {name}(");
     text.extend(params.values().map(|slot| format!("p{slot}: {integer}, ")));
-    if name != "context" {
+    if role != Role::Context {
         let arguments = callbacks.all().map(|(name, types)| {
             let unused = name == "emit" && !callbacks.calls;
             format!("{}: &mut impl FnMut({types})", if unused { "_" } else { name })
@@ -554,7 +542,7 @@ fn function(
 /// So `run` returns an error for a missing parameter, an overflow or parameters outside the
 /// context before the first call.
 pub fn rust(nodes: &[LoopNode]) -> Result<String> {
-    let callbacks = Callbacks::of(nodes);
+    let callbacks = LoopNode::callbacks(nodes);
     let mut text = String::from("pub fn run(\n");
     text.push_str("    params: &std::collections::BTreeMap<String, i128>,\n");
     for (name, types) in callbacks.all() {
@@ -567,18 +555,18 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
     }
     let params: BTreeMap<Name, usize> = LoopNode::parameters(nodes).into_iter().zip(0..).collect();
     let (context, nodes) = LoopNode::context(nodes);
-    let print = |name, nodes, wide| function(name, nodes, &params, wide, callbacks);
+    let print = |role, nodes| function(role, nodes, &params, callbacks);
     if !context.is_empty() {
-        text.push_str(&print("context", &context, true)?.0);
+        text.push_str(&print(Role::Context, &context)?.0);
     }
     let limit = LoopNode::parameter_limit(nodes);
     if limit.is_some() {
-        text.push_str(&print("narrow", nodes, false)?.0);
+        text.push_str(&print(Role::Narrow, nodes)?.0);
     }
     let checked = limit.is_none() || !params.is_empty();
     let mut fallible = false;
     if checked {
-        let (wide, can_fail) = print("wide", nodes, true)?;
+        let (wide, can_fail) = print(Role::Wide, nodes)?;
         text.push_str(&wide);
         fallible = can_fail;
     }

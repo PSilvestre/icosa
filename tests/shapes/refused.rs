@@ -37,6 +37,9 @@ fn requests_that_select_nothing_are_errors() -> Result<()> {
     )?;
     let within = Loops::at(0).within("{[i]:i<4}".parse()?);
     refuses(&line, "", &shape().form(within, Form::Flat), &["none", "level 0", "Cut the"])?;
+    let even: Set = "{[i]:i%2=0}".parse()?;
+    let even = shape().cut(even.clone()).form(Loops::at(0).within(even), Form::Flat);
+    refuses(&line, "", &even, &["none", "intervals of a level, not remainders"])?;
     let order = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[3,i]}")?;
     let unroll = Form::Unroll { by: 2, aligned: false };
     refuses(&order, "", &shape().form(Loops::at(0), unroll), &["nothing to copy"])?;

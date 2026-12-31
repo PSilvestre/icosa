@@ -110,10 +110,9 @@ fn generated_loops_merge_overlaps_and_guard_holes() -> Result<()> {
         .parse()?;
     let schedule = shared(&p)?;
     assert!(p.channel(icosa::schedule::Kind::Before).is_subset(&schedule.order(None)?)?);
-    let known = Values::new();
-    let whole = schedule.lower(&Set::from(&known), &whole())?;
+    let whole = schedule.lower(&Set::universe(), &whole())?;
     assert_eq!(whole.len(), 1);
-    let ordered = schedule.lower(&Set::from(&known), &Shape::default())?;
+    let ordered = schedule.lower(&Set::universe(), &Shape::default())?;
     // Ticks -3 and -2 test the hole. Tick -1 has the same body as the entire tail.
     assert_eq!(ordered.len(), 2);
     assert_unconditional(&ordered[1..]);
@@ -356,8 +355,7 @@ fn merged_residue_classes_keep_one_copy_of_each_event() -> Result<()> {
     let p: Problem =
         "domain=[N]->{A[i]:-14<=i<N and i%3=0;A[i]:-11<=i<N and i%2=0;B[i]:0<=i<N}".parse()?;
     let schedule = shared(&p)?;
-    let known = Values::new();
-    let whole = schedule.lower(&Set::from(&known), &whole())?;
+    let whole = schedule.lower(&Set::universe(), &whole())?;
     assert_eq!(whole.len(), 1);
     compare(&schedule, "mixed")
 }
@@ -525,15 +523,14 @@ fn a_scan_drops_contained_ranges_and_each_region_drops_settled_tests() -> Result
     let p: Problem = "domain=[N]->{A[i]:0<=i<N; B[i]:0<=i<N-1; C[i]:1<=i<N; D[i]:0<=i<N and i%3=1; E[i]:0<=i<N; F[i]:-4<=i<N and i%2=0}".parse()?;
     let order = ["A", "B", "C", "D", "E", "F"].map(|name| (name, 0));
     let schedule = p.check_clock(clock(&[1], order))?;
-    let known = Values::new();
-    let whole = schedule.lower(&Set::from(&known), &whole())?;
+    let whole = schedule.lower(&Set::universe(), &whole())?;
     let [LoopNode::Scan { ranges, .. }] = whole.as_slice() else {
         panic!("expected one outer scan")
     };
     assert_eq!(ranges.len(), 2);
 
     // At tick 0 the guard of D is false and the guard of F is true.
-    let ordered = schedule.lower(&Set::from(&known), &Shape::default())?;
+    let ordered = schedule.lower(&Set::universe(), &Shape::default())?;
     let regions: Vec<_> = ordered.iter().map(|node| calls(std::slice::from_ref(node))).collect();
     let expected = [
         vec![("F", 0)],

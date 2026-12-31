@@ -1,6 +1,6 @@
 //! Loops of regions.
-use super::{Result, check, checked, mapped, plain, text, tile};
-use icosa::schedule::{Form, LoopNode, Loops, Need, Shape};
+use super::{Result, check, checked, mapped, params, plain, text, tile};
+use icosa::schedule::{Form, LoopNode, Loops, Need, Shape, outline};
 use icosa::{Edit, Schedule, Set};
 
 /// The number of calls in the text of the loops with whole tiles of the first `depth` levels.
@@ -160,5 +160,65 @@ fn a_mark_needs_a_value_only_where_it_runs() -> Result<()> {
         let nodes = schedule.lower(&context, &shape)?;
         assert!(text(&nodes).contains("mark pass size=[$N]"), "{}", text(&nodes));
     }
+    Ok(())
+}
+
+#[test]
+fn a_mark_decides_the_tests_inside() -> Result<()> {
+    let domain = "domain=[N]->{A[i]:0<=i<N;B[i]:0<=i<N}";
+    let schedule = mapped(domain, "{A[i]->[i,0];B[i]->[i+3,1]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(1), Form::Mark("pass".into()))
+        .need(Loops::at(1), Need::Plain);
+    let nodes = check(&schedule, &shape, -1..9, plain)?;
+    let (_, kernels) = outline(nodes, "pass");
+    assert_eq!(kernels.len(), 2);
+    for kernel in kernels {
+        let is_test = |node: &LoopNode| matches!(node, LoopNode::If { .. });
+        assert!(!LoopNode::walk(&kernel.body).any(is_test), "{}", text(&kernel.body));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_whole_tile_has_an_instance() -> Result<()> {
+    let domain = "domain=[N]->{A[i]:1<=i<N and (i+N)%2=1 and i!=2}";
+    let tiles = mapped(domain, "{A[i]->[i]}")?.edit(&[tile(&[4])])?;
+    let whole = tiles.whole(1)?.points(&params(9), 100)?;
+    let whole: Vec<_> = whole.iter().map(|tile| tile.coordinates[0].to_string()).collect();
+    assert_eq!(whole, ["1"]);
+    Ok(())
+}
+
+#[test]
+fn copies_have_index_values_without_their_index() -> Result<()> {
+    let square = mapped("domain=[N]->{S[i,j]:0<=i,j<N}", "{S[i,j]->[i,j]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(0), Form::Unroll { by: 4, aligned: true })
+        .index("slot", "{S[i,j]->[4j+(i mod 4)]}".parse()?);
+    let nodes = checked(&square, &Set::universe(), &shape, -1..9, |point, _| {
+        let x = |k: usize| i64::try_from(&point.coordinates[k]).unwrap();
+        format!("{point} {}", 4 * x(1) + x(0).rem_euclid(4))
+    })?;
+    assert!(text(&nodes).contains("slot=[4 * x1 + 3]"), "{}", text(&nodes));
+    Ok(())
+}
+
+/// Blocks of 16 on a grid of 4 x 4 processors.
+#[test]
+fn a_processor_visits_only_its_own_blocks() -> Result<()> {
+    let own = "0<=i,j<N and floor(i/16) mod 4 = p and floor(j/16) mod 4 = q";
+    let map = "{A[i,j]->[floor(i/16),floor(j/16),i,j]}";
+    let blocks = mapped(&format!("domain=[N,p,q]->{{A[i,j]:{own}}}"), map)?;
+    let full = blocks.whole(2)?;
+    let point = |level| Loops::at(level).within(full.clone());
+    let shape = Shape::default().cut(full.clone()).need(point(2), Need::Fixed);
+    let shape = shape.need(point(3), Need::Fixed).need(point(2), Need::Plain);
+    let nodes = blocks.lower(&"[p,q]->{:0<=p,q<4}".parse()?, &shape)?;
+    let strides = LoopNode::walk(&nodes).filter_map(|node| match node {
+        LoopNode::Scan { level: 0 | 1, ranges, .. } => Some(ranges[0].step.to_string()),
+        _ => None,
+    });
+    assert!(strides.into_iter().all(|step| step == "4"), "{}", text(&nodes));
     Ok(())
 }

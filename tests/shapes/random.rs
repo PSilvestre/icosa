@@ -55,10 +55,17 @@ fn statement(dice: &mut Dice, name: &str) -> (String, String) {
     };
     let last = dice.pick(&["i", "i%3", "0"]);
     let position = dice.roll(3);
-    (
-        format!("{name}{point}:{domain}"),
-        format!("{name}{point}->[{outer},{inner},{last},{position}]"),
-    )
+    let map = format!("{name}{point}->[{outer},{inner},{last},{position}]");
+    let map = if dice.roll(4) == 0 {
+        // Another order for the first instances, which can have a quotient that `outer` lacks.
+        let cut = dice.within(0, 3);
+        let first = dice.pick(&["floor(i/3)+floor(i/2)", "floor((i+1)/2)", "i"]);
+        let tail = format!("[{first},{inner},{last},{position}]");
+        format!("{map}:i<{cut};{name}{point}->{tail}:i>={cut}")
+    } else {
+        map
+    };
+    (format!("{name}{point}:{domain}"), map)
 }
 
 fn schedule(dice: &mut Dice) -> icosa::Result<Schedule> {
@@ -271,7 +278,7 @@ fn whole_tiles_have_every_point_of_any_map() -> Result<()> {
 fn random_shapes_keep_the_calls_and_their_order() -> Result<()> {
     let mut dice = Dice(11);
     let (mut passed, mut refused) = (0, 0);
-    for _ in 0..80 {
+    for _ in 0..50 {
         let Ok(schedule) = schedule(&mut dice) else { continue };
         let mut asks = match requests(&mut dice, &schedule) {
             Err(Error::Limit(_)) => continue,

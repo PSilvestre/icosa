@@ -18,8 +18,8 @@ pub use goals::SoftGoal;
 use goals::order;
 pub(crate) mod loops;
 pub use loops::{
-    Anchor, Band, Clock, Entry, Fork, Form, Indices, Kernel, Level, LoopIndex, LoopNode, LoopRange,
-    Loops, Mark, Need, Notes, Rewrite, Shape, Times, outline, rust,
+    Anchor, Band, Callbacks, Clock, Entry, Fork, Form, Indices, Kernel, Level, LoopIndex, LoopNode,
+    LoopRange, Loops, Mark, Need, Notes, Rewrite, Shape, Times, outline, rust,
 };
 pub(crate) use loops::{Edit, Schedule};
 mod pluto;

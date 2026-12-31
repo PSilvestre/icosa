@@ -1,4 +1,13 @@
 //! What the enclosing nodes already prove.
+//!
+//! | Question about tests | Answer |
+//! |---|---|
+//! | `allows` | Can they hold here? |
+//! | `example`, `counterexample` | Where do they hold, or fail? |
+//! | `proves` | Do they follow from the facts and other tests? A cheap yes, or no. |
+//! | `open` | Which of them must the program still test? |
+//!
+//! `given_also`, `supposing`, `bound`, `within` and `enter` give the context further inside.
 use super::{LoopNode, LoopRange, either, union};
 use crate::algebra::Floor;
 use crate::name::{Assignment, Var};
@@ -71,12 +80,17 @@ impl Context {
         match node {
             LoopNode::Let { index, value, .. } => self.bound(index.var(), value),
             LoopNode::Scan { index, ranges, .. } => self.within(index.var(), ranges, None),
-            // Two disjunctions would multiply.
-            LoopNode::If { any, .. } if any.len() == 1 || !self.has_cases() => {
-                self.given_also(&either(any))
-            }
+            LoopNode::If { any, .. } => self.supposing(&either(any)),
             _ => Ok(self.clone()),
         }
+    }
+
+    /// The context where `tests` hold, as far as it stays small: two disjunctions would multiply.
+    pub(super) fn supposing(&self, tests: &Formula) -> Result<Self> {
+        if tests.clauses().len() > 1 && self.has_cases() {
+            return Ok(self.clone());
+        }
+        self.given_also(tests)
     }
 
     /// The tests that all hold.
@@ -221,7 +235,8 @@ impl Context {
         reduced(tests, &self.values)
     }
 
-    /// Whether the tests of `row` hold wherever `tests` do. Both are reduced.
+    /// Whether the facts and `tests` prove the tests of `row`. Both are reduced. `false` can also
+    /// mean that the cases would decide.
     pub(super) fn proves(&self, tests: &Formula, row: &Clause) -> Result<bool> {
         let facts = self.facts.near(tests.clauses().iter().flatten().chain(row)).and(tests)?;
         Ok(facts.prune(row, &BTreeMap::new())?.is_some_and(|open| open.is_empty()))

@@ -82,15 +82,15 @@ fn merged(x: Var, ranges: &[LoopRange], context: &Context) -> Result<LoopRange> 
 
 /// A loop over blocks of iterations.
 pub(super) struct Blocks {
-    pub(super) names: Names,
     /// The values of the index.
-    pub(super) range: LoopRange,
-    /// The values of the index that lie in blocks.
-    pub(super) cut: Cut,
+    range: LoopRange,
+    /// The bounds of the values that lie in blocks.
+    cut: Cut,
     /// The number of a block, and its values.
-    pub(super) number: (Var, LoopRange),
+    number: Var,
+    numbers: LoopRange,
     /// The value of the index in the first copy of a block.
-    pub(super) first: Affine,
+    first: Affine,
 }
 
 impl Blocks {
@@ -102,7 +102,7 @@ impl Blocks {
         (by, aligned): (u32, bool),
         context: &Context,
         fresh: &mut Fresh,
-    ) -> Result<Self> {
+    ) -> Result<(Names, Self)> {
         let range = merged(x, ranges, context)?;
         let mut names = Names::default();
         let stride = &range.step * Int::from(by);
@@ -142,18 +142,42 @@ impl Blocks {
         };
         let number = fresh.next();
         let first = value(Affine::variable(number));
-        Ok(Self { names, range, cut, number: (number, numbers), first })
+        Ok((names, Self { range, cut, number, numbers, first }))
+    }
+
+    /// The index of the loop over blocks, and its values.
+    pub(super) fn numbers(&self) -> (Var, &[LoopRange]) {
+        (self.number, std::slice::from_ref(&self.numbers))
+    }
+
+    /// Where the values that lie in blocks start and stop.
+    pub(super) fn cut(&self) -> &Cut {
+        &self.cut
+    }
+
+    /// The values of the index, also those outside the blocks.
+    pub(super) fn values(&self) -> &[LoopRange] {
+        std::slice::from_ref(&self.range)
+    }
+
+    /// The value of the index in copy `c` of a block.
+    pub(super) fn value(&self, c: u32) -> Affine {
+        self.first.clone() + Affine::constant(&self.range.step * Int::from(c))
+    }
+
+    /// The values of the index that lie in blocks.
+    pub(super) fn inside(&self) -> LoopRange {
+        let Cut { lower, upper, .. } = self.cut.clone();
+        LoopRange { lower, upper, ..self.range.clone() }
     }
 }
 
 /// One copy for each value of an index that can have a constant number of values.
 pub(super) struct Flat {
-    pub(super) names: Names,
-    /// The values of the index.
-    pub(super) range: LoopRange,
+    step: Int,
     /// The value of the index in the first copy. It need not be one of the loop.
-    pub(super) first: Affine,
-    pub(super) count: usize,
+    first: Affine,
+    count: usize,
 }
 
 impl Flat {
@@ -163,7 +187,7 @@ impl Flat {
         ranges: &[LoopRange],
         context: &Context,
         fresh: &mut Fresh,
-    ) -> Result<Self> {
+    ) -> Result<(Names, Self)> {
         let range = merged(x, ranges, context)?;
         let tests = range.tests(&Affine::variable(x));
         let mut best: Option<(Int, Affine, Names)> = None;
@@ -182,6 +206,12 @@ impl Flat {
             return Err(invalid(format!("no constant bounds the iterations to copy of `{head}`")));
         };
         let count = (last.div_floor(&range.step) + 1).to_usize().unwrap_or(usize::MAX);
-        Ok(Self { names, range, first, count })
+        Ok((names, Self { step: range.step, first, count }))
+    }
+
+    /// The value of the index in each copy.
+    pub(super) fn values(&self) -> impl ExactSizeIterator<Item = Affine> {
+        let value = |c| self.first.clone() + Affine::constant(&self.step * Int::from(c));
+        (0..self.count).map(value)
     }
 }

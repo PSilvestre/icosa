@@ -104,7 +104,8 @@ whose first level is a sum of tile indices. A level without a constant
 extent for a fixed tile does not count. A stride that all instances share, such as
 `(i + j) % 2 = 0`, is not a bound.
 
-A loop that the region does not reach stays whole.
+A cut is at the bounds of the region. A remainder, as in `{ [t0] : t0 % 2 = 0 }`, does not cut
+a loop. A loop that the region does not reach stays whole.
 
 ### Choose a form
 
@@ -173,7 +174,7 @@ names parameters and indices where it fails.
 
 | Need | Meaning |
 |---|---|
-| `Fixed` | Every run has the same number of iterations. `Scan::count` holds it. |
+| `Fixed` | Every run has the same number of iterations. `Scan::count` holds it. A loop over a union of ranges fails. |
 | `Plain` | Nothing inside depends on a test: no `If`, no guard, no union of ranges and no loop that is either empty or runs once. |
 
 ## Give calls a value
@@ -286,7 +287,8 @@ whose tests all hold gives the values, and the last one has no test.
 
 `Scan::level` is the level of the schedule that a loop runs over.
 `schedule.mark_parallel(&mut nodes)?` sets `parallel` on each scan whose level
-carries no required pair. A node prints as pseudocode.
+carries no required pair. In Python, ask `schedule.is_parallel(node.level)`. A node prints as
+pseudocode.
 
 `LoopIndex::terms(&form)` reads the variables of a form. A `Coordinate` belongs
 to the statement, an `Outer` index is a level of the schedule or the number of a block,

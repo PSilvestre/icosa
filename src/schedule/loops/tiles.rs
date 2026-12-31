@@ -75,14 +75,17 @@ impl Schedule {
     }
 
     /// The values that a region of [`Shape`](super::Shape) selects.
-    pub(super) fn region(&self, region: &Set, is_cut: bool) -> Result<Points> {
+    pub(super) fn region(&self, region: &Set) -> Result<Points> {
+        let (depth, inside) = self.serial().resolved(region)?;
+        let inside = points(&inside).rename(|x| Side::Input.index(x).map_or(x, level));
+        Ok(Points { depth, inside, related: None })
+    }
+
+    /// The same for a region that cuts the scans.
+    pub(super) fn cut(&self, region: &Set) -> Result<Points> {
         let serial = self.serial();
-        let (depth, inside) = serial.resolved(region)?;
+        let Points { depth, inside, .. } = serial.region(region)?;
         let level_of = |x| Side::Input.index(x).map_or(x, level);
-        let inside = points(&inside).rename(level_of);
-        if !is_cut {
-            return Ok(Points { depth, inside, related: None });
-        }
         let mut hulls: Vec<Formula> = Vec::new();
         for Fragment { entry, .. } in serial.fragments()? {
             let values = entry.values(entry.guard(), depth)?;

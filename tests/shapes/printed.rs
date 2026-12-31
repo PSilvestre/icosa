@@ -388,6 +388,22 @@ if 4 * t0 >= $N - 3 and $N >= 1:
 }
 
 #[test]
+fn a_block_of_one_processor_has_a_stride() -> Result<()> {
+    let schedule =
+        mapped("domain=[N]->{A[i]:0<=i<N and floor(i/16) mod 8 = 3}", "{A[i]->[floor(i/16),i]}")?;
+    let shape = Shape::default();
+    prints(
+        &schedule,
+        &shape,
+        -1..200,
+        "\
+for t0 in [3, floor(($N - 1) / 16)] where t0 ≡ 3 (mod 8):
+    for x0 in [16 * t0, min(16 * t0 + 15, $N - 1)]:
+        emit A[x0]",
+    )
+}
+
+#[test]
 fn marks_of_siblings_stay_apart() -> Result<()> {
     let schedule = mapped("domain=[N]->{A[i]:0<=i<N;B[i]:0<=i<N}", "{A[i]->[0,i];B[i]->[1,i]}")?;
     for level in [0, 1] {
