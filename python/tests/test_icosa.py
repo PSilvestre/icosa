@@ -9,8 +9,10 @@ from icosa import (
     Deadline,
     Exhausted,
     Expr,
+    Form,
     Goals,
     Limit,
+    Loops,
     MemoryBudget,
     Piecewise,
     Problem,
@@ -20,6 +22,7 @@ from icosa import (
     Rule,
     Schedule,
     Set,
+    Shape,
     Solver,
     Space,
     Stalled,
@@ -292,7 +295,7 @@ class Api(unittest.TestCase):
             bands.clear()
             self.assertTrue(result.bands())
             for n in (3, 5):
-                lowered = Request(context=ctx).run(lambda: result.rust(known={"N": n}))
+                lowered = Request(context=ctx).run(lambda: result.rust(context={"N": n}))
                 self.assertIn("pub fn run", lowered)
                 plan = result.instantiate({"N": n})
                 self.assertEqual(sum(map(len, plan.steps)), 2 * n)
@@ -307,8 +310,8 @@ class Api(unittest.TestCase):
         del p
         self.assertEqual([band.levels for band in result.bands()], [range(1)])
         self.assertEqual(result.map(), times)
-        with self.assertRaises(ValueError):
-            result.rust(split="invalid")
+        with self.assertRaises(TypeError):
+            result.rust(shape="invalid")
         with self.assertRaises(Limit):
             Request(limit=0).run(result.rust)
         self.assertEqual(result.rust(), source)
@@ -610,13 +613,14 @@ class Api(unittest.TestCase):
     def test_lowering(self):
         p = Problem.parse("domain=[N]->{A[i]:0<=i<N;B[i]:0<=i<N;C[i]:10<=i<15}")
         result = p.solve("shared")
+        whole = Shape().form(Loops.all(), Form.whole())
         for lower in (result.rust, result.loops):
-            ordered = lower(known={"N": 5}, split="ordered")
-            self.assertEqual(lower(known={"N": 5}), ordered)
-            self.assertNotEqual(lower(known={"N": 5}, split="whole"), ordered)
+            cut = lower(context={"N": 5})
+            self.assertEqual(lower(context=Set("[N]->{:N=5}")), cut)
+            self.assertNotEqual(lower(context={"N": 5}, shape=whole), cut)
             with self.assertRaises(ValueError):
-                lower(split="invalid")
-        self.assertIn("pub fn run", result.rust(split="whole"))
+                lower(context=Set("{[i]}"))
+        self.assertIn("pub fn run", result.rust(shape=whole))
 
     def test_request(self):
         p = Problem.parse("domain={A[i]}\nedge={A[i]->A[i+1]}")

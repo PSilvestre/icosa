@@ -1,5 +1,6 @@
 //! Inspect, edit, lower or save a checked schedule without another search.
 pub(crate) mod rewrite;
+use super::shape::{Facts, Shape, lowered};
 use super::{Buffers, Problem, loops, memory_model};
 use crate::{
     Point, Relation, Set, Values,
@@ -8,11 +9,9 @@ use crate::{
     errors::memory_error,
     figure, notebook, point,
     request::{detached, searching},
-    values,
 };
 use engine as rs;
 use pyo3::{
-    exceptions::PyValueError,
     prelude::*,
     types::{PyDict, PyRange, PyType},
 };
@@ -64,14 +63,6 @@ impl Band {
     }
 }
 
-fn split(input: &Bound<'_, PyAny>) -> PyResult<rs::schedule::Split> {
-    match input.extract::<String>()?.as_str() {
-        "ordered" => Ok(rs::schedule::Split::Ordered),
-        "whole" => Ok(rs::schedule::Split::Whole),
-        _ => Err(PyValueError::new_err("split must be \"ordered\" or \"whole\"")),
-    }
-}
-
 /// A checked order of all instances of one problem.
 #[pyclass(frozen, module = "icosa")]
 pub(crate) struct Schedule(pub(crate) rs::Schedule);
@@ -105,7 +96,9 @@ impl Schedule {
 
     fn _repr_html_(&self, py: Python<'_>) -> String {
         let nodes = py.detach(|| {
-            notebook::attempt(|| self.0.lower(&rs::Values::new(), rs::schedule::Split::Ordered))
+            notebook::attempt(|| {
+                self.0.lower(&rs::Set::universe(), &rs::schedule::Shape::default())
+            })
         });
         let body = nodes.map_or_else(
             || "Loop preview unavailable. Call loops() for details.".to_owned(),
@@ -221,44 +214,46 @@ impl Schedule {
         searching(py, || self.0.instantiate(&fixed, limit)).map(CheckedPlan)
     }
 
+    /// The tiles from which the bounds of the domain remove no point, as values of the first
+    /// `depth` levels.
+    fn whole(&self, py: Python<'_>, depth: usize) -> PyResult<Set> {
+        searching(py, || self.0.whole(depth)).map(Set)
+    }
+
     /// Render the checked loops as pseudocode with inclusive bounds.
     /// t indexes time, x indexes a statement, q denotes a floor and $ marks a parameter.
-    /// split="ordered" cuts the outer loop where the active statements change. split="whole"
-    /// keeps one loop per level.
-    #[pyo3(signature=(*, known=None, split=rs::schedule::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
+    /// `context` holds facts about the parameters and `shape` requests about the loops.
+    #[pyo3(signature=(*, context=None, shape=None))]
     fn loops(
         &self,
         py: Python<'_>,
-        known: Option<Values>,
-        #[pyo3(from_py_with = split)] split: rs::schedule::Split,
+        context: Option<Facts>,
+        shape: Option<&Shape>,
     ) -> PyResult<String> {
-        let known = values(known);
-        searching(py, || self.0.lower(&known, split)).map(|nodes| loops::describe(&nodes))
+        lowered(py, &self.0, context, shape).map(|nodes| loops::describe(&nodes))
     }
 
-    /// The same loops as `loops` in immutable instructions.
-    #[pyo3(signature=(*, known=None, split=rs::schedule::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
+    /// The same loops as `loops` in immutable nodes.
+    #[pyo3(signature=(*, context=None, shape=None))]
     fn loop_tree(
         &self,
         py: Python<'_>,
-        known: Option<Values>,
-        #[pyo3(from_py_with = split)] split: rs::schedule::Split,
+        context: Option<Facts>,
+        shape: Option<&Shape>,
     ) -> PyResult<crate::inspection::Tuple> {
-        let known = values(known);
-        let nodes = searching(py, || self.0.lower(&known, split))?;
-        loops::tree(py, &nodes)
+        loops::tree(py, &lowered(py, &self.0, context, shape)?)
     }
 
     /// Generate Rust source from the same loops.
-    #[pyo3(signature=(*, known=None, split=rs::schedule::Split::Ordered), text_signature="($self, *, known=None, split='ordered')")]
+    #[pyo3(signature=(*, context=None, shape=None))]
     fn rust(
         &self,
         py: Python<'_>,
-        known: Option<Values>,
-        #[pyo3(from_py_with = split)] split: rs::schedule::Split,
+        context: Option<Facts>,
+        shape: Option<&Shape>,
     ) -> PyResult<String> {
-        let known = values(known);
-        searching(py, || rs::schedule::rust(&self.0.lower(&known, split)?))
+        let nodes = lowered(py, &self.0, context, shape)?;
+        detached(py, || rs::schedule::rust(&nodes))
     }
 
     /// The problem, every level and the notes as JSON text.
@@ -316,11 +311,11 @@ impl Edit {
         let statements = statements.iter().map(|name| rs::Name::text(name)).collect();
         Self(rs::Edit::Strip { statements, level, size })
     }
-    /// Name the node at a path.
+    /// Name the node at a path. A mark on a level moves with that level.
     #[staticmethod]
-    #[pyo3(signature=(name, *, path=None))]
-    fn mark(name: String, path: Option<Vec<usize>>) -> Self {
-        Self(rs::Edit::Mark { path: path.unwrap_or_default(), name })
+    #[pyo3(signature=(name, *, level=None, path=None))]
+    fn mark(name: String, level: Option<usize>, path: Option<Vec<usize>>) -> Self {
+        Self(rs::Edit::Mark { path: path.unwrap_or_default(), level, name })
     }
 }
 

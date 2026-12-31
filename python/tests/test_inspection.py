@@ -1,7 +1,7 @@
 import unittest
 from fractions import Fraction
 
-from icosa import Limit, Problem, Relation, Request, Schedule, Set
+from icosa import Form, Limit, Loops, Problem, Relation, Request, Schedule, Set, Shape
 
 
 def linear(form, values):
@@ -142,14 +142,13 @@ class InspectionTests(unittest.TestCase):
             " A[i,j]->[i,j]:0<=i<N and -2<=j<=i+2 and j%2=0}"
         )
         schedule = Schedule.from_map(Problem(clock.domain(), []), clock)
-        with self.assertRaises(ValueError):
-            schedule.loop_tree(split="invalid")
-        for split in ("whole", "ordered"):
-            tree = schedule.loop_tree(split=split)
+        whole = Shape().form(Loops.all(), Form.whole())
+        for shape in (whole, None):
+            tree = schedule.loop_tree(shape=shape)
             with self.assertRaises(AttributeError):
                 tree[0].kind = "call"
             for n in (-6, 0, 5):
                 expected = [p for step in schedule.instantiate({"N": n}).steps for p in step]
                 self.assertEqual(list(execute(tree, {"$N": n})), expected)
-                bound = schedule.loop_tree(known={"N": n}, split=split)
+                bound = schedule.loop_tree(context={"N": n}, shape=shape)
                 self.assertEqual(list(execute(bound, {})), expected)

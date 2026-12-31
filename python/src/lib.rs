@@ -873,7 +873,8 @@ mod icosa {
         plot::plot,
         quasi::{QuasiFold, QuasiPolynomial},
         request::{Context, Request},
-        scheduling::loops::LoopNode,
+        scheduling::loops::{Kernel, LoopNode, outline, rust},
+        scheduling::shape::{Form, Loops, Shape},
         scheduling::{
             Problem, Rule,
             access::{Accesses, Dependences},

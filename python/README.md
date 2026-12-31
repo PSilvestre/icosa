@@ -886,20 +886,38 @@ from icosa import Problem
 
 problem = Problem.parse("domain=[N]->{A[i]:0<=i<N}\nnext={A[i]->A[i+1]}")
 result = problem.solve()
-source = result.rust(known={"N": 32})
-whole = result.rust(known={"N": 32}, split="whole")
-assert "pub fn run" in source and "pub fn run" in whole
+source = result.rust(context={"N": 32})
+assert "pub fn run" in source
 assert result.loops()
 ```
 
-Both calls lower the same checked schedule without a search. Parameters
-missing from `known` remain symbolic. `split="ordered"` cuts the outer loop
-where the set of active statements changes. `split="whole"` keeps one loop
-per level and tests the statements inside.
+Both calls lower the same checked schedule without a search. `context` fixes
+parameters or states facts about them, such as `Set("[N] -> { : N mod 4 = 0 }")`.
 
 `loops` shows the same program as pseudocode with inclusive bounds. It
 writes `t` for time, `x` for statement coordinates, `q` for floors and `$`
 for parameters.
+
+A `Shape` controls the form of the loops. It never changes the order.
+
+```python
+import icosa
+from icosa import Edit, Form, Loops, Problem, Shape
+
+problem = Problem.parse("domain=[N]->{A[i]:0<=i<N}\nnext={A[i]->A[i+1]}")
+tiled = problem.solve().edit([Edit.tile([32])])
+full = tiled.whole(1)
+inner = Loops.at(1).within(full)
+shape = Shape().cut(full).form(inner, Form.unroll(4)).need(inner, "fixed")
+nodes = tiled.loop_tree(shape=shape)
+assert "for t4 in [0, 7]" in str(nodes[0])
+
+shape = Shape().form(Loops.at(1), Form.mark("tile"))
+host, kernels = icosa.outline(tiled.loop_tree(shape=shape), "tile")
+assert "pub fn run" in icosa.rust(host) and "pub fn run" in icosa.rust(kernels[0].body)
+```
+
+[Generate loops](../docs/loops.md) describes each request.
 
 ### Start with accesses
 

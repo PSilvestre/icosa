@@ -13,6 +13,7 @@ pub(super) mod bound;
 pub(super) mod cycle;
 pub(super) mod loops;
 pub(super) mod result;
+pub(super) mod shape;
 pub(super) mod solver;
 use cycle::CycleAnalysis;
 use engine as rs;

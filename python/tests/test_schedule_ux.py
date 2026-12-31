@@ -38,7 +38,7 @@ class ScheduleInterface(unittest.TestCase):
         with self.assertRaises(TypeError):
             Problem(domain)
 
-    def test_a_map_without_loops_is_still_a_schedule(self):
+    def test_a_level_can_be_a_remainder(self):
         domain = Set("{ A[i] : 0 <= i < 4 }")
         problem = Problem(domain, Relation("{ A[i] -> A[i+2] }"))
         parity = Relation("{ A[i] -> [i%2,i] : 0 <= i < 4 }")
@@ -46,9 +46,7 @@ class ScheduleInterface(unittest.TestCase):
         schedule = Schedule.from_map(problem, parity)
         self.assertEqual(schedule.instantiate().steps[0], [("A", [0]), ("A", [2])])
         self.assertEqual(Schedule.from_json(schedule.to_json()).map(), schedule.map())
-        for lower in (schedule.loops, schedule.rust):
-            with self.assertRaises(NotImplementedError):
-                lower()
+        self.assertIn("for t0", schedule.loops())
 
     def test_inspect_symbolic_loops_and_row_flags(self):
         problem = Problem.parse(
@@ -65,11 +63,9 @@ class ScheduleInterface(unittest.TestCase):
         self.assertIn("$N", symbolic)
         self.assertIn("for ", symbolic)
         self.assertIn("emit A[", symbolic)
-        self.assertNotIn("$N", solved.loops(known={"N": 4}))
+        self.assertNotIn("$N", solved.loops(context={"N": 4}))
         self.assertIn("emit", solved._repr_html_())
         self.assertEqual([band.coincident for band in problem.solve("shared").bands()], [[False]])
-        with self.assertRaises(ValueError):
-            solved.loops(split="invalid")
 
     def test_explain_fills_the_evidence_of_its_request(self):
         problem = Problem.parse("domain={A[i]:0<=i<4}\nnext={A[i]->A[i+1]}")
