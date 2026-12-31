@@ -656,6 +656,7 @@ fn a_level_without_a_floor_form_becomes_a_loop() -> Result<()> {
             "S[i,j]->[floor(i/6)%2,floor(i/6),(i+j)%3,i,j]",
         ),
         ("cyclic-pair", "A[i]:0<=i<N;B[i]:-3<=i<N", "A[i]->[i%4,i,0];B[i]->[(i+1)%4,i,1]"),
+        ("cyclic-late", "A[i]:0<=i<N;B[i]:0<=i<N", "A[i]->[i,i%4,0];B[i]->[i,2,1]"),
         ("cyclic-last", "S[i,j]:0<=i<N and 0<=j<5", "S[i,j]->[(i+j)%5,j-2*floor(i/3),i]"),
     ] {
         let p: Problem = format!("domain=[N]->{{{domain}}}").parse()?;

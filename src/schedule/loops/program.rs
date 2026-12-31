@@ -14,7 +14,7 @@ use crate::{Affine, Error, Int, Name, Result, Values};
 use num_integer::Integer;
 use num_traits::One;
 use simplify::Context;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 pub(super) use text::grouped;
 
 /// Whether the outermost varying scan may become several loops.
@@ -162,11 +162,23 @@ impl Part {
         self.free.iter().copied().find(equal)
     }
 
-    /// Bind `x`. The coordinates determine the quotients, so the last one binds them all.
-    fn bind(&mut self, x: Var) -> Result<()> {
+    /// Whether a coordinate has no binding yet.
+    fn is_open(&self) -> bool {
+        self.free.iter().any(|&x| Side::Input.index(x) < Some(self.arity))
+    }
+
+    /// Bind `x`, the value of level `depth` or a coordinate. The coordinates determine the
+    /// quotients, so after the last one only those that later levels read stay free.
+    fn bind(&mut self, x: Var, depth: usize) -> Result<()> {
         self.free.retain(|&y| y != x);
-        if self.free.iter().all(|&y| Side::Input.index(y) >= Some(self.arity)) {
-            self.guard = std::mem::take(&mut self.guard).project(std::mem::take(&mut self.free))?;
+        if !self.is_open() {
+            let later =
+                self.levels.iter().skip(depth + 1).flat_map(|level| level.value.variables());
+            let later: BTreeSet<_> = later.collect();
+            let (read, unread): (_, Vec<_>) =
+                std::mem::take(&mut self.free).into_iter().partition(|x| later.contains(x));
+            self.free = read;
+            self.guard = std::mem::take(&mut self.guard).project(unread)?;
         }
         Ok(())
     }
@@ -179,7 +191,8 @@ impl Part {
     }
 
     fn call(&self, context: &Context) -> Result<Vec<LoopNode>> {
-        let pieces = self.guard.explicit_pieces(&[], self.arity)?.into_iter();
+        let guard = self.guard.clone().project(self.free.iter().copied())?;
+        let pieces = guard.explicit_pieces(&[], self.arity)?.into_iter();
         let any = pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
         context.guarded(any, LoopNode::Call { name: self.name, arity: self.arity })
     }
@@ -220,7 +233,7 @@ fn groups(parts: &[Part], depth: usize) -> Option<Vec<Vec<Part>>> {
 fn lower(parts: Vec<Part>, depth: usize, context: &Context, split: Split) -> Result<Vec<LoopNode>> {
     let parts = joined(parts, depth);
     if let [part] = parts.as_slice() {
-        if part.free.is_empty() {
+        if !part.is_open() {
             return part.call(context);
         }
         if part.is_fixed(depth) {
@@ -250,12 +263,12 @@ fn scan(
         if coordinate.is_none() {
             part.guard = part.guard.and(&part.levels[depth].constraints(x))?;
         }
-        part.bind(x)?;
+        part.bind(x, depth)?;
         ranges.extend(part.ranges(x)?.into_iter().map(|range| (i, range)));
     }
     let value = point(ranges.iter().map(|(_, range)| range)).cloned();
     if let Some(value) = &value
-        && parts.iter().all(|part| part.free.is_empty())
+        && !parts.iter().any(Part::is_open)
     {
         // The call tests what the last binding leaves open.
         let body = lower(parts, depth + 1, &context.within(x, &[], Some(value))?, split)?;
