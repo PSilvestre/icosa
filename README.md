@@ -46,7 +46,7 @@ release, open the repository at its tag.
 
 ```toml
 [dependencies]
-icosa = { git = "https://github.com/greenlionlabs/icosa", tag = "v0.24.0" }
+icosa = { git = "https://github.com/greenlionlabs/icosa", tag = "v0.25.0" }
 ```
 
 Icosa needs Rust 1.100 or later. Choose an example below, save it as

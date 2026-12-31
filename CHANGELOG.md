@@ -3,7 +3,7 @@
 Icosa is experimental. A 0.x minor release can break the API. Work counts can
 change in any release, so measure tight limits again after an upgrade.
 
-## Unreleased
+## 0.25.0
 
 This release breaks the lowering calls of the Rust and Python interfaces. The order of the
 instances is unchanged.
