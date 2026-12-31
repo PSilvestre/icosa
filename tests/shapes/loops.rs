@@ -215,3 +215,19 @@ fn every_case_of_the_context_removes_a_bound() -> Result<()> {
     assert_eq!(inner, Some(1));
     Ok(())
 }
+
+#[test]
+fn a_need_or_a_mark_leaves_the_loops_as_they_are() -> Result<()> {
+    let line = mapped("domain={S[i]:0<=i<4;S[i]:4<=i<8}", "{S[i]->[i]}")?;
+    let every = || Loops::at(0);
+    let lower = |shape: &Shape| line.lower(&Set::universe(), shape);
+    let usual = lower(&Shape::default())?;
+    assert_eq!(usual.len(), 1);
+    assert_eq!(text(&lower(&Shape::default().need(every(), Need::Plain))?), text(&usual));
+    let marked = lower(&Shape::default().form(every(), Form::Mark("mark".into())))?;
+    assert_eq!(text(marked[0].body()), text(&usual));
+    // Eight iterations are two blocks of four without a rest.
+    let blocks = lower(&Shape::default().form(every(), Form::Unroll { by: 4, aligned: false }))?;
+    assert_eq!((blocks.len(), calls(&blocks)), (1, 4));
+    Ok(())
+}

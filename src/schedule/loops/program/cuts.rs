@@ -5,7 +5,6 @@ use crate::name::Var;
 use crate::solver::Formula;
 use crate::{Affine, Int, Result};
 use num_integer::Integer;
-use num_traits::One;
 use std::collections::BTreeSet;
 
 /// The ranges of a scan between two cuts. The number in front of a range names its part.
@@ -164,20 +163,5 @@ impl LoopRange {
             upper: side(&self.upper, end.map(|x| x - 1)),
             ..self.clone()
         }
-    }
-
-    /// Extend a dense range over `next` if `next` starts at its end.
-    pub(super) fn extend(&mut self, next: &Self) -> bool {
-        let joins = self.step.is_one()
-            && next.step.is_one()
-            && self.guard == next.guard
-            && self.end().is_some()
-            && self.end() == next.start()
-            && symbolic(&self.lower).eq(symbolic(&next.lower))
-            && symbolic(&self.upper).eq(symbolic(&next.upper));
-        if joins {
-            self.upper.clone_from(&next.upper);
-        }
-        joins
     }
 }

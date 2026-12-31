@@ -1,10 +1,11 @@
 //! The statements inside a node.
+use super::context::Context;
 use super::{LoopRange, all};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
 use crate::schedule::loops::partial::{Fragment, is_quotient};
 use crate::schedule::{Level, Schedule};
-use crate::solver::{Clause, Formula, known};
+use crate::solver::{Atom, Clause, Formula, known};
 use crate::{Affine, Int, Name, Result};
 use num_integer::Integer;
 use num_traits::One;
@@ -43,6 +44,48 @@ impl Part {
                 && level.value == Affine::variable(*x)
         };
         self.free.iter().copied().find(equal)
+    }
+
+    /// Whether both are parts of one statement whose levels are equal from `depth` on.
+    pub(super) fn is_twin(&self, other: &Self, depth: usize) -> bool {
+        (self.name, self.arity) == (other.name, other.arity)
+            && self.levels.get(depth..) == other.levels.get(depth..)
+            && self.marks == other.marks
+    }
+
+    /// The tests that a loop with the values in `tests` leaves to its body, for each clause that
+    /// can hold there.
+    pub(super) fn later(&self, tests: &Formula, context: &Context) -> Result<BTreeSet<Clause>> {
+        let mut later = BTreeSet::new();
+        for row in self.guard.clauses() {
+            if !context.allows(&tests.and(&Formula::all(row.iter().cloned()))?)? {
+                continue;
+            }
+            // The locals that depend on a free coordinate.
+            let mut inner: BTreeSet<Var> = self.free.iter().copied().collect();
+            let reads =
+                |atom: &Atom, inner: &BTreeSet<Var>| atom.0.variables().any(|x| inner.contains(&x));
+            loop {
+                let known = inner.len();
+                for atom in row.iter().filter(|atom| reads(atom, &inner)).collect::<Vec<_>>() {
+                    inner.extend(atom.0.variables().filter(|x| x.is_local()));
+                }
+                if inner.len() == known {
+                    break;
+                }
+            }
+            let (mut body, outer): (Clause, Clause) =
+                row.iter().cloned().partition(|atom| reads(atom, &inner));
+            let has_local = |atom: &Atom| atom.0.variables().any(Var::is_local);
+            let outer: Clause = outer.into_iter().filter(has_local).collect();
+            if !outer.is_empty()
+                && context.allows(&tests.minus(&Formula::all(outer.iter().cloned()))?)?
+            {
+                body.extend(outer);
+            }
+            later.insert(body);
+        }
+        Ok(later)
     }
 
     /// Whether a coordinate has no binding yet.
@@ -111,18 +154,13 @@ pub(super) fn present(parts: &[Part], tests: &Formula, x: Option<Var>) -> Result
 
 /// Join the parts of one statement whose levels are equal from `depth` on.
 pub(super) fn joined(parts: &[Part], depth: usize) -> Cow<'_, [Part]> {
-    let same = |a: &Part, b: &Part| {
-        (a.name, a.arity) == (b.name, b.arity)
-            && a.levels.get(depth..) == b.levels.get(depth..)
-            && a.marks == b.marks
-    };
-    let twins = |(i, part)| parts[..i].iter().any(|old| same(old, part));
+    let twins = |(i, part): (usize, &Part)| parts[..i].iter().any(|old| old.is_twin(part, depth));
     if !parts.iter().enumerate().any(twins) {
         return parts.into();
     }
     let mut out: Vec<Part> = Vec::with_capacity(parts.len());
     for part in parts {
-        match out.iter_mut().find(|old| same(old, part)) {
+        match out.iter_mut().find(|old| old.is_twin(part, depth)) {
             Some(twin) => {
                 twin.guard.append(part.guard.clone());
                 // The clauses of one part can read quotients that the other one does not have.

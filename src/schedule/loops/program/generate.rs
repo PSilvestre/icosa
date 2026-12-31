@@ -13,9 +13,10 @@ use super::request::{Copies, Plan, Prefix, Separation, Site};
 use super::{Indices, LoopIndex, LoopNode, LoopRange, index, point, union};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
-use crate::solver::Formula;
+use crate::solver::{Clause, Formula};
 use crate::{Affine, Cap, Error, Name, Result, invalid};
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// The calls and cells of one program beyond one per statement.
@@ -58,22 +59,6 @@ impl Scope {
     }
 }
 
-/// The nodes `body` for each value of an index in `ranges`. Without a node, nothing runs.
-struct Loop {
-    ranges: Vec<LoopRange>,
-    body: Vec<LoopNode>,
-}
-
-impl Loop {
-    /// Extend the last range over `next` if both run the same nodes.
-    fn join(&mut self, next: &Self) -> bool {
-        match (self.ranges.as_mut_slice(), next.ranges.as_slice()) {
-            ([range], [more]) => self.body == next.body && range.extend(more),
-            _ => false,
-        }
-    }
-}
-
 /// One index and the statements inside it.
 struct Axis<'a> {
     x: Var,
@@ -93,6 +78,56 @@ impl<'a> Axis<'a> {
         let parts = if is_whole { self.parts.into() } else { own.cloned().collect() };
         let &Self { x, level, .. } = self;
         Ok((!ranges.is_empty()).then_some(Segment { x, level, cell, ranges, parts }))
+    }
+
+    /// `cells`, where neighbours are one cell if one loop can run both without a new test.
+    fn joined(&self, cells: Vec<Cell>, context: &Context) -> Result<Vec<Cell>> {
+        let mut joined: Vec<Cell> = Vec::with_capacity(cells.len());
+        for cell in cells {
+            if let Some(last) = joined.last_mut()
+                && self.agree(last, &cell, context)?
+            {
+                let mut both: Cell = last.iter().chain(&cell).cloned().collect();
+                both.sort_by_key(|(part, _)| *part);
+                let segment = self.segment(both, context)?;
+                if let Some(Segment { cell, ranges, .. }) = segment
+                    && ranges.len() == 1
+                {
+                    *last = cell;
+                    continue;
+                }
+            }
+            joined.push(cell);
+        }
+        Ok(joined)
+    }
+
+    /// Whether the same statements run in both cells, with the same tests in the body.
+    fn agree(&self, a: &Cell, b: &Cell, context: &Context) -> Result<bool> {
+        let of = |cell: &Cell, twin: &Part| -> Vec<_> {
+            let part = |(i, range): &(usize, LoopRange)| (&self.parts[*i], range.clone());
+            cell.iter().map(part).filter(|(part, _)| part.is_twin(twin, self.level + 1)).collect()
+        };
+        let later = |own: Vec<(&Part, LoopRange)>| {
+            let mut later = BTreeSet::new();
+            for (part, range) in own {
+                later.extend(part.later(&range.tests(&Affine::variable(self.x)), context)?);
+            }
+            let covers = |a: &Clause, b: &Clause| a != b && a.iter().all(|atom| b.contains(atom));
+            let all = later.clone();
+            later.retain(|row| !all.iter().any(|other| covers(other, row)));
+            Ok::<_, Error>(later)
+        };
+        let twins: Vec<_> = a.iter().chain(b).map(|(i, _)| &self.parts[*i]).collect();
+        if twins.iter().any(|twin| of(a, twin).is_empty() || of(b, twin).is_empty()) {
+            return Ok(false);
+        }
+        for twin in twins {
+            if later(of(a, twin))? != later(of(b, twin))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -331,10 +366,15 @@ impl Generator {
         Ok(refined)
     }
 
-    /// Cells where all ranges have the same bounds and guard, so that they only differ in their
-    /// remainders.
+    /// Cells where the values of all parts have the same bounds and guard, so that they only differ in
+    /// their remainders.
     fn even(&mut self, cell: Cell, x: Var, context: &Context) -> Result<Vec<Cell>> {
-        for range in context.distinct(x, cell.iter().map(|(_, range)| range.clone()))? {
+        let mut ranges = Vec::new();
+        for own in cell.chunk_by(|a, b| a.0 == b.0) {
+            let own = own.iter().map(|(_, range)| range.clone()).collect();
+            ranges.extend(context.connected(x, own)?);
+        }
+        for range in context.distinct(x, ranges)? {
             let cells = self.refine(vec![cell.clone()], &Cut::from(&range), x, context)?;
             if cells.len() > 1 {
                 let mut even = Vec::with_capacity(cells.len());
@@ -372,7 +412,7 @@ impl Generator {
         match separation {
             Separation::Full => self.separate(cell, axis.x, &scope.context),
             Separation::Constant if scope.outermost && axis.varies => {
-                Ok(cuts::constant(cell, axis.parts.len()))
+                axis.joined(cuts::constant(cell, axis.parts.len()), &scope.context)
             }
             _ => Ok(vec![cell]),
         }
@@ -380,27 +420,18 @@ impl Generator {
 
     /// The loops of one cell of the regions.
     fn loops(&mut self, axis: &Axis, cell: Cell, scope: &Scope) -> Result<Vec<LoopNode>> {
-        let &Axis { x, level, parts, varies } = axis;
+        let &Axis { level, parts, varies, .. } = axis;
         let cells = self.separated(axis, cell, scope)?;
         let scope = &Scope { outermost: scope.outermost && !varies, ..scope.clone() };
         let requested = self.plan.changes(parts, level);
         let mut nodes = Vec::new();
-        let mut loops: Vec<Loop> = Vec::new();
         for cell in cells {
             let Some(segment) = axis.segment(cell, &scope.context)? else { continue };
-            if requested {
-                nodes.extend(self.requested(axis, &segment, scope)?);
-                continue;
-            }
-            let body = self.inside(&segment, scope)?;
-            let next = Loop { ranges: segment.ranges, body };
-            let extended = loops.last_mut().is_some_and(|last| last.join(&next));
-            if !next.body.is_empty() && !extended {
-                loops.push(next);
-            }
-        }
-        for Loop { ranges, body } in loops {
-            nodes.extend(looped(x, level, ranges, body, &scope.context)?);
+            nodes.extend(if requested {
+                self.requested(axis, &segment, scope)?
+            } else {
+                self.rolled(&segment, scope)?
+            });
         }
         Ok(nodes)
     }

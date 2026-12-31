@@ -4,7 +4,7 @@ use super::{LoopIndex, LoopNode, all};
 use crate::algebra::{Condition, Floor, Side};
 use crate::name::Var;
 use crate::solver::{Atom, Clause, Formula};
-use crate::{Affine, Cap, Error, Result};
+use crate::{Affine, Cap, Error, Int, Result, Test};
 use std::collections::BTreeMap;
 
 /// The bounds that give each floor its value.
@@ -81,15 +81,30 @@ impl Context {
             }
         }
         let mut slots = Slots::default();
-        let mut any = Vec::new();
+        let mut any: Vec<Vec<Condition>> = Vec::new();
         for Open { row, floors, .. } in &open {
             let row = slots.place(row, floors)?;
-            if !any.contains(&row) {
+            if !any.iter().any(|weaker| implies(&row, weaker)) {
+                any.retain(|stronger| !implies(stronger, &row));
                 any.push(row);
             }
         }
         Ok(Verdict::Open(slots, any))
     }
+}
+
+/// Whether each condition of `weaker` is one of `stronger`, or one of its bounds with some slack.
+fn implies(stronger: &[Condition], weaker: &[Condition]) -> bool {
+    weaker.iter().all(|weak| {
+        stronger.iter().any(|strong| {
+            let slack = weak.form.clone() - strong.form.clone();
+            let fits = |slack: &Int| match weak.test {
+                Test::Nonnegative => *slack >= Int::ZERO,
+                _ => *slack == Int::ZERO,
+            };
+            strong.test == weak.test && slack.value().is_some_and(fits)
+        })
+    })
 }
 
 /// The floors that the conjunctions of one node read, each once and after those that it reads.

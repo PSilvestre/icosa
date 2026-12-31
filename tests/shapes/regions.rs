@@ -144,3 +144,25 @@ fn a_union_of_overlapping_ranges_can_be_cut() -> Result<()> {
     check(&tiles, &shape, -1..30, plain)?;
     Ok(())
 }
+
+#[test]
+fn whole_tiles_ignore_the_pieces_of_a_schedule() -> Result<()> {
+    for map in [
+        "{S[i]->[floor(i/4),0,i]:i%2=0;S[i]->[floor(i/4),1,i]:i%2=1}",
+        "{S[i]->[floor(i/4),0,i]:i<6;S[i]->[floor(i/4),0,i]:i>=6}",
+    ] {
+        let whole = mapped("domain=[N]->{S[i]:0<=i<N}", map)?.whole(1)?;
+        let expected: Set = "[N]->{[a]:0<=4a<=N-4}".parse()?;
+        assert!(whole.is_equal(&expected)?, "{whole}");
+    }
+    Ok(())
+}
+
+#[test]
+fn whole_tiles_of_two_levels_are_one_piece() -> Result<()> {
+    let line = mapped("domain=[N]->{S[i]:0<=i<N}", "{S[i]->[i]}")?;
+    let whole = line.edit(&[tile(&[4]), tile(&[4])])?.whole(1)?;
+    assert_eq!(whole.piece_count(), 1);
+    assert!(whole.is_equal(&"[N]->{[a]:0<=16a<=N-16}".parse()?)?, "{whole}");
+    Ok(())
+}

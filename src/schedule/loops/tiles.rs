@@ -1,5 +1,5 @@
 //! Sets of values of the first levels.
-use super::partial::{Fragment, is_quotient};
+use super::partial::Fragment;
 use super::{Entry, Level, Schedule};
 use crate::algebra::{Side, Space};
 use crate::name::Var;
@@ -43,19 +43,6 @@ pub(super) struct Points {
     /// The same values of each statement, with the equalities between its levels. Only a cut
     /// needs them.
     pub(super) related: Option<Formula>,
-}
-
-impl Fragment {
-    /// The coordinates and the quotients without the bounds of the domain. The equalities and
-    /// strides that all instances share remain.
-    fn lattice(&self) -> Result<Formula> {
-        let arity = self.entry.space.arity();
-        let guard = self.entry.guard();
-        let quotients = guard.names().into_iter().filter(|&x| is_quotient(x, arity));
-        let instances = guard.clone().project(quotients)?;
-        let instances = BTreeMap::from([(self.entry.space.clone(), instances)]);
-        points(&Set::derived(instances, &[]).lattice_hull()?).and(&self.quotients)
-    }
 }
 
 impl Entry {
@@ -175,25 +162,40 @@ impl Schedule {
     ///
     /// A later level counts if its values are bounded for fixed values of the levels before it,
     /// also without the bounds of the domain. Then each of these values has an instance, for each
-    /// statement in the tile and all values of the levels between that occur in it. Equalities and
-    /// strides that all instances of a statement share are not bounds.
+    /// statement in the tile. A level that does not count keeps the values that occur. Equalities
+    /// and strides that all instances of a statement share are not bounds, and neither are the
+    /// tests between the pieces of its schedule.
     pub fn whole(&self, depth: usize) -> Result<Set> {
         let serial = self.serial();
         serial.check_depth(depth, "a tile")?;
-        let all = serial.prefixes(self.problem().domain(), depth)?;
+        let domain = self.problem().domain();
+        let lattices = domain.lattice_hull()?;
+        let all = serial.prefixes(domain, depth)?;
         let mut broken = Formula::default();
-        for fragment in self.fragments()? {
-            let (lattice, entry) = (fragment.lattice()?, &fragment.entry);
+        for Fragment { entry, quotients, .. } in self.fragments()? {
+            let points_in = |set: &Set| {
+                set.points_in(entry.space()).cloned().unwrap_or_default().and(&quotients)
+            };
+            let (lattice, instances) = (points_in(&lattices)?, points_in(domain)?);
+            // The points of the levels from `start` to `end`, which all count, without an instance.
+            let missing = |start: usize, end: usize| {
+                let before = entry.values(entry.guard(), start)?;
+                let possible = before.and(&entry.values(&lattice, end)?)?;
+                let missing = without(&possible, &entry.values(&instances, end)?)?;
+                missing.project((depth..end).map(level))
+            };
+            let mut start = depth;
             for k in depth..entry.levels().len() {
-                let possible = entry.values(&lattice, k + 1)?;
-                let spans = possible.spans(level(k), &[])?;
+                let spans = entry.values(&lattice, k + 1)?.spans(level(k), &[])?;
                 if spans.iter().any(|span| span.lower.is_empty() || span.upper.is_empty()) {
-                    continue;
+                    if start < k {
+                        broken.append(missing(start, k)?);
+                    }
+                    start = k + 1;
                 }
-                let present = entry.values(entry.guard(), k + 1)?;
-                let before = present.clone().project([level(k)])?;
-                let missing = without(&before.and(&possible)?, &present)?;
-                broken.append(missing.project((depth..=k).map(level))?);
+            }
+            if start < entry.levels().len() {
+                broken.append(missing(start, entry.levels().len())?);
             }
         }
         // The part of each broken tile that `all` does not imply is often one bound.
