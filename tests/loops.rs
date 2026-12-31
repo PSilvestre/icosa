@@ -638,19 +638,30 @@ fn a_level_without_a_floor_form_can_reverse_a_pair() -> Result<()> {
 }
 
 #[test]
-fn a_level_without_a_floor_form_is_checked_but_not_lowered() -> Result<()> {
+fn a_level_without_a_floor_form_becomes_a_loop() -> Result<()> {
     let p: Problem = "domain={A[i]:0<=i<6}\nstep={A[i]->A[i+2]}".parse()?;
     let schedule = Schedule::from_map(p, &"{A[i]->[i%2,i]:0<=i<6}".parse()?)?;
     assert!(schedule.guarantees(&"{A[i]->A[i+2]:0<=i<4; A[4]->A[1]}".parse()?)?);
     let tiled = schedule.edit(&[tile(&[2])])?;
-    for schedule in [schedule, tiled] {
+    for (tag, schedule) in [("cyclic", schedule), ("cyclic-tiled", tiled)] {
         let order = ["A[0]", "A[2]", "A[4]", "A[1]", "A[3]", "A[5]"];
         assert_eq!(trace(&schedule, &Values::new())?, order);
-        for (split, _) in SPLITS {
-            let lowered = schedule.lower(&Values::new(), split);
-            assert!(matches!(lowered, Err(Error::Unsupported(_))));
-        }
-        assert!(matches!(schedule.rust(), Err(Error::Unsupported(_))));
+        compare(&schedule, tag)?;
+    }
+    for (tag, domain, map) in [
+        ("cyclic-symbolic", "S[i]:0<=i<N", "S[i]->[i%4,i]"),
+        (
+            "cyclic-blocks",
+            "S[i,j]:0<=i<N and 0<=j<=i",
+            "S[i,j]->[floor(i/6)%2,floor(i/6),(i+j)%3,i,j]",
+        ),
+        ("cyclic-pair", "A[i]:0<=i<N;B[i]:-3<=i<N", "A[i]->[i%4,i,0];B[i]->[(i+1)%4,i,1]"),
+        ("cyclic-last", "S[i,j]:0<=i<N and 0<=j<5", "S[i,j]->[(i+j)%5,j-2*floor(i/3),i]"),
+    ] {
+        let p: Problem = format!("domain=[N]->{{{domain}}}").parse()?;
+        let map: icosa::Relation = format!("[N]->{{{map}}}").parse()?;
+        let map = map.restrict_domain(p.domain())?;
+        compare(&Schedule::from_map(p, &map)?, tag)?;
     }
     Ok(())
 }

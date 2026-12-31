@@ -139,7 +139,7 @@ struct Part {
     guard: Formula,
     /// Every level, also those that enclosing nodes bind. Together they order all instances.
     levels: Vec<Level>,
-    /// The coordinates that no enclosing node binds, in order.
+    /// The coordinates that no enclosing node binds, in order. Quotients of the levels come last.
     free: Vec<Var>,
 }
 
@@ -154,8 +154,21 @@ impl Part {
     /// The free coordinate that equals the level. After the last level, the next free one.
     fn coordinate(&self, depth: usize) -> Option<Var> {
         let Some(level) = self.levels.get(depth) else { return self.free.first().copied() };
-        let equal = |x: &Var| level.divisor.is_one() && level.value == Affine::variable(*x);
+        let equal = |x: &Var| {
+            Side::Input.index(*x) < Some(self.arity)
+                && level.divisor.is_one()
+                && level.value == Affine::variable(*x)
+        };
         self.free.iter().copied().find(equal)
+    }
+
+    /// Bind `x`. The coordinates determine the quotients, so the last one binds them all.
+    fn bind(&mut self, x: Var) -> Result<()> {
+        self.free.retain(|&y| y != x);
+        if self.free.iter().all(|&y| Side::Input.index(y) >= Some(self.arity)) {
+            self.guard = std::mem::take(&mut self.guard).project(std::mem::take(&mut self.free))?;
+        }
+        Ok(())
     }
 
     /// Ranges of `x` that cover its values at the enclosing indices. The call tests the rest.
@@ -237,7 +250,7 @@ fn scan(
         if coordinate.is_none() {
             part.guard = part.guard.and(&part.levels[depth].constraints(x))?;
         }
-        part.free.retain(|&y| y != x);
+        part.bind(x)?;
         ranges.extend(part.ranges(x)?.into_iter().map(|range| (i, range)));
     }
     let value = point(ranges.iter().map(|(_, range)| range)).cloned();
@@ -351,7 +364,6 @@ impl Schedule {
     /// Nested loops that call each instance once, in the order of [`Self::map`]. A parameter in
     /// `known` is replaced by its value.
     ///
-    /// [`Error::Unsupported`] if a level is neither affine nor one floor of an affine form, and
     /// [`Error::Unbounded`] if a loop has no first or no last value.
     pub fn lower(&self, known: &Values, split: Split) -> Result<Vec<LoopNode>> {
         let bound = |x: Var| match x {
@@ -369,7 +381,9 @@ impl Schedule {
             let level = |l: &Level| Level { value: l.value.replace(&bound), ..l.clone() };
             let levels = entry.levels().iter().map(level).collect();
             let (name, arity) = (entry.space().name(), entry.space().arity());
-            let free = Side::Input.vars(arity).collect();
+            let quotients =
+                guard.names().into_iter().filter(|&x| Side::Input.index(x) >= Some(arity));
+            let free = Side::Input.vars(arity).chain(quotients).collect();
             parts.push(Part { name, arity, guard, levels, free });
         }
         let context = Context::default();

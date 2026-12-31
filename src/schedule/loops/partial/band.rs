@@ -4,7 +4,7 @@ use crate::algebra::{Floor, Piece, Side, Space};
 use crate::name::Var;
 use crate::schedule::loops::{Entry, Level};
 use crate::solver::{Atom, Formula, locals, witnesses};
-use crate::{Affine, Error, Name, Relation, Result, invalid};
+use crate::{Affine, Name, Relation, Result, invalid};
 use num_traits::{One, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,17 +47,47 @@ pub(in crate::schedule) fn functions(graph: &Formula, size: usize) -> Result<Vec
     outputs.map(function).collect()
 }
 
-/// `level` where each variable of `pinned` has the value at its position in `piece`.
-fn resolve(level: &Level, pinned: &BTreeMap<Var, usize>, piece: &Piece) -> Option<Level> {
-    let value = level.value.replace(&|x| {
-        pinned.get(&x).map_or_else(|| Affine::variable(x), |&k| piece.values()[k].clone())
-    });
-    let mut level = Level { value, ..level.clone() };
+/// `level` as one floor of an affine form, if it is one. It reads the floors of `piece`.
+fn single(level: &Level, piece: &Piece) -> Option<Level> {
+    let mut level = level.clone();
     for (k, Floor { numerator, divisor }) in piece.floors().iter().enumerate().rev() {
         let floor = Level { divisor: divisor.clone(), ..Level::new(numerator.clone()) };
         level = level.substitute(Side::Output.var(k), &floor)?;
     }
     Some(level)
+}
+
+/// The levels of one statement on `piece`, where each variable of `pinned` has the value at its
+/// position in the piece, and the tests that define the quotients they read. Quotient `k` is
+/// input coordinate `arity + k`.
+fn resolve(
+    levels: &[Level],
+    pinned: &BTreeMap<Var, usize>,
+    piece: &Piece,
+    arity: usize,
+) -> (Vec<Level>, Formula) {
+    let value =
+        |x| pinned.get(&x).map_or_else(|| Affine::variable(x), |&k| piece.values()[k].clone());
+    let quotient = |x| Side::Output.index(x).map_or(x, |k| Side::Input.var(arity + k));
+    let mut read = BTreeSet::new();
+    let mut resolved = Vec::with_capacity(levels.len());
+    for level in levels {
+        let level = Level { value: level.value.replace(&value), ..level.clone() };
+        resolved.push(single(&level, piece).unwrap_or_else(|| {
+            read.extend(level.value.variables().filter_map(|x| Side::Output.index(x)));
+            Level { value: level.value.rename(quotient), ..level }
+        }));
+    }
+    let mut tests = Vec::new();
+    // A floor reads only earlier ones.
+    for (k, floor) in piece.floors().iter().enumerate().rev() {
+        if read.contains(&k) {
+            read.extend(floor.numerator.variables().filter_map(|x| Side::Output.index(x)));
+            let bounds = floor.bounds(Side::Output.var(k));
+            tests.extend(bounds.map(|Atom(form, test)| Atom(form.rename(quotient), test)));
+        }
+    }
+    (resolved, Formula::all(tests))
 }
 
 impl Entry {
@@ -106,7 +136,8 @@ impl Entry {
     }
 
     /// Disjoint entries for the same instances, without temporaries. Clauses with equal levels
-    /// share one entry.
+    /// share one entry. A level that is not one floor of an affine form reads quotients, which are
+    /// more input coordinates.
     fn cases(&self) -> Result<Vec<Self>> {
         let read = self.levels.iter().flat_map(|level| level.value.variables());
         let read: BTreeSet<_> = read.filter(|x| matches!(x, Var::Temporary(_))).collect();
@@ -116,19 +147,20 @@ impl Entry {
         let graph = self.active.clone().project(unread)?;
         let graph = graph.rename(|x| pinned.get(&x).map_or(x, |&k| Side::Output.var(k)));
         let outputs: Vec<_> = Side::Output.vars(pinned.len()).collect();
-        let mut groups = BTreeMap::<Vec<Level>, Formula>::new();
-        for piece in graph.explicit_pieces(&outputs, self.space.arity())? {
-            let levels = self.levels.iter().map(|level| resolve(level, &pinned, &piece));
-            let levels = levels.collect::<Option<_>>().ok_or(Error::Unsupported(
-                "a level is neither an affine form nor one floor of an affine form",
-            ))?;
-            groups.entry(levels).or_default().append(piece.domain());
+        let arity = self.space.arity();
+        let mut groups = BTreeMap::<Vec<Level>, (Formula, Formula)>::new();
+        for piece in graph.explicit_pieces(&outputs, arity)? {
+            let (levels, quotients) = resolve(&self.levels, &pinned, &piece, arity);
+            let (points, active) = groups.entry(levels).or_default();
+            let domain = piece.domain();
+            active.append(domain.and(&quotients)?);
+            points.append(domain);
         }
         let mut cases = Vec::with_capacity(groups.len());
         let mut earlier = Formula::default();
-        for (levels, points) in groups {
+        for (levels, (points, active)) in groups {
             let overlaps = points.intersects(&earlier)?;
-            let active = if overlaps { points.minus(&earlier)? } else { points.clone() };
+            let active = if overlaps { active.minus(&earlier)? } else { active };
             earlier.append(points);
             let (space, branches) = (self.space.clone(), self.branches.clone());
             cases.push(Self { space, active, covered: None, levels, branches, tail: self.tail });
@@ -139,10 +171,8 @@ impl Entry {
 
 impl Schedule {
     /// Entries of [`Self::serial`] that have instances, with levels of one width that read no
-    /// temporaries. No instance is in two of them.
-    ///
-    /// [`Error::Unsupported`] if a level is neither affine nor one floor of an affine form on
-    /// some conjunction of the instances.
+    /// temporaries. No instance is in two of them. The levels can read quotients: input
+    /// coordinates after those of the statement, which the active points define.
     pub(in crate::schedule) fn pieces(&self) -> Result<Vec<Entry>> {
         let mut pieces = Vec::new();
         for entry in self.serial().times.entries {

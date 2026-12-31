@@ -614,10 +614,7 @@ yourself to fix parameters, to choose a split or to consume the loops.
 | `Split::Ordered` | Cut the outermost varying loop where the set of active statements changes, and share equal work. The default of `rust`. |
 | `Split::Whole` | One loop per level. Choose it if the caller can stop a loop at run time. |
 
-Both visit every instance once, in the order of `map`. A level must be an
-affine form or one floor of an affine form. A schedule with another level,
-such as `{ A[i] -> [i % 2, i] }`, can be checked, edited and saved, but
-`lower` returns `Unsupported`.
+Both visit every instance once, in the order of `map`.
 
 The generated `run` accepts `&BTreeMap<String, i128>` and a callback
 `FnMut(&str, &[i128])`. It reads every parameter and

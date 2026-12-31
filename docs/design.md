@@ -248,8 +248,6 @@ Limits of this form
 
 - Unordered groups must nest. Groups that overlap without nesting cannot be
   expressed. `check_order` accepts such an order as explicit pairs.
-- A level that is not one floor of an affine form, such as `i % 2`, can be
-  checked, edited and saved. `lower` returns `Unsupported` for it.
 - A schedule holds at most 128 nested branches.
 
 ### Scan arithmetic
