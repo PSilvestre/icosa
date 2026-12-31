@@ -74,11 +74,13 @@ impl Floor {
         Some(Affine::from_coefficients(constant, terms))
     }
 
-    /// The bound with divisor one, if it has no variable. A lower bound rounds up.
-    pub(crate) fn rounded(self, up: bool) -> Self {
-        let Some(n) = self.numerator.value() else { return self };
-        let n = if up { n.div_ceil(&self.divisor) } else { n.div_floor(&self.divisor) };
-        Self { numerator: Affine::constant(n), divisor: Int::ONE }
+    /// The bound without a common divisor. A lower bound rounds up.
+    pub(crate) fn reduced(self, up: bool) -> Self {
+        let common = self.numerator.iter().fold(self.divisor.clone(), |d, (_, c)| d.gcd(c));
+        let terms = self.numerator.iter().map(|(x, c)| (x, c / &common));
+        let n = self.numerator.intercept();
+        let n = if up { n.div_ceil(&common) } else { n.div_floor(&common) };
+        Self { numerator: Affine::from_coefficients(n, terms), divisor: self.divisor / common }
     }
 }
 

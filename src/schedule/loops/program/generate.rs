@@ -75,7 +75,8 @@ pub(super) struct Generator {
     pub(super) plan: Plan,
     spent: usize,
     limit: usize,
-    fresh: usize,
+    /// The last index with a name. Nodes side by side share names.
+    pub(super) fresh: usize,
 }
 
 /// The nodes that run `parts` in the order of their levels.
@@ -272,6 +273,22 @@ impl Generator {
         Ok(refined)
     }
 
+    /// Cells where each range has the same bounds and guard, so that ranges only differ in their
+    /// remainders.
+    pub(super) fn even(&mut self, cell: Cell, x: Var, context: &Context) -> Result<Vec<Cell>> {
+        for range in context.distinct(x, cell.iter().map(|(_, range)| range.clone()))? {
+            let cells = self.refine(vec![cell.clone()], &Cut::from(&range), x, context)?;
+            if cells.len() > 1 {
+                let mut even = Vec::with_capacity(cells.len());
+                for cell in cells {
+                    even.extend(self.even(cell, x, context)?);
+                }
+                return Ok(even);
+            }
+        }
+        Ok(vec![cell])
+    }
+
     /// The loops of one cell after its separation.
     fn separated(
         &mut self,
@@ -291,16 +308,7 @@ impl Generator {
             None
         };
         let cells = match separation {
-            Some(Form::Separate) => {
-                let cuts: Vec<Cut> = cell.iter().map(|(_, range)| range.into()).collect();
-                let mut cells = vec![cell];
-                for (i, cut) in cuts.iter().enumerate() {
-                    if !cuts[..i].contains(cut) {
-                        cells = self.refine(cells, cut, x, &scope.context)?;
-                    }
-                }
-                cells
-            }
+            Some(Form::Separate) => self.even(cell, x, &scope.context)?,
             None if scope.outermost && !is_point => cuts::constant(cell, parts.len()),
             _ => vec![cell],
         };
@@ -349,11 +357,22 @@ impl Generator {
         let context = &scope.context;
         let site = Site { parts: &active, level, tests, context, regions: &regions };
         let copies = self.plan.form(&site, Form::copies)?;
-        match copies {
-            Some(Form::Unroll { by, aligned }) if by > 1 => {
-                self.unroll(scan, cell, &site, (by, aligned), scope)
+        if copies.is_some_and(|form| !matches!(form, Form::Unroll { by: 1, .. })) {
+            let cells = self.even(cell.clone(), x, context)?;
+            if cells.len() > 1 {
+                let mut nodes = Vec::new();
+                for cell in cells {
+                    nodes.extend(self.requested(scan, &cell, scope)?);
+                }
+                return Ok(nodes);
             }
-            Some(Form::Flat) => self.flat(scan, cell, &site, scope),
+        }
+        let names = self.fresh;
+        let nodes = match copies {
+            Some(Form::Unroll { by, aligned }) if by > 1 => {
+                self.unroll(scan, cell, &site, &ranges, (by, aligned), scope)
+            }
+            Some(Form::Flat) => self.flat(scan, cell, &site, &ranges, scope),
             _ => {
                 let Loop { ranges, body } = self.inside(scan, cell, scope)?;
                 if body.is_empty() {
@@ -362,7 +381,9 @@ impl Generator {
                 let nodes = bind(x, level, ranges, body, &scope.context)?;
                 self.settle(nodes, &site, Some(x), false)
             }
-        }
+        };
+        self.fresh = names;
+        nodes
     }
 
     /// The loop of one cell without copies.

@@ -1,0 +1,114 @@
+//! Run loop nodes without a compiler.
+use icosa::algebra::{Condition, Floor, Test};
+use icosa::schedule::{LoopIndex, LoopNode, LoopRange};
+use icosa::{Affine, Int, Values};
+use num_integer::Integer;
+use num_traits::{Signed, Zero};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A run of loop nodes for fixed parameters.
+pub(crate) struct Machine<'a> {
+    params: &'a Values,
+    values: BTreeMap<LoopIndex, Int>,
+    pub(crate) calls: Vec<String>,
+    /// The first node that broke a promise.
+    pub(crate) broken: Option<String>,
+}
+
+impl<'a> Machine<'a> {
+    pub(crate) fn new(params: &'a Values) -> Self {
+        Self { params, values: BTreeMap::new(), calls: Vec::new(), broken: None }
+    }
+
+    fn form(&self, form: &Affine) -> Int {
+        LoopIndex::terms(form).fold(form.intercept().clone(), |sum, (x, c)| {
+            sum + c * match x {
+                LoopIndex::Parameter(name) => &self.params[&name],
+                _ => self.values.get(&x).unwrap_or_else(|| panic!("no value for {x:?}")),
+            }
+        })
+    }
+
+    fn holds(&self, tests: &[Condition]) -> bool {
+        tests.iter().all(|Condition { form, test }| {
+            let value = self.form(form);
+            match test {
+                Test::Nonnegative => !value.is_negative(),
+                Test::Equal => value.is_zero(),
+                Test::Unequal => !value.is_zero(),
+                Test::Divisible(d, yes) => value.is_multiple_of(d) == *yes,
+            }
+        })
+    }
+
+    fn values_of(&self, range: &LoopRange) -> Vec<Int> {
+        if !self.holds(&range.guard) {
+            return Vec::new();
+        }
+        let up = |b: &Floor| self.form(&b.numerator).div_ceil(&b.divisor);
+        let down = |b: &Floor| self.form(&b.numerator).div_floor(&b.divisor);
+        let mut x = range.lower.iter().map(up).max().unwrap();
+        let last = range.upper.iter().map(down).min().unwrap();
+        x += (self.form(&range.phase) - &x).mod_floor(&range.step);
+        let mut values = Vec::new();
+        while x <= last {
+            values.push(x.clone());
+            x += &range.step;
+        }
+        values
+    }
+
+    fn inside(&mut self, x: LoopIndex, value: Int, body: &[LoopNode]) {
+        let outer = self.values.insert(x, value);
+        self.run(body);
+        match outer {
+            Some(value) => self.values.insert(x, value),
+            None => self.values.remove(&x),
+        };
+    }
+
+    fn promise(&mut self, kept: bool, node: &LoopNode) {
+        if !kept && self.broken.is_none() {
+            self.broken = Some(format!("{:?} {node}", self.values));
+        }
+    }
+
+    /// Record the calls and check the count of a scan and that no mark is empty.
+    pub(crate) fn run(&mut self, nodes: &[LoopNode]) {
+        for node in nodes {
+            match node {
+                LoopNode::Let { index, value, body } => {
+                    let value = self.form(&value.numerator).div_floor(&value.divisor);
+                    self.inside(*index, value, body);
+                }
+                LoopNode::If { any, body } => {
+                    if any.iter().any(|tests| self.holds(tests)) {
+                        self.run(body);
+                    }
+                }
+                LoopNode::Assume { any, body } => {
+                    assert!(any.iter().any(|tests| self.holds(tests)), "outside the context");
+                    self.run(body);
+                }
+                LoopNode::Scan { index, ranges, count, body, .. } => {
+                    let values: BTreeSet<_> =
+                        ranges.iter().flat_map(|range| self.values_of(range)).collect();
+                    self.promise(count.is_none_or(|count| count == values.len() as u64), node);
+                    for value in values {
+                        self.inside(*index, value, body);
+                    }
+                }
+                LoopNode::Mark { body, .. } => {
+                    let before = self.calls.len();
+                    self.run(body);
+                    self.promise(self.calls.len() > before, node);
+                }
+                LoopNode::Call { name, arity } => {
+                    let x = |(k, _)| self.values[&LoopIndex::Coordinate(k)].to_string();
+                    let point: Vec<_> = (0..).zip(0..*arity).map(x).collect();
+                    self.calls.push(format!("{name}[{}]", point.join(",")));
+                }
+            }
+        }
+    }
+}

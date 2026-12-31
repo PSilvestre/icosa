@@ -48,7 +48,7 @@ impl Region {
             return Ok(Vec::new());
         }
         let inner: Vec<_> = (level + 1..self.depth).map(|k| Side::Temporary.var(k)).collect();
-        Cut::covers(&self.inside, x, &inner)
+        Cut::covers(&self.at(level, &Affine::variable(x)).inside, x, &inner)
     }
 
     /// The points of `region` that `parts` reach where `tests` hold, or those outside it.
@@ -139,8 +139,10 @@ impl<T: Copy> Request<T> {
             return Ok(());
         }
         Err(invalid(match &self.outside {
-            Some(example) => format!("no loop is {loops}. One runs outside at {example}"),
-            None => format!("no loop is {loops}"),
+            Some(example) => {
+                format!("a request selects none of {loops}. One is outside at {example}")
+            }
+            None => format!("a request selects none of {loops}"),
         }))
     }
 }
@@ -205,7 +207,9 @@ impl Plan {
             }
             let copies = matches!(form, Some(Form::Unroll { .. } | Form::Flat));
             if copies && !levels.is_empty() && levels.iter().all(|&k| is_constant(parts, k)) {
-                return Err(invalid(format!("{loops} have one value for each statement")));
+                return Err(invalid(format!(
+                    "nothing to copy: {loops} have one value for each statement"
+                )));
             }
             if let Some(Form::Unroll { by: 0, .. }) = form {
                 return Err(invalid("a block needs at least one iteration"));

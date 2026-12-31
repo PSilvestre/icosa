@@ -2,6 +2,7 @@
 use super::cuts::{Cell, Cut};
 use super::generate::{Generator, Scan, Scope, apart, bind};
 use super::request::Site;
+use super::simplify::Context;
 use super::{LoopIndex, LoopNode, LoopRange, whole};
 use crate::algebra::Floor;
 use crate::name::Var;
@@ -17,6 +18,7 @@ struct Names(Vec<(Var, Floor)>);
 impl Names {
     /// The value of `floor` as an affine form, which can read a new name.
     fn value(&mut self, floor: Floor, generator: &mut Generator) -> Affine {
+        let floor = floor.reduced(false);
         if let Some(value) = floor.exact() {
             return value;
         }
@@ -52,8 +54,8 @@ fn ceiling(numerator: Affine, divisor: Int) -> Floor {
     Floor { numerator: numerator + Affine::constant(divisor.clone() - 1), divisor }
 }
 
-/// The least progression with the values of all `ranges`, between the bounds of the first.
-fn merged(ranges: &[LoopRange]) -> LoopRange {
+/// The least progression with the values of `ranges`, which have the same bounds.
+fn merged(x: Var, ranges: &[LoopRange], context: &Context) -> Result<LoopRange> {
     let mut all = ranges[0].clone();
     for range in &ranges[1..] {
         let shift = range.phase.clone() - all.phase.clone();
@@ -65,7 +67,8 @@ fn merged(ranges: &[LoopRange]) -> LoopRange {
     } else if let Some(phase) = all.phase.value() {
         all.phase = Affine::constant(phase.mod_floor(&all.step));
     }
-    all
+    context.shorten(x, &mut all)?;
+    Ok(all)
 }
 
 /// The smallest value from the lower bound `bound` on that has the phase of `range`.
@@ -78,60 +81,18 @@ fn first(range: &LoopRange, bound: &Floor, names: &mut Names, g: &mut Generator)
 }
 
 impl Generator {
-    /// Cells of `cell` whose ranges have equal bounds.
-    fn aligned_cells(&mut self, scan: &Scan, cell: &Cell, scope: &Scope) -> Result<Vec<Cell>> {
-        let distinct = |cell: &Cell| {
-            scope.context.distinct(scan.x, cell.iter().map(|(_, range)| range.clone()))
-        };
-        let ranges = distinct(cell)?;
-        let mut cells = vec![cell.clone()];
-        if ranges.len() > 1 {
-            for range in &ranges {
-                cells = self.refine(cells, &Cut::from(range), scan.x, &scope.context)?;
-            }
-        }
-        Ok(cells)
-    }
-
-    /// The single progression of a cell with its bounds as short as possible.
-    fn progression(&self, scan: &Scan, cell: &Cell, scope: &Scope) -> Result<Option<LoopRange>> {
-        let ranges = cell.iter().map(|(_, range)| range.clone());
-        let ranges = scope.context.distinct(scan.x, ranges)?;
-        if ranges.is_empty() {
-            return Ok(None);
-        }
-        let mut range = merged(&ranges);
-        scope.context.shorten(scan.x, &mut range)?;
-        Ok(Some(range))
-    }
-
     /// A loop over blocks of iterations, with a copy of the body for each iteration of a block.
     pub(super) fn unroll(
         &mut self,
         scan: &Scan,
         cell: &Cell,
         site: &Site,
-        (by, aligned): (u32, bool),
-        scope: &Scope,
-    ) -> Result<Vec<LoopNode>> {
-        let mut nodes = Vec::new();
-        for cell in self.aligned_cells(scan, cell, scope)? {
-            let Some(range) = self.progression(scan, &cell, scope)? else { continue };
-            nodes.extend(self.blocks(scan, &cell, site, &range, (by, aligned), scope)?);
-        }
-        Ok(nodes)
-    }
-
-    fn blocks(
-        &mut self,
-        scan: &Scan,
-        cell: &Cell,
-        site: &Site,
-        range: &LoopRange,
+        ranges: &[LoopRange],
         (by, aligned): (u32, bool),
         scope: &Scope,
     ) -> Result<Vec<LoopNode>> {
         let &Scan { x, level, .. } = scan;
+        let range = &merged(x, ranges, &scope.context)?;
         let mut names = Names::default();
         let (step, stride) = (&range.step, &range.step * Int::from(by));
         let start = match range.lower.as_slice() {
@@ -166,8 +127,8 @@ impl Generator {
         let floor = |(numerator, divisor)| Floor { numerator, divisor };
         let block = LoopRange {
             guard: range.guard.clone(),
-            lower: lower.into_iter().map(floor).map(|b| b.rounded(true)).collect(),
-            upper: upper.into_iter().map(floor).map(|b| b.rounded(false)).collect(),
+            lower: lower.into_iter().map(floor).map(|b| b.reduced(true)).collect(),
+            upper: upper.into_iter().map(floor).map(|b| b.reduced(false)).collect(),
             phase: Affine::default(),
             step: Int::one(),
         };
@@ -189,14 +150,12 @@ impl Generator {
         let blocks = [block];
         let mut around = scope.clone();
         around.context = scope.context.within(q, &blocks, super::point(blocks.iter()))?;
-        let own: Vec<_> = cell.iter().map(|(_, range)| range.clone()).collect();
-        let own = around.context.distinct(x, own)?;
         let mut copies = Vec::new();
         for c in 0..by {
             let value = origin.clone()
                 + Affine::variable(q) * stride.clone()
                 + Affine::constant(step * Int::from(c));
-            let inner = around.bind(level, x, &own, Some(&value))?;
+            let inner = around.bind(level, x, std::slice::from_ref(range), Some(&value))?;
             let body = self.lower(scan.active(cell), level + 1, &inner)?;
             if !body.is_empty() {
                 copies.push(LoopNode::Let { index: LoopIndex::of(x), value: whole(value), body });
@@ -219,25 +178,11 @@ impl Generator {
         scan: &Scan,
         cell: &Cell,
         site: &Site,
-        scope: &Scope,
-    ) -> Result<Vec<LoopNode>> {
-        let mut nodes = Vec::new();
-        for cell in self.aligned_cells(scan, cell, scope)? {
-            let Some(range) = self.progression(scan, &cell, scope)? else { continue };
-            nodes.extend(self.each(scan, &cell, site, &range, scope)?);
-        }
-        Ok(nodes)
-    }
-
-    fn each(
-        &mut self,
-        scan: &Scan,
-        cell: &Cell,
-        site: &Site,
-        range: &LoopRange,
+        ranges: &[LoopRange],
         scope: &Scope,
     ) -> Result<Vec<LoopNode>> {
         let &Scan { x, level, .. } = scan;
+        let range = &merged(x, ranges, &scope.context)?;
         let tests = range.tests(&Affine::variable(x));
         let mut best: Option<(Int, Affine, Names)> = None;
         for bound in &range.lower {
@@ -268,12 +213,10 @@ impl Generator {
         let count = last.div_floor(&range.step) + 1;
         self.spend(count.to_usize().unwrap_or(usize::MAX / 2))?;
         let scope = names.define(scope)?;
-        let own: Vec<_> = cell.iter().map(|(_, range)| range.clone()).collect();
-        let own = scope.context.distinct(x, own)?;
         let mut nodes = Vec::new();
         for c in num_iter(&count) {
             let value = first.clone() + Affine::constant(&range.step * c);
-            let here: Vec<Formula> = own.iter().map(|range| range.tests(&value)).collect();
+            let here: Vec<Formula> = ranges.iter().map(|range| range.tests(&value)).collect();
             let mut runs = false;
             for tests in &here {
                 runs = runs || scope.context.allows(tests)?;
@@ -281,7 +224,7 @@ impl Generator {
             if !runs {
                 continue;
             }
-            let inner = scope.bind(level, x, &own, Some(&value))?;
+            let inner = scope.bind(level, x, ranges, Some(&value))?;
             let body = self.lower(scan.active(cell), level + 1, &inner)?;
             if !body.is_empty() {
                 let node = LoopNode::Let { index: LoopIndex::of(x), value: whole(value), body };
