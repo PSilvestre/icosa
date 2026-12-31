@@ -148,3 +148,17 @@ fn ranges_with_one_length_have_a_fixed_count() -> Result<()> {
     check(&mapped(domain, "{A[i,j]->[i,j]}")?, &shape, -1..9, plain)?;
     Ok(())
 }
+
+#[test]
+fn a_mark_needs_a_value_only_where_it_runs() -> Result<()> {
+    let schedule = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[i]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(0), Form::Mark("pass".into()))
+        .index("size", "[N]->{pass[]->[N]:N>=1}".parse()?);
+    for context in ["{:}", "[N]->{:N=0 or N>=5}"] {
+        let context: Set = context.parse()?;
+        let nodes = schedule.lower(&context, &shape)?;
+        assert!(text(&nodes).contains("mark pass size=[$N]"), "{}", text(&nodes));
+    }
+    Ok(())
+}

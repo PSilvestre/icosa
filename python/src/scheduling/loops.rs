@@ -11,15 +11,6 @@ use engine::{
 };
 use pyo3::{prelude::*, types::PyTuple};
 
-fn index(axis: LoopIndex) -> String {
-    match axis {
-        LoopIndex::Outer(i) => format!("t{i}"),
-        LoopIndex::Coordinate(i) => format!("x{i}"),
-        LoopIndex::Floor(i) => format!("q{i}"),
-        LoopIndex::Parameter(name) => format!("${name}"),
-    }
-}
-
 pub(super) fn describe(nodes: &[Node]) -> String {
     if nodes.is_empty() {
         return "pass".to_owned();
@@ -30,7 +21,7 @@ pub(super) fn describe(nodes: &[Node]) -> String {
 fn form(py: Python<'_>, f: &Affine) -> PyResult<(Integer, Tuple)> {
     Ok((
         big(f.intercept()),
-        PyTuple::new(py, LoopIndex::terms(f).map(|(axis, k)| (index(axis), big(k))))?.unbind(),
+        PyTuple::new(py, LoopIndex::terms(f).map(|(axis, k)| (axis.to_string(), big(k))))?.unbind(),
     ))
 }
 
@@ -91,7 +82,9 @@ impl LoopNode {
     #[getter]
     fn index(&self) -> Option<String> {
         match self.0 {
-            Node::Let { index: axis, .. } | Node::Scan { index: axis, .. } => Some(index(axis)),
+            Node::Let { index: axis, .. } | Node::Scan { index: axis, .. } => {
+                Some(axis.to_string())
+            }
             _ => None,
         }
     }
@@ -175,7 +168,7 @@ impl LoopNode {
     fn arguments(&self, py: Python<'_>) -> PyResult<Option<Tuple>> {
         match &self.0 {
             Node::Launch { arguments, .. } => {
-                tuple(py, arguments.iter().map(|&axis| Ok(index(axis)))).map(Some)
+                tuple(py, arguments.iter().map(|&axis| Ok(axis.to_string()))).map(Some)
             }
             _ => Ok(None),
         }
@@ -244,7 +237,7 @@ pub(crate) fn outline(
     let (host, kernels) = rs::schedule::outline(engine(&nodes), name);
     let kernel = |kernel: &rs::schedule::Kernel| {
         let parameters = kernel.parameters.iter();
-        let parameters = parameters.map(|(axis, name)| Ok((index(*axis), name.to_string())));
+        let parameters = parameters.map(|(axis, name)| Ok((axis.to_string(), name.to_string())));
         Ok(Kernel { parameters: tuple(py, parameters)?, body: tree(py, &kernel.body)? })
     };
     Ok((tree(py, &host)?, tuple(py, kernels.iter().map(kernel))?))

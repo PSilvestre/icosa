@@ -1,5 +1,5 @@
 //! Where a scan is cut.
-use super::{LoopRange, atom, condition, whole};
+use super::{LoopRange, atom, condition};
 use crate::algebra::{Condition, Floor};
 use crate::name::Var;
 use crate::solver::Formula;
@@ -35,7 +35,7 @@ impl LoopRange {
     /// open.
     fn clip(&self, start: Option<&Int>, end: Option<&Int>) -> Self {
         let side = |bounds: &[Floor], limit: Option<Int>| {
-            let limit = limit.map(|x| whole(Affine::constant(x)));
+            let limit = limit.map(|x| Affine::constant(x).into());
             symbolic(bounds).cloned().chain(limit).collect()
         };
         let start = self.start().max(start.cloned());
@@ -97,7 +97,7 @@ fn add(bounds: &mut Vec<Floor>, bound: &Floor, lower: bool) {
     let old = bounds.iter().filter_map(|b| fixed(b, lower));
     let best = old.chain([value]).reduce(|a, b| if lower { a.max(b) } else { a.min(b) });
     bounds.retain(|b| b.numerator.value().is_none());
-    bounds.extend(best.map(|value| whole(Affine::constant(value))));
+    bounds.extend(best.map(|value| Floor::from(Affine::constant(value))));
 }
 
 impl Cut {

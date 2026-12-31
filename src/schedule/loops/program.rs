@@ -1,13 +1,24 @@
 //! How the levels of a schedule become loops.
+//!
+//! - `parts` splits the schedule into statements with a guard and levels.
+//! - `request` holds the regions, forms, needs and index values of a shape.
+//! - `generate` turns the levels into nodes, from the outermost to the innermost. It uses `cuts`
+//!   for cells, `copies` for unrolled loops, `index` for index values and `proof` for needs.
+//! - `context` answers what the enclosing nodes prove. `guards` and `ranges` use it to leave out
+//!   tests and bounds.
+//! - `finish` makes the nodes shorter.
+//! - `outline`, `text` and `width` read finished nodes.
 mod context;
 mod copies;
 mod cuts;
 mod finish;
 mod generate;
+mod guards;
 mod index;
 mod outline;
 mod parts;
 mod proof;
+mod ranges;
 mod request;
 mod text;
 mod width;
@@ -122,10 +133,6 @@ fn condition(Atom(form, test): Atom) -> Condition {
     Condition { form, test }
 }
 
-fn whole(numerator: Affine) -> Floor {
-    Floor { numerator, divisor: Int::one() }
-}
-
 impl LoopRange {
     fn new(
         lower: Vec<(Affine, Int)>,
@@ -224,33 +231,6 @@ impl LoopNode {
             Self::Call { .. } | Self::Launch { .. } => None,
         }
     }
-
-    /// Take over the body of the next node if both nodes bind or test the same.
-    fn absorb(&mut self, next: &mut Self) -> bool {
-        match (self, next) {
-            (
-                Self::Let { index, value, body },
-                Self::Let { index: other, value: same, body: more },
-            ) if index == other && value == same => body.append(more),
-            (Self::If { any, body }, Self::If { any: same, body: more }) if any == same => {
-                body.append(more);
-            }
-            _ => return false,
-        }
-        true
-    }
-}
-
-/// Merge neighbours that bind the same value or test the same conditions. The order of the calls
-/// stays.
-fn share(nodes: &mut Vec<LoopNode>) {
-    for mut node in std::mem::take(nodes) {
-        let absorbed = nodes.last_mut().is_some_and(|last| last.absorb(&mut node));
-        if !absorbed {
-            nodes.push(node);
-        }
-    }
-    nodes.iter_mut().filter_map(LoopNode::body_mut).for_each(share);
 }
 
 /// The points of a set of parameters.
@@ -286,11 +266,8 @@ impl Schedule {
         let domain = self.problem().domain();
         let plan =
             Plan::new(shape, domain, &fixed, &facts, |set, is_cut| self.region(set, is_cut))?;
-        let mut nodes = generate::lower(&parts, plan, &context)?;
-        context.tighten(&mut nodes)?;
-        let mut nodes = finish::substituted(nodes, &BTreeMap::new());
-        share(&mut nodes);
-        Context::default().assuming(&facts, nodes)
+        let nodes = generate::lower(&parts, plan, &context)?;
+        Context::default().assuming(&facts, finish::shorter(nodes, &context)?)
     }
 
     /// Prove for each scan whether its level carries a required pair, and set `parallel` where

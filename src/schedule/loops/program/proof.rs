@@ -1,5 +1,5 @@
 //! Proofs about finished loops.
-use super::context::Context;
+use super::context::{Context, example};
 use super::parts::present;
 use super::request::Site;
 use super::{LoopIndex, LoopNode, LoopRange, all, either, text, union};
@@ -7,6 +7,7 @@ use crate::name::Var;
 use crate::schedule::loops::shape::Need;
 use crate::solver::Formula;
 use crate::{Affine, Error, Int, Result, invalid};
+use num_integer::Integer;
 use num_traits::ToPrimitive;
 
 /// How the nodes of a request contain its loop.
@@ -16,7 +17,7 @@ pub(super) enum Extent<'a> {
     /// They are the body for the only value of the index.
     Single,
     /// They are the copies for the values of the index in these ranges.
-    Copies(&'a [LoopRange]),
+    Copies(Var, &'a [LoopRange]),
 }
 
 impl Need {
@@ -28,14 +29,13 @@ impl Need {
         extent: &Extent,
     ) -> Result<()> {
         match (self, extent) {
-            (Self::Fixed, Extent::Loop(x)) => fixed(nodes, *x, site.context),
+            (Self::Fixed, Extent::Loop(x)) => prove_fixed(nodes, *x, site.context),
             (Self::Fixed, Extent::Single) => exists(site),
-            (Self::Fixed, Extent::Copies(ranges)) => {
-                let Some(x) = site.x else { return Ok(()) };
-                count(x, ranges, site.context).map(drop)
+            (Self::Fixed, Extent::Copies(x, ranges)) => count(*x, ranges, site.context).map(drop),
+            (Self::Plain, Extent::Loop(x)) => prove_plain(nodes, site.context, Some(*x)),
+            (Self::Plain, Extent::Single | Extent::Copies(..)) => {
+                prove_plain(nodes, site.context, None)
             }
-            (Self::Plain, Extent::Loop(x)) => plain(nodes, site.context, Some(*x)),
-            (Self::Plain, Extent::Single | Extent::Copies(_)) => plain(nodes, site.context, None),
         }
     }
 }
@@ -45,7 +45,7 @@ fn varies(head: &str, what: &str) -> Error {
 }
 
 /// Set the count of each loop over `x`.
-fn fixed(nodes: &mut [LoopNode], x: Var, context: &Context) -> Result<()> {
+fn prove_fixed(nodes: &mut [LoopNode], x: Var, context: &Context) -> Result<()> {
     for node in nodes {
         match node {
             LoopNode::Let { index, .. } if index.var() == x => {}
@@ -59,7 +59,7 @@ fn fixed(nodes: &mut [LoopNode], x: Var, context: &Context) -> Result<()> {
                     return Err(varies(&node.head(), &format!("it is empty at {example}")));
                 }
                 let context = context.enter(node)?;
-                node.body_mut().map_or(Ok(()), |body| fixed(body, x, &context))?;
+                node.body_mut().map_or(Ok(()), |body| prove_fixed(body, x, &context))?;
             }
         }
     }
@@ -109,7 +109,7 @@ fn exists(site: &Site) -> Result<()> {
 
 /// Check that nothing inside the loops over `outside` depends on a test. A test that always holds
 /// goes. Without an index, `nodes` are inside the loop.
-fn plain(nodes: &mut Vec<LoopNode>, context: &Context, outside: Option<Var>) -> Result<()> {
+fn prove_plain(nodes: &mut Vec<LoopNode>, context: &Context, outside: Option<Var>) -> Result<()> {
     for mut node in std::mem::take(nodes) {
         let failed = |head: String, what: &str, example: String| {
             Err(invalid(format!("the loop is not plain: `{head}` {what} at {example}")))
@@ -123,7 +123,7 @@ fn plain(nodes: &mut Vec<LoopNode>, context: &Context, outside: Option<Var>) -> 
                 if let Some(example) = context.counterexample(&either(any))? {
                     return failed(node.head(), "does not hold", example);
                 }
-                plain(body, context, below)?;
+                prove_plain(body, context, below)?;
                 nodes.append(body);
                 continue;
             }
@@ -147,7 +147,7 @@ fn plain(nodes: &mut Vec<LoopNode>, context: &Context, outside: Option<Var>) -> 
             }
         }
         let inner = context.enter(&node)?;
-        node.body_mut().map_or(Ok(()), |body| plain(body, &inner, below))?;
+        node.body_mut().map_or(Ok(()), |body| prove_plain(body, &inner, below))?;
         nodes.push(node);
     }
     Ok(())
@@ -161,5 +161,26 @@ impl Context {
             return Ok(None);
         }
         self.counterexample(&range.tests(&Affine::variable(x)).project([x])?)
+    }
+
+    /// The iterations of `range` in some run of the loop, and the values around it.
+    fn iterations(&self, x: Var, range: &LoopRange) -> Result<Option<(Int, String)>> {
+        let mut point = self.sample()?;
+        let tests = self.reduced(&range.tests(&Affine::variable(x)));
+        for y in tests.names().into_iter().filter(|&y| y != x) {
+            point.entry(y).or_default();
+        }
+        let at = |y: Var| {
+            if y == x || y.is_local() {
+                Affine::variable(y)
+            } else {
+                Affine::constant(point.get(&y).cloned().unwrap_or_default())
+            }
+        };
+        let bounds = tests.replace(at).image_bounds(&Affine::variable(x))?;
+        let Some(bounds) = bounds else { return Ok(Some((Int::ZERO, example(&point)))) };
+        let ends = bounds.max.zip(bounds.min);
+        let count = |(last, first): (Int, Int)| (last - first).div_floor(&range.step) + 1;
+        Ok(ends.map(|ends| (count(ends), example(&point))))
     }
 }

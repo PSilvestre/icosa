@@ -4,7 +4,7 @@ use crate::algebra::{Floor, Side};
 use crate::name::Var;
 use crate::schedule::loops::partial::Fragment;
 use crate::schedule::{Level, Schedule};
-use crate::solver::{Formula, known};
+use crate::solver::{Clause, Formula, known};
 use crate::{Affine, Int, Name, Result};
 use num_integer::Integer;
 use num_traits::One;
@@ -76,10 +76,17 @@ impl Part {
     }
 
     /// The enclosing indices where an instance exists whose index `x` passes `tests`.
-    pub(super) fn present(&self, tests: &Formula, x: Option<Var>) -> Result<Formula> {
-        let guard = self.guard.and(tests)?;
+    pub(super) fn present(&self, tests: &Formula, x: Option<Var>) -> Result<Cow<'_, Formula>> {
+        let guard = if tests.clauses() == [Clause::new()] {
+            Cow::Borrowed(&self.guard)
+        } else {
+            Cow::Owned(self.guard.and(tests)?)
+        };
         let mut hidden = self.free.iter().copied().chain(x).peekable();
-        if hidden.peek().is_some() { guard.project(hidden) } else { Ok(guard) }
+        if hidden.peek().is_none() {
+            return Ok(guard);
+        }
+        guard.into_owned().project(hidden).map(Cow::Owned)
     }
 
     /// The same as conjunctions, each with its floors.
@@ -97,7 +104,7 @@ impl Part {
 pub(super) fn present(parts: &[Part], tests: &Formula, x: Option<Var>) -> Result<Formula> {
     let mut present = Formula::default();
     for part in parts {
-        present.append(part.present(tests, x)?);
+        present.append(part.present(tests, x)?.into_owned());
     }
     Ok(present)
 }

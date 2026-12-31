@@ -80,18 +80,18 @@ fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
             let pivot = rows.next_if(|row| !row[j].is_zero());
             let step = pivot.map_or(Int::ZERO, |row| row[j].clone());
             let modulus = &result.scale * &step;
-            if integral || pivot.is_none() {
-                if let Some(point) = outside(f, &residual[j], &modulus)? {
-                    let difference = vars
-                        .iter()
-                        .zip(&anchor)
-                        .map(|(v, a)| point.get(v).cloned().unwrap_or_default() - a);
-                    drop(rows);
-                    basis.push_row(difference);
-                    basis = basis.hermite()?.0;
-                    basis.retain_rows(|row| row.iter().any(|x| !x.is_zero()));
-                    continue 'enlarge;
-                }
+            if (integral || pivot.is_none())
+                && let Some(point) = outside(f, &residual[j], &modulus)?
+            {
+                let difference = vars
+                    .iter()
+                    .zip(&anchor)
+                    .map(|(v, a)| point.get(v).cloned().unwrap_or_default() - a);
+                drop(rows);
+                basis.push_row(difference);
+                basis = basis.hermite()?.0;
+                basis.retain_rows(|row| row.iter().any(|x| !x.is_zero()));
+                continue 'enlarge;
             }
             if pivot.is_none() {
                 result.tests.push(Atom::eq(residual[j].clone()));

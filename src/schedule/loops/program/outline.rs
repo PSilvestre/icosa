@@ -1,5 +1,5 @@
 //! Kernels from marked nodes.
-use super::{LoopIndex, LoopNode, finish, text, whole};
+use super::{LoopIndex, LoopNode, finish};
 use crate::{Affine, Name};
 use std::collections::BTreeSet;
 
@@ -66,14 +66,14 @@ impl Outliner {
     fn kernel(&mut self, arguments: &[LoopIndex], mut body: Vec<LoopNode>) -> usize {
         let mut parameters = Vec::with_capacity(arguments.len());
         for &index in arguments {
-            let mut name = text::index(index);
+            let mut name = index.to_string();
             while self.used.contains(&Name::from(name.as_str())) {
                 name.push('_');
             }
             parameters.push((index, Name::from(name.as_str())));
         }
         for &(index, name) in parameters.iter().rev() {
-            body = vec![LoopNode::Let { index, value: whole(Affine::parameter(name)), body }];
+            body = vec![LoopNode::Let { index, value: Affine::parameter(name).into(), body }];
         }
         let kernel = Kernel { parameters, body };
         let known = self.kernels.iter().position(|old| *old == kernel);

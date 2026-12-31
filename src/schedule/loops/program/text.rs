@@ -49,19 +49,14 @@ impl Condition {
     }
 }
 
-pub(super) fn index(x: LoopIndex) -> String {
-    match x {
-        LoopIndex::Outer(k) => format!("t{k}"),
-        LoopIndex::Coordinate(k) => format!("x{k}"),
-        LoopIndex::Floor(k) => format!("q{k}"),
-        LoopIndex::Parameter(name) => format!("${name}"),
-    }
+fn sum(form: &Affine) -> String {
+    LoopIndex::sum(form, |x| x.to_string())
 }
 
 fn clause(tests: &[Condition]) -> String {
     let tests = tests.iter().map(|condition| {
         let (left, operator, right) = condition.sides();
-        let (left, right) = (LoopIndex::sum(&left, index), LoopIndex::sum(&right, index));
+        let (left, right) = (sum(&left), sum(&right));
         match &condition.test {
             Test::Divisible(d, _) => format!("{} % {d} {operator} {right}", grouped(left)),
             _ => format!("{left} {operator} {right}"),
@@ -71,7 +66,7 @@ fn clause(tests: &[Condition]) -> String {
 }
 
 fn quotient(Floor { numerator, divisor }: &Floor, rounding: &str) -> String {
-    let x = LoopIndex::sum(numerator, index);
+    let x = sum(numerator);
     if divisor.is_one() { x } else { format!("{rounding}({} / {divisor})", grouped(x)) }
 }
 
@@ -88,7 +83,7 @@ fn interval(x: &str, range: &LoopRange) -> String {
     let upper = bound(&range.upper, "min", "floor");
     let mut text = format!("[{lower}, {upper}]");
     if !range.step.is_one() {
-        let phase = LoopIndex::sum(&range.phase, index);
+        let phase = sum(&range.phase);
         write!(text, " where {x} ≡ {phase} (mod {})", range.step).unwrap();
     }
     if !range.guard.is_empty() {
@@ -99,7 +94,7 @@ fn interval(x: &str, range: &LoopRange) -> String {
 
 /// A loop over `ranges` without its body.
 pub(super) fn scan(x: LoopIndex, ranges: &[LoopRange]) -> String {
-    let x = index(x);
+    let x = x.to_string();
     let ranges: Vec<_> = ranges.iter().map(|range| interval(&x, range)).collect();
     format!("for {x} in {}", ranges.join(" ∪ "))
 }
@@ -109,7 +104,7 @@ fn values(indices: &[Indices]) -> String {
     let mut out = String::new();
     for Indices { name, cases } in indices {
         let cases = cases.iter().map(|(tests, values)| {
-            let values: Vec<_> = values.iter().map(|value| LoopIndex::sum(value, index)).collect();
+            let values: Vec<_> = values.iter().map(sum).collect();
             let test =
                 if tests.is_empty() { String::new() } else { format!(" if {}", clause(tests)) };
             format!("[{}]{test}", values.join(", "))
@@ -127,13 +122,13 @@ impl LoopNode {
         };
         match self {
             Self::Let { index: x, value, .. } => {
-                format!("{} = {}", index(*x), quotient(value, "floor"))
+                format!("{} = {}", x, quotient(value, "floor"))
             }
             Self::If { any, .. } => format!("if {}", either(any)),
             Self::Assume { any, .. } => format!("assume {}", either(any)),
             Self::Mark { name, indices, .. } => format!("mark {name}{}", values(indices)),
             Self::Launch { kernel, arguments, indices } => {
-                let arguments: Vec<_> = arguments.iter().map(|&x| index(x)).collect();
+                let arguments: Vec<_> = arguments.iter().map(ToString::to_string).collect();
                 format!("launch {kernel}({}){}", arguments.join(", "), values(indices))
             }
             Self::Scan { index, parallel, ranges, .. } => {

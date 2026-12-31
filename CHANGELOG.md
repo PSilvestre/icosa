@@ -21,7 +21,8 @@ instances is unchanged.
 - `outline` moves marked loops into kernels and leaves launches in the host program.
 - The facts about parameters can be any set. The generated code checks them first.
 - `lower` accepts schedules with a level such as `i % 2`. It returned `Unsupported`.
-- Loops no longer repeat a guard that their bounds imply.
+- Loops no longer repeat a guard that their bounds imply. A loop of at most one iteration, such as
+  that of the last tile, becomes a test.
 - Relations with nested quotients, such as `floor(i / 4) mod 3`, have explicit pieces. They
   returned `Unsupported`.
 - Python has `Shape`, `Loops`, `Form`, `Kernel`, `rust`, `outline` and `Schedule.whole`.

@@ -466,6 +466,19 @@ fn floor_values(row: &[Atom], x: Var, unknown: &BTreeSet<Var>) -> Vec<FloorKey> 
     floors.filter(|(n, _)| n.variables().all(|v| !unknown.contains(&v))).collect()
 }
 
+impl Piece {
+    /// `floor` as an affine form that reads the floors of the piece, if one of them gives it.
+    pub(crate) fn stated(&self, floor: &Floor) -> Option<Affine> {
+        let key = (floor.numerator.clone(), floor.divisor.clone());
+        let (whole, rest) = reduced_floor(&key);
+        let Some((sign, (numerator, divisor))) = rest else { return Some(whole) };
+        let k = self.floors.iter().position(|old| {
+            *old == Floor { numerator: numerator.clone(), divisor: divisor.clone() }
+        })?;
+        Some(whole + Affine::variable(Var::Output(u16::try_from(k).ok()?)) * sign)
+    }
+}
+
 /// `floor(numerator / divisor)` as `whole + sign * floor(n / d)`. The coefficients of `n` are
 /// centred residues without a common factor with `d`, the first one is positive, and the
 /// constant is in `0..d`. Floors that differ by an affine form or by the direction of rounding

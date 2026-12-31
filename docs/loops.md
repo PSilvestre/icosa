@@ -99,7 +99,8 @@ cut the region first, so that it has loops of its own.
   them from the others.
 
 `whole(depth)` returns the tiles, as values of the first `depth` levels, from which
-the bounds of the domain remove no point. Skewed tiles work too. A level without a constant
+the bounds of the domain remove no point. Skewed tiles work too, and so does a wavefront,
+whose first level is a sum of tile indices. A level without a constant
 extent for a fixed tile does not count. A stride that all instances share, such as
 `(i + j) % 2 = 0`, is not a bound.
 
@@ -126,6 +127,9 @@ Blocks start at the first iteration. Aligned blocks start at multiples of `by`, 
 that a remainder by `by` is constant in each copy. A loop with several lower bounds has
 aligned blocks too. A mark or a need of an unrolled loop applies to its loop over blocks.
 A loop that is always shorter than a block stays as it is.
+
+A loop whose bounds leave at most one iteration becomes a binding and a test, as for the
+last, partial tile.
 
 To unroll and jam, tile the loops and request `Flat` for the point loops within the whole
 tiles. This gives blocks of 4 by 2 iterations:

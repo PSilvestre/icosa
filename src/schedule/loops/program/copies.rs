@@ -1,7 +1,7 @@
 //! Which copies of its body replace a loop.
 use super::context::Context;
 use super::cuts::Cut;
-use super::{LoopIndex, LoopNode, LoopRange, text, whole};
+use super::{LoopIndex, LoopNode, LoopRange, text};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
 use crate::{Affine, Int, Result, invalid};
@@ -43,7 +43,7 @@ impl Names {
         let Floor { numerator, divisor } = bound;
         let LoopRange { phase, step, .. } = range;
         let numerator = numerator.clone() - phase.clone() * divisor.clone();
-        let quotient = self.value(ceiling(numerator, divisor.clone() * step), fresh);
+        let quotient = self.value(Floor::ceiling(numerator, divisor.clone() * step), fresh);
         phase.clone() + quotient * step.clone()
     }
 
@@ -61,11 +61,6 @@ impl Names {
             vec![LoopNode::Let { index: LoopIndex::of(x), value, body }]
         })
     }
-}
-
-/// `ceil(numerator / divisor)` as a floor.
-pub(super) fn ceiling(numerator: Affine, divisor: Int) -> Floor {
-    Floor { numerator: numerator + Affine::constant(divisor.clone() - 1), divisor }
 }
 
 /// The least progression with the values of `ranges`, which have the same bounds.
@@ -119,28 +114,28 @@ impl Blocks {
         // The values of block `q` start at `origin + stride*q`.
         let limit = |Floor { numerator, divisor }: &Floor, offset: Int| {
             let start = origin.clone() + Affine::constant(offset);
-            (numerator.clone() - start * divisor.clone(), divisor * &stride)
+            let numerator = numerator.clone() - start * divisor.clone();
+            Floor { numerator, divisor: divisor * &stride }
         };
-        let floor = |(numerator, divisor)| Floor { numerator, divisor };
         let lower = match start {
-            Some(_) => vec![(Affine::default(), Int::one())],
+            Some(_) => vec![Affine::default().into()],
             None => range.lower.iter().map(|b| limit(b, Int::ZERO)).collect(),
         };
         let last = &range.step * Int::from(by - 1);
-        let upper: Vec<_> = range.upper.iter().map(|b| floor(limit(b, last.clone()))).collect();
+        let upper: Vec<_> = range.upper.iter().map(|b| limit(b, last.clone())).collect();
         let value = |q: Affine| origin.clone() + q * stride.clone();
         let mut cut = Cut::default();
-        for (n, d) in &lower {
-            let first = names.value(ceiling(n.clone(), d.clone()), fresh);
-            cut.lower.push(whole(value(first)));
+        for Floor { numerator, divisor } in &lower {
+            let first = names.value(Floor::ceiling(numerator.clone(), divisor.clone()), fresh);
+            cut.lower.push((value(first)).into());
         }
         for bound in &upper {
             let next = names.value(bound.clone(), fresh) + Affine::constant(1);
-            cut.upper.push(whole(value(next) - Affine::constant(1)));
+            cut.upper.push((value(next) - Affine::constant(1)).into());
         }
         let numbers = LoopRange {
             guard: range.guard.clone(),
-            lower: lower.into_iter().map(floor).map(|b| b.reduced(true)).collect(),
+            lower: lower.into_iter().map(|b| b.reduced(true)).collect(),
             upper: upper.into_iter().map(|b| b.reduced(false)).collect(),
             phase: Affine::default(),
             step: Int::one(),

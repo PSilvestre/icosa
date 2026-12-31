@@ -13,6 +13,8 @@ use std::iter;
 /// The callbacks of a program.
 #[derive(Clone, Copy)]
 struct Callbacks {
+    /// Some statement runs outside the kernels.
+    calls: bool,
     /// Each call gives a second array, with the index values.
     values: bool,
     /// Kernels have a callback of their own.
@@ -21,6 +23,7 @@ struct Callbacks {
 
 impl Callbacks {
     fn of(nodes: &[LoopNode]) -> Self {
+        let call = |node: &LoopNode| matches!(node, LoopNode::Call { .. });
         let launch = |node: &LoopNode| matches!(node, LoopNode::Launch { .. });
         let valued = |node: &LoopNode| match node {
             LoopNode::Call { indices, .. } | LoopNode::Launch { indices, .. } => {
@@ -29,6 +32,7 @@ impl Callbacks {
             _ => false,
         };
         Self {
+            calls: LoopNode::walk(nodes).any(call),
             values: LoopNode::walk(nodes).any(valued),
             launches: LoopNode::walk(nodes).any(launch),
         }
@@ -513,12 +517,13 @@ fn function(
     let integer = emitter.integer();
     let mut text = format!("    fn {name}(");
     text.extend(params.values().map(|slot| format!("p{slot}: {integer}, ")));
-    let callbacks = callbacks.all().filter(|_| name != "context");
-    let callbacks = callbacks.map(|(name, types)| {
-        let used = emitter.body.contains(&format!("{name}("));
-        format!("{}: &mut impl FnMut({types})", if used { name } else { "_" })
-    });
-    text.push_str(&callbacks.collect::<Vec<_>>().join(", "));
+    if name != "context" {
+        let arguments = callbacks.all().map(|(name, types)| {
+            let unused = name == "emit" && !callbacks.calls;
+            format!("{}: &mut impl FnMut({types})", if unused { "_" } else { name })
+        });
+        text.push_str(&arguments.collect::<Vec<_>>().join(", "));
+    }
     text.push(')');
     text.push_str(if wide { " -> Result<(), &'static str> {\n" } else { " {\n" });
     if !emitter.helpers.is_empty() {

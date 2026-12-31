@@ -1,5 +1,5 @@
 //! Shorter nodes with the same calls.
-use super::{Context, LoopIndex, LoopNode, LoopRange, whole};
+use super::{Context, LoopIndex, LoopNode, LoopRange};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
 use crate::solver::known;
@@ -7,12 +7,33 @@ use crate::{Affine, Name, Result};
 use num_integer::Integer;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// `nodes` without bounds and guards that others prove, constant indices, and neighbours that
+/// bind or test the same. `context` holds around them.
+pub(super) fn shorter(mut nodes: Vec<LoopNode>, context: &Context) -> Result<Vec<LoopNode>> {
+    context.tighten(&mut nodes)?;
+    let mut nodes = substituted(nodes, &Constants::new());
+    share(&mut nodes);
+    Ok(nodes)
+}
+
+/// Merge neighbours that bind the same value or test the same conditions. The order of the calls
+/// stays.
+fn share(nodes: &mut Vec<LoopNode>) {
+    for mut node in std::mem::take(nodes) {
+        let absorbed = nodes.last_mut().is_some_and(|last| last.absorb(&mut node));
+        if !absorbed {
+            nodes.push(node);
+        }
+    }
+    nodes.iter_mut().filter_map(LoopNode::body_mut).for_each(share);
+}
+
 /// The indices with a constant value.
 type Constants = BTreeMap<Var, Affine>;
 
 /// `nodes` with the value of each constant index in place of the index. Only a coordinate keeps
 /// its binding, because a call reads it.
-pub(super) fn substituted(nodes: Vec<LoopNode>, constants: &Constants) -> Vec<LoopNode> {
+fn substituted(nodes: Vec<LoopNode>, constants: &Constants) -> Vec<LoopNode> {
     let mut out = Vec::with_capacity(nodes.len());
     for mut node in nodes {
         node.forms_mut(&mut |form: &mut Affine| *form = form.replace(&known(constants)));
@@ -50,13 +71,28 @@ fn bind(
     constants.insert(index.var(), constant.clone());
     let body = substituted(body, &constants);
     if matches!(index, LoopIndex::Coordinate(_)) {
-        out.push(LoopNode::Let { index, value: whole(constant), body });
+        out.push(LoopNode::Let { index, value: constant.into(), body });
     } else {
         out.extend(body);
     }
 }
 
 impl LoopNode {
+    /// Take over the body of the next node if both nodes bind or test the same.
+    fn absorb(&mut self, next: &mut Self) -> bool {
+        match (self, next) {
+            (
+                Self::Let { index, value, body },
+                Self::Let { index: other, value: same, body: more },
+            ) if index == other && value == same => body.append(more),
+            (Self::If { any, body }, Self::If { any: same, body: more }) if any == same => {
+                body.append(more);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Call `visit` with each form that the node itself reads.
     fn forms_mut(&mut self, visit: &mut impl FnMut(&mut Affine)) {
         match self {
@@ -157,7 +193,7 @@ fn is_loose(nodes: &[LoopNode]) -> bool {
 
 impl Context {
     /// Remove each bound and guard that the other bounds of its range and the enclosing nodes prove.
-    pub(super) fn tighten(&self, nodes: &mut [LoopNode]) -> Result<()> {
+    fn tighten(&self, nodes: &mut [LoopNode]) -> Result<()> {
         for node in nodes {
             if let LoopNode::Scan { index, ranges, .. } = node {
                 for range in ranges {
@@ -173,25 +209,6 @@ impl Context {
             if let LoopNode::Scan { index, ranges, .. } = node {
                 for range in ranges {
                     self.drop_guards(index.var(), range)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Remove each bound that the other bounds of `range` prove here.
-    pub(super) fn drop_bounds(&self, x: Var, range: &mut LoopRange) -> Result<()> {
-        let sides: [fn(&mut LoopRange) -> &mut Vec<Floor>; 2] =
-            [|range| &mut range.lower, |range| &mut range.upper];
-        for side in sides {
-            for i in (0..side(range).len()).rev() {
-                if side(range).len() < 2 {
-                    break;
-                }
-                let old = range.clone();
-                side(range).remove(i);
-                if !self.covers(x, &old, range)? {
-                    *range = old;
                 }
             }
         }

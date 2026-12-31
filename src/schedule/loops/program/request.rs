@@ -328,7 +328,7 @@ impl Plan {
         self.lookups.iter().filter(move |lookup| lookup.is_for(target, marks))
     }
 
-    /// Whether a form of the kinds or a need can select a loop of `parts` at one of `levels`.
+    /// Whether a request of one of the kinds can select a loop of `parts` at one of `levels`.
     pub(super) fn asks(
         &self,
         parts: &[Part],
@@ -336,10 +336,10 @@ impl Plan {
         kinds: &[Kind],
     ) -> bool {
         levels.any(|level| {
-            let form = |(s, form): &(Selection, Form)| {
-                kinds.contains(&form.kind()) && s.fits(parts, level)
-            };
-            self.forms.iter().any(form) || self.needs.iter().any(|(s, _)| s.fits(parts, level))
+            let forms = self.forms.iter().map(|(selection, form)| (selection, form.kind()));
+            let needs = self.needs.iter().map(|(selection, _)| (selection, Kind::Need));
+            let mut all = forms.chain(needs);
+            all.any(|(selection, kind)| kinds.contains(&kind) && selection.fits(parts, level))
         })
     }
 
@@ -409,16 +409,17 @@ pub(super) enum Copies {
     All,
 }
 
-/// Forms of one kind replace each other.
+/// Which question a request answers. Forms of one kind replace each other.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Separation,
     Copies,
     Mark,
+    Need,
 }
 
 impl Kind {
-    pub(super) const ALL: [Self; 3] = [Self::Separation, Self::Copies, Self::Mark];
+    pub(super) const ALL: [Self; 4] = [Self::Separation, Self::Copies, Self::Mark, Self::Need];
 }
 
 impl Form {

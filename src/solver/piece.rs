@@ -4,6 +4,7 @@ use crate::name::Var;
 use crate::runtime::Traversal;
 use crate::{Error, Int, Name, Result, Values, invalid};
 use num_integer::Integer;
+use std::fmt;
 
 /// A variable of an executable form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -16,6 +17,18 @@ pub enum Index {
     /// Coordinate `k` of an enclosing scope, counted from the outermost one. The pieces of a
     /// set or a relation have none.
     Outer(u32),
+}
+
+/// The name in printed loops.
+impl fmt::Display for Index {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Outer(k) => write!(f, "t{k}"),
+            Self::Coordinate(k) => write!(f, "x{k}"),
+            Self::Floor(k) => write!(f, "q{k}"),
+            Self::Parameter(name) => write!(f, "${name}"),
+        }
+    }
 }
 
 impl Index {
@@ -57,7 +70,18 @@ pub struct Floor {
     pub divisor: Int,
 }
 
+impl From<Affine> for Floor {
+    fn from(numerator: Affine) -> Self {
+        Self { numerator, divisor: Int::ONE }
+    }
+}
+
 impl Floor {
+    /// `ceil(numerator / divisor)`.
+    pub(crate) fn ceiling(numerator: Affine, divisor: Int) -> Self {
+        Self { numerator: numerator + Affine::constant(divisor.clone() - 1), divisor }
+    }
+
     /// The bounds `0 <= numerator - divisor*x < divisor`, which make `x` the floor.
     pub(crate) fn bounds(&self, x: Var) -> [Atom; 2] {
         let multiple = Affine::variable(x) * self.divisor.clone();
@@ -105,17 +129,6 @@ impl Piece {
     /// The floors in definition order. [`Index::Floor`] is a position in this list.
     pub fn floors(&self) -> &[Floor] {
         &self.floors
-    }
-
-    /// `floor` as an affine form that reads the floors of the piece, if one of them gives it.
-    pub(crate) fn stated(&self, floor: &Floor) -> Option<Affine> {
-        let key = (floor.numerator.clone(), floor.divisor.clone());
-        let (whole, rest) = super::definitions::reduced_floor(&key);
-        let Some((sign, (numerator, divisor))) = rest else { return Some(whole) };
-        let k = self.floors.iter().position(|old| {
-            *old == Floor { numerator: numerator.clone(), divisor: divisor.clone() }
-        })?;
-        Some(whole + Affine::variable(Var::Output(u16::try_from(k).ok()?)) * sign)
     }
 
     /// The conditions, which all hold on the piece.

@@ -84,7 +84,7 @@ a context shared by a group of objects. Icosa passes them per call.
 | `schedule_max_coefficient`, `schedule_max_constant_term`, `schedule_parametric` | `AffineOptions::max_coefficient`, `max_offset`, `parametric` |
 | `schedule_outer_coincidence`, `schedule_maximize_coincidence` | `Goals::parallel` on named rules. Check with `is_parallel`. |
 | `schedule_whole_component`, `schedule_serialize_sccs` | `Fusion::Joint`, `Auto` or `Separate` |
-| `ast_build_group_coscheduled`, `ast_build_separation_bounds` | Automatic |
+| `ast_build_group_coscheduled`, `ast_build_separation_bounds` | Not needed |
 | Band options `atomic`, `separate`, `unroll` | [`Form::Whole`, `Separate`, `Flat`](loops.md#choose-a-form) for any selection of loops |
 | Band option `isolate` | [`Shape::cut`](loops.md#cut-around-a-region), with several regions of any depth. `Schedule::whole` computes the full tiles. |
 | Context of `isl_ast_build` | The `context` of [`Schedule::lower`](loops.md#facts-about-parameters). The generated code checks it. |

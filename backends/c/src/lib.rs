@@ -82,6 +82,8 @@ fn quoted(name: Name) -> Result<String> {
 /// The functions that the caller supplies.
 #[derive(Clone, Copy)]
 struct Callbacks {
+    /// Some statement runs outside the kernels.
+    calls: bool,
     /// Each gets a second array, with the index values.
     values: bool,
     /// Kernels have a function of their own.
@@ -90,6 +92,7 @@ struct Callbacks {
 
 impl Callbacks {
     fn of(nodes: &[LoopNode]) -> Self {
+        let call = |node: &LoopNode| matches!(node, LoopNode::Call { .. });
         let launch = |node: &LoopNode| matches!(node, LoopNode::Launch { .. });
         let valued = |node: &LoopNode| match node {
             LoopNode::Call { indices, .. } | LoopNode::Launch { indices, .. } => {
@@ -98,6 +101,7 @@ impl Callbacks {
             _ => false,
         };
         Self {
+            calls: LoopNode::walk(nodes).any(call),
             values: LoopNode::walk(nodes).any(valued),
             launches: LoopNode::walk(nodes).any(launch),
         }
@@ -286,16 +290,24 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Set `take` after `then`, if no earlier attempt did and all `tests` hold.
+    fn attempt(
+        &mut self,
+        tests: &[Condition],
+        then: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.open("if (!take) do ");
+        self.guard(tests)?;
+        then(self)?;
+        self.line("take = 1;");
+        self.close(" while (0);");
+        Ok(())
+    }
+
     /// Set `take` if some clause of `any` holds.
     fn take(&mut self, any: &[Vec<Condition>]) -> Result<()> {
         self.line("int take = 0;");
-        for all in any {
-            self.open("if (!take) do ");
-            self.guard(all)?;
-            self.line("take = 1;");
-            self.close(" while (0);");
-        }
-        Ok(())
+        any.iter().try_for_each(|all| self.attempt(all, |_| Ok(())))
     }
 
     fn choose(&mut self, any: &[Vec<Condition>], body: &[LoopNode]) -> Result<()> {
@@ -343,14 +355,13 @@ impl Writer<'_> {
             self.open("");
             self.line("int take = 0;");
             for (tests, values) in cases {
-                self.open("if (!take) do ");
-                self.guard(tests)?;
-                for (i, value) in values.iter().enumerate() {
-                    let value = self.affine(value)?;
-                    self.line(&format!("v{choice}[{i}] = {value};"));
-                }
-                self.line("take = 1;");
-                self.close(" while (0);");
+                self.attempt(tests, |writer| {
+                    for (i, value) in values.iter().enumerate() {
+                        let value = writer.affine(value)?;
+                        writer.line(&format!("v{choice}[{i}] = {value};"));
+                    }
+                    Ok(())
+                })?;
             }
             self.close("");
             items.extend((0..arity).map(|i| format!("v{choice}[{i}]")));
@@ -457,10 +468,8 @@ fn function(
     }
     let arguments = arguments.join(", ");
     let mut head = format!("static {result} {}_{suffix}({arguments}) {{\n", options.name);
-    if role != Role::Context {
-        for name in callbacks.names().filter(|name| !writer.body.contains(&format!("{name}(ctx"))) {
-            writeln!(head, "    (void){name};").unwrap();
-        }
+    if role != Role::Context && !callbacks.calls {
+        head.push_str("    (void)emit;\n");
     }
     Ok((head + &writer.body + "}\n\n", writer.sums > 0))
 }
