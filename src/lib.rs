@@ -57,6 +57,8 @@ mod guides {
     mod algebra {}
     #[doc = include_str!("../docs/scheduling.md")]
     mod scheduling {}
+    #[doc = include_str!("../docs/loops.md")]
+    mod loops {}
     #[doc = include_str!("../docs/replay.md")]
     mod replay {}
     #[doc = include_str!("../docs/storage-proofs.md")]

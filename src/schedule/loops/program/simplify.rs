@@ -275,11 +275,13 @@ impl Context {
         self.proves(&tests(range), row)
     }
 
-    /// `range` without the conditions that hold here. `None` if it is empty here.
+    /// `range` without the conditions that hold here or wherever its bounds leave a value. `None`
+    /// if it is empty here.
     fn member(&self, x: Var, mut range: LoopRange) -> Result<Option<Member>> {
         if !range.guard.is_empty() {
-            let guard = Formula::all(range.guard.iter().map(atom));
-            let Some(open) = self.open(&Formula::all([]), &guard)? else { return Ok(None) };
+            let guard = Formula::all(std::mem::take(&mut range.guard).iter().map(atom));
+            let bounds = self.reduced(&range.tests(&Affine::variable(x)));
+            let Some(open) = self.open(&bounds, &guard)? else { return Ok(None) };
             range.guard = open.into_iter().map(condition).collect();
         }
         let tests = self.reduced(&range.tests(&Affine::variable(x)));

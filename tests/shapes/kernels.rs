@@ -13,7 +13,7 @@ fn a_kernel_reads_the_indices_around_it_as_parameters() -> Result<()> {
     let square = mapped("domain=[N]->{A[i,j]:0<=i,j<N}", "{A[i,j]->[i,j]}")?;
     let nodes = check(&square, &kernel_shape(1), -1..9, plain)?;
     let (host, kernels) = outline(nodes, "mark");
-    assert_eq!(text(&host), "for x0 in [0, $N - 1] if $N >= 1:\n    launch 0(x0)");
+    assert_eq!(text(&host), "for x0 in [0, $N - 1]:\n    launch 0(x0)");
     let [Kernel { parameters, body }] = kernels.as_slice() else { panic!("{kernels:?}") };
     let [(LoopIndex::Coordinate(0), _)] = parameters[..] else { panic!("{parameters:?}") };
     let expected = "x0 = $x0\nfor x1 in [0, $N - 1]:\n    emit A[x0, x1]";
