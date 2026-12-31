@@ -2,8 +2,7 @@
 use super::context::Context;
 use super::parts::present;
 use super::request::Site;
-use super::{LoopIndex, LoopNode, LoopRange, all, text, union};
-use crate::algebra::Condition;
+use super::{LoopIndex, LoopNode, LoopRange, all, either, text, union};
 use crate::name::Var;
 use crate::schedule::loops::shape::Need;
 use crate::solver::Formula;
@@ -144,15 +143,6 @@ fn plain(nodes: &mut Vec<LoopNode>, context: &Context, outside: Option<Var>) -> 
         nodes.push(node);
     }
     Ok(())
-}
-
-/// One of the conjunctions.
-pub(super) fn either(any: &[Vec<Condition>]) -> Formula {
-    let mut either = Formula::default();
-    for tests in any {
-        either.append(all(tests));
-    }
-    either
 }
 
 impl Context {

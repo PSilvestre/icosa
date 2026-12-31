@@ -3,7 +3,7 @@ use super::context::Context;
 use super::cuts::Cut;
 use super::index::Lookup;
 use super::parts::Part;
-use crate::algebra::Side;
+use crate::algebra::{Condition, Side};
 use crate::name::Var;
 use crate::schedule::loops::shape::{Form, Loops, Need, Place, Shape};
 use crate::solver::{Formula, known};
@@ -34,6 +34,10 @@ impl Region {
         Ok(Self { depth, inside, outside, cut: None })
     }
 
+    fn is_cut(&self) -> bool {
+        self.cut.is_some()
+    }
+
     /// Whether a level from `level` on decides membership.
     fn is_open(&self, level: usize) -> bool {
         self.depth > level
@@ -54,14 +58,23 @@ impl Region {
         }
     }
 
-    /// Where to cut the scan of `x`, the value of `level`.
+    /// Where to cut the scan of `x`, the value of `level`. A test of only parameters waits for the
+    /// last level, whose loops the bounds mostly decide.
     pub(super) fn cuts(&self, x: Var, level: usize) -> Result<Vec<Cut>> {
         let Some(cut) = self.cut.as_ref().filter(|_| self.is_open(level)) else {
             return Ok(Vec::new());
         };
         let inner: Vec<_> = (level + 1..self.depth).map(|k| Side::Temporary.var(k)).collect();
         let points = cut.substitute(Side::Temporary.var(level), &Affine::variable(x));
-        Cut::covers(&points, x, &inner)
+        let mut cuts = Cut::covers(&points, x, &inner)?;
+        if !inner.is_empty() {
+            let reads_index =
+                |test: &Condition| test.form.variables().any(|x| !matches!(x, Var::Parameter(_)));
+            for cut in &mut cuts {
+                cut.guard.retain(reads_index);
+            }
+        }
+        Ok(cuts)
     }
 
     /// The points of `region` that `parts` reach where `tests` hold, or those outside it.
@@ -209,7 +222,7 @@ impl Selection {
         }
         let outside = self.outside.as_ref();
         let outside = outside.map_or_default(|at| format!(". One is outside at {at}"));
-        let is_cut = self.region.is_none_or(|k| regions[k].cut.is_some());
+        let is_cut = self.region.is_none_or(|k| regions[k].is_cut());
         let hint = if is_cut { "" } else { ". Cut the region, so that it has loops of its own" };
         Err(invalid(format!("a request selects none of {loops}{outside}{hint}")))
     }

@@ -15,21 +15,50 @@ fn a_cut_stays_within_its_region() -> Result<()> {
     let map = "{A[i,j,k]->[i,i+j,i+k]}";
     let cube = mapped("domain=[N]->{A[i,j,k]:0<=i,j,k<N}", map)?;
     assert!(calls(&cube.edit(&[tile(&[32, 32, 32])])?, 3)? <= 7);
-    let stencil = "domain=[T,N]->{S[t,i]:0<=t<T and 0<=i<N}";
-    let inner = "[T,N]->{S[t,i]:1<=i<N-1}".parse()?;
-    let nodes = mapped(stencil, "{S[t,i]->[t,i]}")?
-        .lower(&"[T,N]->{:N>=3}".parse()?, &Shape::default().cut(inner))?;
+    let hyper = "domain=[N]->{A[i,j,k,l]:0<=i,j,k,l<N}";
+    let hyper = mapped(hyper, "{A[i,j,k,l]->[i,i+j,i+k,i+l]}")?;
+    assert!(calls(&hyper.edit(&[tile(&[32, 32, 32, 32])])?, 4)? <= 9);
+    Ok(())
+}
+
+#[test]
+fn the_boundary_of_a_stencil_has_its_own_loops() -> Result<()> {
+    let square = mapped("domain=[N]->{S[i,j]:0<=i,j<N}", "{S[i,j]->[i,j]}")?;
+    let inner = "[N]->{S[i,j]:1<=i<N-1 and 1<=j<N-1}".parse()?;
+    let nodes = check(&square, &Shape::default().cut(inner), -1..9, plain)?;
     assert_eq!(
-        text(&nodes).lines().skip(1).collect::<Vec<_>>().join("\n"),
+        text(&nodes),
         "\
-for x0 in [0, $T - 1]:
+if $N >= 1:
+    x0 = 0
+    for x1 in [0, $N - 1]:
+        emit S[x0, x1]
+for x0 in [1, $N - 2]:
     x1 = 0
     emit S[x0, x1]
     for x1 in [1, $N - 2]:
         emit S[x0, x1]
     x1 = $N - 1
-    emit S[x0, x1]"
+    emit S[x0, x1]
+if $N >= 2:
+    x0 = $N - 1
+    for x1 in [0, $N - 1]:
+        emit S[x0, x1]"
     );
+    Ok(())
+}
+
+#[test]
+fn index_values_read_the_loops_around_them() -> Result<()> {
+    let line = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[i]}")?.edit(&[tile(&[32])])?;
+    let ring = |text: &str| Ok::<_, icosa::Error>(Shape::default().index("v", text.parse()?));
+    let nodes = line.lower(&Set::universe(), &ring("{A[i]->[i mod 32,floor(i/32)]}")?)?;
+    let text = text(&nodes);
+    assert!(text.ends_with("emit A[x0] v=[x0 - 32 * t0, t0]"), "{text}");
+    check(&line, &ring("{A[i]->[floor(i/4) mod 3]}")?, -1..70, |point, _| {
+        let x: i64 = (&point.coordinates[0]).try_into().unwrap();
+        format!("{point} {}", x / 4 % 3)
+    })?;
     Ok(())
 }
 

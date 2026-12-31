@@ -22,6 +22,8 @@ instances is unchanged.
 - The facts about parameters can be any set. The generated code checks them first.
 - `lower` accepts schedules with a level such as `i % 2`. It returned `Unsupported`.
 - Loops no longer repeat a guard that their bounds imply.
+- Relations with nested quotients, such as `floor(i / 4) mod 3`, have explicit pieces. They
+  returned `Unsupported`.
 - Python has `Shape`, `Loops`, `Form`, `Kernel`, `rust`, `outline` and `Schedule.whole`.
 
 ### Breaking changes: Rust

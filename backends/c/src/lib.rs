@@ -401,7 +401,7 @@ impl Writer<'_> {
                     self.close("");
                 }
                 LoopNode::Mark { name, body, .. } => {
-                    self.line(&format!("/* {} */", quoted(*name)?));
+                    self.line(&format!("// {}", quoted(*name)?));
                     self.nodes(body)?;
                 }
                 LoopNode::Call { name, arity, indices } => {

@@ -7,7 +7,7 @@ use crate::{
 use engine::{
     self as rs, Affine,
     algebra::{Condition, Floor},
-    schedule::{Indices, LoopIndex, LoopRange},
+    schedule::{Indices, LoopIndex, LoopNode as Node, LoopRange},
 };
 use pyo3::{prelude::*, types::PyTuple};
 
@@ -20,7 +20,7 @@ fn index(axis: LoopIndex) -> String {
     }
 }
 
-pub(super) fn describe(nodes: &[rs::schedule::LoopNode]) -> String {
+pub(super) fn describe(nodes: &[Node]) -> String {
     if nodes.is_empty() {
         return "pass".to_owned();
     }
@@ -61,7 +61,7 @@ fn range(
 /// None. `str` gives pseudocode.
 #[pyclass(frozen, eq, module = "icosa")]
 #[derive(PartialEq)]
-pub(crate) struct LoopNode(rs::schedule::LoopNode);
+pub(crate) struct LoopNode(Node);
 
 #[pymethods]
 impl LoopNode {
@@ -77,13 +77,13 @@ impl LoopNode {
     #[getter]
     fn kind(&self) -> &'static str {
         match self.0 {
-            rs::schedule::LoopNode::Let { .. } => "let",
-            rs::schedule::LoopNode::If { .. } => "if",
-            rs::schedule::LoopNode::Scan { .. } => "scan",
-            rs::schedule::LoopNode::Assume { .. } => "assume",
-            rs::schedule::LoopNode::Mark { .. } => "mark",
-            rs::schedule::LoopNode::Call { .. } => "call",
-            rs::schedule::LoopNode::Launch { .. } => "launch",
+            Node::Let { .. } => "let",
+            Node::If { .. } => "if",
+            Node::Scan { .. } => "scan",
+            Node::Assume { .. } => "assume",
+            Node::Mark { .. } => "mark",
+            Node::Call { .. } => "call",
+            Node::Launch { .. } => "launch",
         }
     }
 
@@ -91,8 +91,7 @@ impl LoopNode {
     #[getter]
     fn index(&self) -> Option<String> {
         match self.0 {
-            rs::schedule::LoopNode::Let { index: axis, .. }
-            | rs::schedule::LoopNode::Scan { index: axis, .. } => Some(index(axis)),
+            Node::Let { index: axis, .. } | Node::Scan { index: axis, .. } => Some(index(axis)),
             _ => None,
         }
     }
@@ -101,7 +100,7 @@ impl LoopNode {
     #[getter]
     fn value(&self, py: Python<'_>) -> PyResult<Option<((Integer, Tuple), Integer)>> {
         match &self.0 {
-            rs::schedule::LoopNode::Let { value, .. } => floor(py, value).map(Some),
+            Node::Let { value, .. } => floor(py, value).map(Some),
             _ => Ok(None),
         }
     }
@@ -110,7 +109,7 @@ impl LoopNode {
     #[getter]
     fn guards(&self, py: Python<'_>) -> PyResult<Option<Tuple>> {
         match &self.0 {
-            rs::schedule::LoopNode::If { any, .. } | rs::schedule::LoopNode::Assume { any, .. } => {
+            Node::If { any, .. } | Node::Assume { any, .. } => {
                 tuple(py, any.iter().map(|all| conditions(py, all))).map(Some)
             }
             _ => Ok(None),
@@ -121,9 +120,7 @@ impl LoopNode {
     #[getter]
     fn ranges(&self, py: Python<'_>) -> PyResult<Option<Tuple>> {
         match &self.0 {
-            rs::schedule::LoopNode::Scan { ranges, .. } => {
-                tuple(py, ranges.iter().map(|r| range(py, r))).map(Some)
-            }
+            Node::Scan { ranges, .. } => tuple(py, ranges.iter().map(|r| range(py, r))).map(Some),
             _ => Ok(None),
         }
     }
@@ -132,8 +129,7 @@ impl LoopNode {
     #[getter]
     fn level(&self) -> Option<usize> {
         match self.0 {
-            rs::schedule::LoopNode::Scan { level, .. }
-            | rs::schedule::LoopNode::Mark { level, .. } => Some(level),
+            Node::Scan { level, .. } | Node::Mark { level, .. } => Some(level),
             _ => None,
         }
     }
@@ -142,7 +138,7 @@ impl LoopNode {
     #[getter]
     fn count(&self) -> Option<u64> {
         match self.0 {
-            rs::schedule::LoopNode::Scan { count, .. } => count,
+            Node::Scan { count, .. } => count,
             _ => None,
         }
     }
@@ -151,8 +147,7 @@ impl LoopNode {
     #[getter]
     fn name(&self) -> Option<String> {
         match self.0 {
-            rs::schedule::LoopNode::Call { name, .. }
-            | rs::schedule::LoopNode::Mark { name, .. } => Some(name.to_string()),
+            Node::Call { name, .. } | Node::Mark { name, .. } => Some(name.to_string()),
             _ => None,
         }
     }
@@ -161,7 +156,7 @@ impl LoopNode {
     #[getter]
     fn arity(&self) -> Option<usize> {
         match self.0 {
-            rs::schedule::LoopNode::Call { arity, .. } => Some(arity),
+            Node::Call { arity, .. } => Some(arity),
             _ => None,
         }
     }
@@ -170,7 +165,7 @@ impl LoopNode {
     #[getter]
     fn kernel(&self) -> Option<usize> {
         match self.0 {
-            rs::schedule::LoopNode::Launch { kernel, .. } => Some(kernel),
+            Node::Launch { kernel, .. } => Some(kernel),
             _ => None,
         }
     }
@@ -179,7 +174,7 @@ impl LoopNode {
     #[getter]
     fn arguments(&self, py: Python<'_>) -> PyResult<Option<Tuple>> {
         match &self.0 {
-            rs::schedule::LoopNode::Launch { arguments, .. } => {
+            Node::Launch { arguments, .. } => {
                 tuple(py, arguments.iter().map(|&axis| Ok(index(axis)))).map(Some)
             }
             _ => Ok(None),
@@ -190,9 +185,9 @@ impl LoopNode {
     /// forms), and the first one whose tests hold gives the values.
     #[getter]
     fn indices(&self, py: Python<'_>) -> PyResult<Option<Tuple>> {
-        let (rs::schedule::LoopNode::Call { indices, .. }
-        | rs::schedule::LoopNode::Mark { indices, .. }
-        | rs::schedule::LoopNode::Launch { indices, .. }) = &self.0
+        let (Node::Call { indices, .. }
+        | Node::Mark { indices, .. }
+        | Node::Launch { indices, .. }) = &self.0
         else {
             return Ok(None);
         };
@@ -212,11 +207,11 @@ impl LoopNode {
     }
 }
 
-pub(super) fn tree(py: Python<'_>, nodes: &[rs::schedule::LoopNode]) -> PyResult<Tuple> {
+pub(super) fn tree(py: Python<'_>, nodes: &[Node]) -> PyResult<Tuple> {
     tuple(py, nodes.iter().map(|node| Ok(LoopNode(node.clone()))))
 }
 
-fn engine(nodes: &[Bound<'_, LoopNode>]) -> Vec<rs::schedule::LoopNode> {
+fn engine(nodes: &[Bound<'_, LoopNode>]) -> Vec<Node> {
     nodes.iter().map(|node| node.get().0.clone()).collect()
 }
 

@@ -1,5 +1,5 @@
 //! What the enclosing nodes already prove.
-use super::{LoopIndex, LoopNode, LoopRange, all, condition, proof, union};
+use super::{LoopIndex, LoopNode, LoopRange, all, condition, either, union};
 use crate::algebra::{Condition, Floor, Side};
 use crate::name::{Assignment, Var};
 use crate::solver::{Atom, Clause, Formula, known};
@@ -97,7 +97,7 @@ impl Context {
             LoopNode::Scan { index, ranges, .. } => self.within(index.var(), ranges, None),
             // Two disjunctions would multiply.
             LoopNode::If { any, .. } if any.len() == 1 || !self.has_cases() => {
-                self.given_also(&proof::either(any))
+                self.given_also(&either(any))
             }
             _ => Ok(self.clone()),
         }

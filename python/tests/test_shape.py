@@ -40,6 +40,7 @@ class ShapeTest(unittest.TestCase):
 
     def test_requests_leave_the_old_shape_as_it_was(self):
         base = Shape()
+        self.assertEqual(repr(Form.unroll(4)), "Form.unroll(4)")
         base.form(Loops.at(0), Form.separate()).cut(Set("{ [i] : i < 4 }"))
         self.assertEqual(grid().loops(shape=base), grid().loops())
         with self.assertRaisesRegex(ValueError, "fixed"):

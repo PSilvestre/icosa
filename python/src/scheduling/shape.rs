@@ -46,7 +46,14 @@ pub(crate) struct Form(rs::schedule::Form);
 #[pymethods]
 impl Form {
     fn __repr__(&self) -> String {
-        format!("Form({:?})", self.0)
+        match self.0 {
+            rs::schedule::Form::Whole => "Form.whole()".into(),
+            rs::schedule::Form::Separate => "Form.separate()".into(),
+            rs::schedule::Form::Unroll { by, aligned: false } => format!("Form.unroll({by})"),
+            rs::schedule::Form::Unroll { by, .. } => format!("Form.unroll({by}, aligned=True)"),
+            rs::schedule::Form::Flat => "Form.flat()".into(),
+            rs::schedule::Form::Mark(name) => format!("Form.mark({:?})", name.to_string()),
+        }
     }
 
     /// One loop, with tests where statements need them.

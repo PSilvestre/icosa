@@ -43,18 +43,19 @@ polynomial over a set. Icosa sums [moments and weights](algebra.md#symbolic-coun
 
 | [Control over generated loops](loops.md) | Icosa | ISL |
 |:---|:---:|:---:|
-| Choose separate, whole or fully unrolled loops | For any level, region or mark | For each band |
+| Choose separate, whole or fully unrolled loops | For any level, region or mark | For each loop of a band, and again in its isolated region |
 | Give a region its own loops and choices | Several regions, of any depth or as instances | One per band |
 | Compute the full tiles of a schedule | ✓ | ✗ |
 | Unroll by a factor, with loops for the rest | ✓ | Strip-mine and isolate by hand |
-| Align copies so that remainders are constants | ✓ | ✗ |
+| Align copies so that remainders are constants | ✓ | Strip-mine and isolate by hand |
 | Prove a constant number of iterations, or loops without tests | ✓ | ✗ |
-| Report a request that has no effect | ✓ | ✗ |
+| Report a request that selects no loop | ✓ | ✗ |
 | Use facts about parameters | ✓, the code checks them | ✓ |
 | Give calls simplified values, such as array indices | ✓ | ✓ |
 | Keep marks of the schedule in the loops | ✓ | ✓ |
 | Move marked loops into kernels | ✓ | With callbacks and nested generation |
 | Mark parallel loops | For each level | ✓, or for each loop in a callback |
+| Bind point loops to processor or thread numbers | ✗ | With filters and a context |
 | Run callbacks during generation | ✗ | ✓ |
 | Print options, `else` branches and scaled steps | ✗ | ✓ |
 

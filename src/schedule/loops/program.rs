@@ -100,6 +100,15 @@ fn all(tests: &[Condition]) -> Formula {
     Formula::all(tests.iter().map(atom))
 }
 
+/// One of the conjunctions.
+fn either(any: &[Vec<Condition>]) -> Formula {
+    let mut either = Formula::default();
+    for tests in any {
+        either.append(all(tests));
+    }
+    either
+}
+
 /// The tests that `x` is in one of the ranges.
 fn union(ranges: &[LoopRange], x: Var) -> Formula {
     let mut union = Formula::default();

@@ -81,8 +81,14 @@ gets another loop. `Need::Fixed` proves the constant count.
 | `Loops::marked(name, offset)` | The level `offset` places after a mark of the schedule, inside the mark |
 | `.within(region)` | Of these, only the loops that lie wholly in the region |
 
+Levels count from 0 in the order of `map`, after all edits. A tile of two loops adds two
+levels in front of them, so its point loops are the levels 2 and 3. A level that only orders
+statements counts too. `Scan::level` and the pseudocode of `lower` with an empty shape show
+which loop has which level.
+
 A level with one value counts as a loop with one iteration. A request that selects
-no loop is an error, unless its region is empty for these parameters.
+no loop is an error, unless its region is empty for these parameters. `within` does not cut:
+cut the region first, so that it has loops of its own.
 
 ### Cut around a region
 
@@ -94,7 +100,10 @@ no loop is an error, unless its region is empty for these parameters.
 
 `whole(depth)` returns the tiles, as values of the first `depth` levels, from which
 the bounds of the domain remove no point. Skewed tiles work too. A level without a constant
-extent for a fixed tile does not count.
+extent for a fixed tile does not count. A stride that all instances share, such as
+`(i + j) % 2 = 0`, is not a bound.
+
+A loop that the region does not reach stays whole.
 
 ### Choose a form
 
@@ -116,9 +125,42 @@ stop a loop at run time, use `form(Loops::all(), Form::Whole)`.
 Blocks start at the first iteration. Aligned blocks start at multiples of `by`, so
 that a remainder by `by` is constant in each copy. A loop with several lower bounds has
 aligned blocks too. A mark or a need of an unrolled loop applies to its loop over blocks.
+A loop that is always shorter than a block stays as it is.
 
-To unroll and jam, tile a loop, move the point loop inward with
-`Edit::Interchange`, and request `Flat` for it within the whole tiles.
+To unroll and jam, tile the loops and request `Flat` for the point loops within the whole
+tiles. This gives blocks of 4 by 2 iterations:
+
+```rust
+use icosa::schedule::{Form, LoopNode, Loops, Shape};
+use icosa::{Edit, Problem, Set, Solver};
+
+fn main() -> icosa::Result<()> {
+    let problem: Problem = "domain = [N] -> { S[i, j] : 0 <= i, j < N }".parse()?;
+    let schedule = problem.solve(&Solver::default())?;
+    let tiled = schedule.edit(&[Edit::Tile { path: vec![], sizes: vec![4, 2] }])?;
+    let full = tiled.whole(2)?;
+    let shape = Shape::default()
+        .cut(full.clone())
+        .form(Loops::at(2).within(full.clone()), Form::Flat)
+        .form(Loops::at(3).within(full), Form::Flat);
+    let nodes = tiled.lower(&Set::universe(), &shape)?;
+    let text = "\
+for t1 in [0, floor(($N - 2) / 2)]:
+    x0 = 4 * t0
+    x1 = 2 * t1
+    emit S[x0, x1]
+    x1 = 2 * t1 + 1
+    emit S[x0, x1]
+    x0 = 4 * t0 + 1";
+    let blocks = &nodes[0].body()[0];
+    assert!(blocks.to_string().starts_with(text));
+    let calls = LoopNode::walk(blocks.body()).filter(|node| matches!(node, LoopNode::Call { .. }));
+    assert_eq!(calls.count(), 8);
+    Ok(())
+}
+```
+
+If the point loop has another loop inside, move it inward with `Edit::Interchange` first.
 
 ### Require a property
 
@@ -152,6 +194,10 @@ fn main() -> icosa::Result<()> {
 }
 ```
 
+A value uses the loops around the call: inside a tile of 32, `i mod 32` is `x0 - 32 * t0`.
+Several values can share one relation, `{ S[i] -> [i mod 32, floor(i / 32)] }`, or have a name
+each.
+
 A relation from the name of a mark gives values to the mark. Its coordinates are the
 levels around the mark: `{ kernel[t0] -> [32] }`.
 
@@ -159,7 +205,8 @@ levels around the mark: `{ kernel[t0] -> [32] }`.
 
 `outline(nodes, name)` moves the body of each mark into a `Kernel` and puts a
 `Launch` in its place. Equal bodies share a kernel. A kernel is a complete program:
-its first nodes read the outer indices from new parameters.
+its first nodes read the outer indices from new parameters. Each call of `outline` numbers
+its kernels from 0, so split a program with one call.
 
 ```rust
 use icosa::schedule::{Form, Loops, Shape, outline, rust};
