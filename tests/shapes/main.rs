@@ -3,6 +3,7 @@
 mod compile;
 mod compiled;
 mod kernels;
+mod loops;
 #[path = "../support/nodes.rs"]
 mod nodes;
 mod printed;
@@ -19,6 +20,11 @@ fn mapped(problem: &str, map: &str) -> icosa::Result<Schedule> {
     let problem: Problem = problem.parse()?;
     let times = map.parse::<Relation>()?.restrict_domain(problem.domain())?;
     Schedule::from_map(problem, &times)
+}
+
+/// The number of calls in the program.
+fn calls(nodes: &[LoopNode]) -> usize {
+    LoopNode::walk(nodes).filter(|node| matches!(node, LoopNode::Call { .. })).count()
 }
 
 fn tile(sizes: &[u32]) -> Edit {

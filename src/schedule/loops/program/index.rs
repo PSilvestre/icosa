@@ -6,7 +6,6 @@ use crate::algebra::{Floor, Side, Space};
 use crate::name::Var;
 use crate::solver::{Atom, Formula, Piece, known};
 use crate::{Affine, Error, Name, Relation, Result, Set, Test, invalid};
-use num_integer::Integer;
 use std::collections::BTreeMap;
 
 /// The values that one relation gives to a statement or to a mark.
@@ -181,32 +180,6 @@ pub(super) fn indices<'l>(
 }
 
 impl Context {
-    /// An affine form that equals `floor` here: a tile index around a loop over its tile.
-    fn quotient(&self, floor: &Floor) -> Result<Option<Affine>> {
-        let Floor { numerator, divisor } = floor;
-        let is_index = |x: Var| matches!(x, Var::Input(_) | Var::Temporary(_) | Var::Parameter(_));
-        for Atom(form, test) in self.facts() {
-            // From `numerator - divisor*index + offset >= 0`.
-            let (offset, multiple) = (numerator.clone() - form.clone()).into_linear();
-            let is_multiple =
-                multiple.iter().all(|(x, c)| is_index(x) && c.is_multiple_of(divisor));
-            if *test != Test::Nonnegative || multiple.value().is_some() || !is_multiple {
-                continue;
-            }
-            let candidate =
-                Floor { numerator: multiple + Affine::constant(offset), divisor: divisor.clone() };
-            let Some(value) = candidate.exact() else { continue };
-            let rest = numerator.clone() - value.clone() * divisor.clone();
-            let bounds = Atom::remainder_bounds(rest, divisor.clone());
-            if let [row] = self.reduced(&Formula::all(bounds)).clauses()
-                && self.proves(&Formula::all([]), row)?
-            {
-                return Ok(Some(value));
-            }
-        }
-        Ok(None)
-    }
-
     /// The floors with their variables replaced by known values, and the values of those that are
     /// affine here.
     fn evaluated(
@@ -219,9 +192,7 @@ impl Context {
         for (k, Floor { numerator, divisor }) in floors.iter().enumerate() {
             let numerator = self.replaced(&numerator.replace(&known(&names)));
             let floor = Floor { numerator, divisor: divisor.clone() };
-            if let Some(value) =
-                floor.exact().map_or_else(|| self.quotient(&floor), |f| Ok(Some(f)))?
-            {
+            if let Some(value) = self.exact(&floor)? {
                 names.insert(Side::Output.var(k), value);
             }
             open.push(floor);

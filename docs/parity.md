@@ -44,6 +44,7 @@ polynomial over a set. Icosa sums [moments and weights](algebra.md#symbolic-coun
 | [Control over generated loops](loops.md) | Icosa | ISL |
 |:---|:---:|:---:|
 | Choose separate, whole or fully unrolled loops | For any level, region or mark | For each loop of a band, and again in its isolated region |
+| Use one loop for statements whose ranges differ | If the ranges join into one. Otherwise the loop runs over their union. | ✓, with a test in the loop |
 | Give a region its own loops and choices | Several regions, of any depth or as instances | One per band |
 | Compute the full tiles of a schedule | ✓ | ✗ |
 | Unroll by a factor, with loops for the rest | ✓ | Strip-mine and isolate by hand |

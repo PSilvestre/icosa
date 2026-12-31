@@ -2,17 +2,19 @@
 //!
 //! | Question about tests | Answer |
 //! |---|---|
-//! | `allows` | Can they hold here? |
+//! | `allows`, `always` | Can they hold here? Do they hold everywhere here? |
 //! | `example`, `counterexample` | Where do they hold, or fail? |
 //! | `proves` | Do they follow from the facts and other tests? A cheap yes, or no. |
 //! | `open` | Which of them must the program still test? |
 //!
-//! `given_also`, `supposing`, `bound`, `within` and `enter` give the context further inside.
+//! `replaced`, `exact`, `greatest` and `is_narrow` answer questions about forms. `given_also`,
+//! `bound`, `within` and `enter` give the context further inside.
 use super::{LoopNode, LoopRange, either, union};
 use crate::algebra::Floor;
 use crate::name::{Assignment, Var};
 use crate::solver::{Atom, Clause, Formula, known};
-use crate::{Affine, Int, Result};
+use crate::{Affine, Int, Result, Test};
+use num_integer::Integer;
 use std::collections::BTreeMap;
 
 /// What holds inside the enclosing nodes: all tests of `facts`, which have a common point, and
@@ -39,7 +41,7 @@ fn reduced(tests: &Formula, values: &BTreeMap<Var, Affine>) -> Formula {
 }
 
 /// The values of `point` as text.
-pub(super) fn example(point: &Assignment) -> String {
+fn example(point: &Assignment) -> String {
     let named = |x: Var| match x {
         Var::Input(k) => Some(format!("x{k}")),
         Var::Temporary(k) => Some(format!("t{k}")),
@@ -80,33 +82,12 @@ impl Context {
         match node {
             LoopNode::Let { index, value, .. } => self.bound(index.var(), value),
             LoopNode::Scan { index, ranges, .. } => self.within(index.var(), ranges, None),
-            LoopNode::If { any, .. } => self.supposing(&either(any)),
+            // Two disjunctions would multiply.
+            LoopNode::If { any, .. } if any.len() == 1 || !self.has_cases() => {
+                self.given_also(&either(any))
+            }
             _ => Ok(self.clone()),
         }
-    }
-
-    /// The context where `tests` hold, as far as it stays small: two disjunctions would multiply.
-    pub(super) fn supposing(&self, tests: &Formula) -> Result<Self> {
-        if tests.clauses().len() > 1 && self.has_cases() {
-            return Ok(self.clone());
-        }
-        self.given_also(tests)
-    }
-
-    /// The tests that all hold.
-    pub(super) fn facts(&self) -> impl Iterator<Item = &Atom> {
-        self.facts.clauses().iter().flatten()
-    }
-
-    /// One of these clauses holds.
-    pub(super) fn cases(&self) -> &[Clause] {
-        self.cases.clauses()
-    }
-
-    /// Values that agree with everything here.
-    pub(super) fn sample(&self) -> Result<Assignment> {
-        let all = if self.has_cases() { &self.facts.and(&self.cases)? } else { &self.facts };
-        Ok(all.sample()?.unwrap_or_default())
     }
 
     /// Whether the clauses of `cases` differ from the facts.
@@ -157,7 +138,7 @@ impl Context {
         Ok(context)
     }
 
-    /// `form` with the known values in it.
+    /// `form` with the known values in place of their variables.
     pub(super) fn replaced(&self, form: &Affine) -> Affine {
         form.replace(&known(&self.values))
     }
@@ -231,22 +212,87 @@ impl Context {
     }
 
     /// The same tests here, without the variables that have a value.
-    pub(super) fn reduced(&self, tests: &Formula) -> Formula {
+    fn reduced(&self, tests: &Formula) -> Formula {
         reduced(tests, &self.values)
     }
 
-    /// Whether the facts and `tests` prove the tests of `row`. Both are reduced. `false` can also
-    /// mean that the cases would decide.
-    pub(super) fn proves(&self, tests: &Formula, row: &Clause) -> Result<bool> {
-        let facts = self.facts.near(tests.clauses().iter().flatten().chain(row)).and(tests)?;
+    /// Whether the facts and `tests` prove `more`, one conjunction. `false` can also mean that the
+    /// cases would decide.
+    pub(super) fn proves(&self, tests: &Formula, more: &Formula) -> Result<bool> {
+        let (tests, more) = (self.reduced(tests), self.reduced(more));
+        let [row] = more.clauses() else { return Ok(false) };
+        let facts = self.facts.near(tests.clauses().iter().flatten().chain(row)).and(&tests)?;
         Ok(facts.prune(row, &BTreeMap::new())?.is_some_and(|open| open.is_empty()))
+    }
+
+    /// Whether `tests` hold everywhere here.
+    pub(super) fn always(&self, tests: &Formula) -> Result<bool> {
+        Ok(self.counterexample(tests)?.is_none())
+    }
+
+    /// Whether `low` and `high` and one fact show that a progression with this step has at most
+    /// one value between them.
+    pub(super) fn is_narrow(&self, low: &Floor, high: &Floor, step: &Int) -> bool {
+        let gap = high.numerator.clone() * low.divisor.clone()
+            - low.numerator.clone() * high.divisor.clone();
+        let gap = self.replaced(&gap);
+        let room = &low.divisor * &high.divisor * step;
+        let fits = |width: &Affine| width.value().is_some_and(|width| *width < room);
+        let facts = self.facts.clauses().iter().flatten();
+        let mut bounds = facts.filter(|fact| fact.1 == Test::Nonnegative);
+        fits(&gap) || bounds.any(|fact| fits(&(fact.0.clone() + gap.clone())))
+    }
+
+    /// An affine form that equals `floor` here: a tile index around a loop over its tile.
+    pub(super) fn exact(&self, floor: &Floor) -> Result<Option<Affine>> {
+        if let Some(value) = floor.exact() {
+            return Ok(Some(value));
+        }
+        let Floor { numerator, divisor } = floor;
+        for Atom(form, test) in self.facts.clauses().iter().flatten() {
+            // From `numerator - divisor*index + offset >= 0`.
+            let (offset, multiple) = (numerator.clone() - form.clone()).into_linear();
+            let is_multiple =
+                multiple.iter().all(|(x, c)| !x.is_local() && c.is_multiple_of(divisor));
+            if *test != Test::Nonnegative || !is_multiple {
+                continue;
+            }
+            let value =
+                Floor { numerator: multiple + Affine::constant(offset), divisor: divisor.clone() };
+            let Some(value) = value.exact() else { continue };
+            let rest = numerator.clone() - value.clone() * divisor.clone();
+            let bounds = Formula::all(Atom::remainder_bounds(rest, divisor.clone()));
+            if self.proves(&Formula::all([]), &bounds)? {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `tests` for some values that agree with everything here, as tests of `x` alone, and the
+    /// text of these values.
+    pub(super) fn sampled(&self, x: Var, tests: &Formula) -> Result<(Formula, String)> {
+        let all = if self.has_cases() { &self.facts.and(&self.cases)? } else { &self.facts };
+        let mut point = all.sample()?.unwrap_or_default();
+        let tests = self.reduced(tests);
+        for y in tests.names().into_iter().filter(|&y| y != x) {
+            point.entry(y).or_default();
+        }
+        let at = |y: Var| {
+            if y == x || y.is_local() {
+                Affine::variable(y)
+            } else {
+                Affine::constant(point.get(&y).cloned().unwrap_or_default())
+            }
+        };
+        Ok((tests.replace(at), example(&point)))
     }
 
     /// The tests of `tests` that the context does not prove where `more` holds. `None` if they
     /// cannot hold.
     pub(super) fn open(&self, more: &Formula, tests: &Formula) -> Result<Option<Clause>> {
         let [row] = tests.clauses() else { return Ok(None) };
-        let reduced = self.reduced(tests);
+        let (more, reduced) = (&self.reduced(more), self.reduced(tests));
         let read = more.clauses().iter().chain(reduced.clauses()).flatten();
         let facts = self.facts.near(read.clone()).and(more)?;
         match facts.prune(row, &self.values)? {

@@ -189,6 +189,11 @@ pub(in crate::schedule) struct Fragment {
     pub(in crate::schedule) marks: Vec<(usize, Name)>,
 }
 
+/// Whether an input of a fragment is a quotient and no coordinate of its statement.
+pub(in crate::schedule) fn is_quotient(x: Var, arity: usize) -> bool {
+    Side::Input.index(x) >= Some(arity)
+}
+
 impl Schedule {
     /// The fragments of [`Self::serial`] that have instances, with levels of one width. No instance is
     /// in two of them.

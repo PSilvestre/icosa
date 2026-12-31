@@ -198,9 +198,15 @@ impl Context {
     /// Remove each bound and guard that the other bounds of its range and the enclosing nodes prove.
     fn tighten(&self, nodes: &mut [LoopNode]) -> Result<()> {
         for node in nodes {
+            if let LoopNode::Let { value, .. } = node
+                && let Some(exact) = self.exact(value)?
+            {
+                *value = exact.into();
+            }
             if let LoopNode::Scan { index, ranges, .. } = node {
                 for range in ranges {
                     self.drop_bounds(index.var(), range)?;
+                    self.evaluate(range)?;
                 }
                 self.unrolled(node)?;
             }

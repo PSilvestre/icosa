@@ -60,7 +60,7 @@ impl Context {
     fn verdict(&self, any: impl IntoIterator<Item = (Vec<Floor>, Formula)>) -> Result<Verdict> {
         let mut open = Vec::new();
         for (floors, tests) in any {
-            let defined = self.reduced(&defined(&floors));
+            let defined = defined(&floors);
             match self.open(&defined, &tests)? {
                 None => {}
                 Some(row) if row.is_empty() => return Ok(Verdict::Always),
@@ -70,8 +70,15 @@ impl Context {
         if open.is_empty() {
             return Ok(Verdict::Never);
         }
-        if self.settles(&open)? {
-            return Ok(Verdict::Always);
+        if open.len() > 1 {
+            let mut any = Formula::default();
+            for Open { defined, row, floors } in &open {
+                let floors = Side::Output.vars(floors.len());
+                any.append(defined.and(&Formula::all(row.iter().cloned()))?.project(floors)?);
+            }
+            if self.always(&any)? {
+                return Ok(Verdict::Always);
+            }
         }
         let mut slots = Slots::default();
         let mut any = Vec::new();
@@ -82,28 +89,6 @@ impl Context {
             }
         }
         Ok(Verdict::Open(slots, any))
-    }
-
-    /// Whether each case proves one of several conjunctions. Different cases can prove different
-    /// ones.
-    fn settles(&self, open: &[Open]) -> Result<bool> {
-        let cases = self.cases();
-        if cases.len() < 2 || open.len() < 2 {
-            return Ok(false);
-        }
-        for case in cases {
-            let case = Formula::all(case.iter().cloned());
-            let mut settled = false;
-            for Open { defined, row, .. } in open {
-                let row = self.reduced(&Formula::all(row.iter().cloned()));
-                let [row] = row.clauses() else { continue };
-                settled = settled || self.proves(&defined.and(&case)?, row)?;
-            }
-            if !settled {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 }
 

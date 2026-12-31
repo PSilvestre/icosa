@@ -20,7 +20,7 @@ fn a_block_loop_has_a_loop_for_the_rest() -> Result<()> {
         -1..45,
         "\
 t1 = floor(($N - 4) / 4)
-for t2 in [0, floor(($N - 4) / 4)]:
+for t2 in [0, t1]:
     x0 = 4 * t2
     emit A[x0]
     x0 = 4 * t2 + 1
@@ -44,7 +44,7 @@ fn copies_of_even_values_count_in_steps() -> Result<()> {
         -1..45,
         "\
 t1 = floor(($N - 3) / 4)
-for t2 in [0, floor(($N - 3) / 4)]:
+for t2 in [0, t1]:
     x0 = 4 * t2
     emit A[x0]
     x0 = 4 * t2 + 2
@@ -65,7 +65,7 @@ fn aligned_copies_have_constant_slots() -> Result<()> {
         text(&nodes),
         "\
 t1 = floor(($N - 3) / 3)
-for t2 in [0, floor(($N - 3) / 3)]:
+for t2 in [0, t1]:
     x0 = 3 * t2
     emit A[x0] ring=[0]
     x0 = 3 * t2 + 1
@@ -87,7 +87,7 @@ fn steps_of_two_and_three_unroll_by_six() -> Result<()> {
     let shape = Shape::default().form(Loops::at(0), Form::Unroll { by: 6, aligned: true });
     prints(&schedule, &shape, -1..45, "\
 t2 = floor(($N - 6) / 6)
-for t3 in [0, floor(($N - 6) / 6)]:
+for t3 in [0, t2]:
     x0 = 6 * t3
     emit A[x0]
     emit B[x0]
@@ -135,7 +135,7 @@ fn separated_loops_unroll() -> Result<()> {
         -1..45,
         "\
 t2 = floor(($N - 2) / 2)
-for t3 in [0, min(floor(($N - 2) / 2), 1)]:
+for t3 in [0, min(t2, 1)]:
     x0 = 2 * t3
     emit A[x0]
     x0 = 2 * t3 + 1
@@ -143,7 +143,7 @@ for t3 in [0, min(floor(($N - 2) / 2), 1)]:
 for x0 in [max(0, 2 * t2 + 2), min($N - 1, 3)]:
     emit A[x0]
 t2 = floor(($N - 9) / 2)
-for t3 in [0, floor(($N - 9) / 2)]:
+for t3 in [0, t2]:
     x0 = 2 * t3 + 4
     emit A[x0]
     emit B[x0]
@@ -158,7 +158,7 @@ t2 = floor(($N - 2) / 2)
 x0 = 2 * t2 - 1
 if x0 >= 4 and x0 >= $N - 3:
     emit A[x0]
-t3 = floor(($N - 2) / 2)
+t3 = t2
 if t3 >= 2:
     x0 = 2 * t3
     emit A[x0]
@@ -200,7 +200,7 @@ fn a_missing_iteration_stays_a_test_in_the_copies() -> Result<()> {
         -1..45,
         "\
 t1 = floor(($N - 4) / 4)
-for t2 in [0, floor(($N - 4) / 4)]:
+for t2 in [0, t1]:
     x0 = 4 * t2
     emit A[x0]
     x0 = 4 * t2 + 1
@@ -227,7 +227,7 @@ fn two_symbolic_ends_bound_the_blocks() -> Result<()> {
         "\
 t1 = floor(($N - 4) / 4)
 t2 = floor(($N - 6) / 2)
-for t3 in [0, min(floor(($N - 4) / 4), floor(($N - 6) / 2))]:
+for t3 in [0, min(t1, t2)]:
     x0 = 4 * t3
     emit A[x0]
     x0 = 4 * t3 + 1
@@ -379,7 +379,7 @@ for t0 in [0, floor(($N - 4) / 4)]:
                     emit A[x0, x1, x2]
 t0 = floor(($N - 1) / 4)
 if 4 * t0 >= $N - 3 and $N >= 1:
-    for t1 in [0, floor(($N - 1) / 4)]:
+    for t1 in [0, t0]:
         for x0 in [4 * t0, $N - 1]:
             for x1 in [4 * t1, min(4 * t1 + 3, $N - 1)]:
                 for x2 in [0, x0]:

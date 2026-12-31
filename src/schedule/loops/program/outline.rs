@@ -3,7 +3,8 @@ use super::{LoopIndex, LoopNode, finish};
 use crate::{Affine, Name};
 use std::collections::BTreeSet;
 
-/// The body of a mark as a program of its own.
+/// The body of a mark as a program of its own. It relies on the facts that the host checks in its
+/// [`LoopNode::Assume`], and on the levels around the mark. Run it only from a launch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kernel {
     /// The outer indices that the body reads, each with the parameter that holds its value.

@@ -2,7 +2,7 @@
 use super::{LoopRange, all};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
-use crate::schedule::loops::partial::Fragment;
+use crate::schedule::loops::partial::{Fragment, is_quotient};
 use crate::schedule::{Level, Schedule};
 use crate::solver::{Clause, Formula, known};
 use crate::{Affine, Int, Name, Result};
@@ -38,7 +38,7 @@ impl Part {
     pub(super) fn coordinate(&self, depth: usize) -> Option<Var> {
         let Some(level) = self.levels.get(depth) else { return self.free.first().copied() };
         let equal = |x: &Var| {
-            Side::Input.index(*x) < Some(self.arity)
+            !is_quotient(*x, self.arity)
                 && level.divisor.is_one()
                 && level.value == Affine::variable(*x)
         };
@@ -47,7 +47,7 @@ impl Part {
 
     /// Whether a coordinate has no binding yet.
     pub(super) fn is_open(&self) -> bool {
-        self.free.iter().any(|&x| Side::Input.index(x) < Some(self.arity))
+        self.free.iter().any(|&x| !is_quotient(x, self.arity))
     }
 
     /// Bind `x`, the value of level `depth` or a coordinate. The coordinates determine the
@@ -152,18 +152,23 @@ pub(super) fn groups(parts: &[Part], depth: usize) -> Option<Vec<Vec<Part>>> {
 }
 
 impl Schedule {
-    /// One part for each entry with instances, where the parameters in `fixed` have these values.
-    pub(super) fn parts(&self, fixed: &BTreeMap<Var, Affine>) -> Result<Vec<Part>> {
+    /// One part for each entry with instances where `facts` hold and the parameters in `fixed`
+    /// have these values.
+    pub(super) fn parts(
+        &self,
+        fixed: &BTreeMap<Var, Affine>,
+        facts: &Formula,
+    ) -> Result<Vec<Part>> {
         let mut parts = Vec::new();
         for Fragment { entry, marks, .. } in self.fragments()? {
             let guard = entry.guard().replace(known(fixed));
-            if !guard.feasible()? {
+            if !guard.intersects(facts)? {
                 continue;
             }
             let level = |l: &Level| Level { value: l.value.replace(&known(fixed)), ..l.clone() };
             let levels = entry.levels().iter().map(level).collect();
             let (name, arity) = (entry.space().name(), entry.space().arity());
-            let quotients = guard.variables().filter(|&x| Side::Input.index(x) >= Some(arity));
+            let quotients = guard.variables().filter(|&x| is_quotient(x, arity));
             let quotients: BTreeSet<_> = quotients.collect();
             let free = Side::Input.vars(arity).chain(quotients).collect();
             parts.push(Part { name, arity, guard, levels, free, marks });

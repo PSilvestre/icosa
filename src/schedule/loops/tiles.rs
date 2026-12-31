@@ -1,5 +1,5 @@
 //! Sets of values of the first levels.
-use super::partial::Fragment;
+use super::partial::{Fragment, is_quotient};
 use super::{Entry, Level, Schedule};
 use crate::algebra::{Side, Space};
 use crate::name::Var;
@@ -46,8 +46,8 @@ impl Fragment {
     fn lattice(&self) -> Result<Formula> {
         let arity = self.entry.space.arity();
         let guard = self.entry.guard();
-        let is_quotient = |x: &Var| Side::Input.index(*x) >= Some(arity);
-        let instances = guard.clone().project(guard.names().into_iter().filter(is_quotient))?;
+        let quotients = guard.names().into_iter().filter(|&x| is_quotient(x, arity));
+        let instances = guard.clone().project(quotients)?;
         let instances = BTreeMap::from([(self.entry.space.clone(), instances)]);
         points(&Set::derived(instances, &[]).lattice_hull()?).and(&self.quotients)
     }
@@ -198,9 +198,15 @@ impl Schedule {
     }
 }
 
+/// The most pieces that [`merged`] simplifies. The work can double with each one.
+const PIECES: usize = 16;
+
 /// `values` with as few pieces as possible, where only the points of `all` matter. A shape that
 /// is too hard to simplify stays.
 fn merged(values: &Set, all: &Set) -> Result<Set> {
+    if values.piece_count() > PIECES {
+        return Ok(values.clone());
+    }
     let shorter = |shorter: Result<Set>| match shorter {
         Ok(set) => Ok(Some(set)),
         Err(Error::Limit(Limit::Cap(_)) | Error::Unsupported(_)) => Ok(None),

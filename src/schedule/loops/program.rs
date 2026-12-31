@@ -8,6 +8,16 @@
 //!   tests and bounds.
 //! - `finish` makes the nodes shorter.
 //! - `outline`, `text` and `width` read finished nodes.
+//!
+//! The guard of a statement reads these variables:
+//!
+//! | Variable | Meaning |
+//! |---|---|
+//! | `Input` below the arity | A coordinate of the statement |
+//! | `Input` from the arity on | A quotient that the guard defines, such as `floor(x0 / 4)` |
+//! | `Temporary` below the width of the schedule | The index of this level, if it is no coordinate |
+//! | `Temporary` from the width on | A number of blocks, or a quotient with a name |
+//! | `Output` | A quotient inside one node |
 mod context;
 mod copies;
 mod cuts;
@@ -296,11 +306,11 @@ impl Schedule {
         let mut fixed = facts.values();
         fixed.retain(|x, value| matches!(x, Var::Parameter(_)) && value.value().is_some());
         let facts = facts.replace(known(&fixed));
-        let parts = self.parts(&fixed)?;
+        let parts = self.parts(&fixed, &facts)?;
         let context = Context::given(&facts);
         let domain = self.problem().domain();
-        let known = (&fixed, &facts);
-        let plan = Plan::new(shape, domain, known, |set| self.cut(set), |set| self.region(set))?;
+        let given = (&fixed, &facts);
+        let plan = Plan::new(shape, domain, given, |set| self.cut(set), |set| self.region(set))?;
         let nodes = generate::lower(&parts, plan, &context)?;
         Context::default().assuming(&facts, finish::shorter(nodes, &context)?)
     }

@@ -1,5 +1,5 @@
 //! Proofs about finished loops.
-use super::context::{Context, example};
+use super::context::Context;
 use super::parts::present;
 use super::request::Site;
 use super::{LoopIndex, LoopNode, LoopRange, all, either, text, union};
@@ -27,15 +27,14 @@ impl Need {
         nodes: &mut Vec<LoopNode>,
         site: &Site,
         extent: &Extent,
+        context: &Context,
     ) -> Result<()> {
         match (self, extent) {
-            (Self::Fixed, Extent::Loop(x)) => prove_fixed(nodes, *x, site.context),
-            (Self::Fixed, Extent::Single) => exists(site),
-            (Self::Fixed, Extent::Copies(x, ranges)) => count(*x, ranges, site.context).map(drop),
-            (Self::Plain, Extent::Loop(x)) => prove_plain(nodes, site.context, Some(*x)),
-            (Self::Plain, Extent::Single | Extent::Copies(..)) => {
-                prove_plain(nodes, site.context, None)
-            }
+            (Self::Fixed, Extent::Loop(x)) => prove_fixed(nodes, *x, context),
+            (Self::Fixed, Extent::Single) => exists(site, context),
+            (Self::Fixed, Extent::Copies(x, ranges)) => count(*x, ranges, context).map(drop),
+            (Self::Plain, Extent::Loop(x)) => prove_plain(nodes, context, Some(*x)),
+            (Self::Plain, Extent::Single | Extent::Copies(..)) => prove_plain(nodes, context, None),
         }
     }
 }
@@ -100,9 +99,9 @@ fn count(x: Var, ranges: &[LoopRange], context: &Context) -> Result<Option<u64>>
 }
 
 /// Check that the only value of a level occurs in every run.
-fn exists(site: &Site) -> Result<()> {
+fn exists(site: &Site, context: &Context) -> Result<()> {
     let present = present(site.parts, &site.tests, site.x)?;
-    site.context.counterexample(&present)?.map_or(Ok(()), |example| {
+    context.counterexample(&present)?.map_or(Ok(()), |example| {
         Err(varies(&format!("level {}", site.level), &format!("it is empty at {example}")))
     })
 }
@@ -165,22 +164,11 @@ impl Context {
 
     /// The iterations of `range` in some run of the loop, and the values around it.
     fn iterations(&self, x: Var, range: &LoopRange) -> Result<Option<(Int, String)>> {
-        let mut point = self.sample()?;
-        let tests = self.reduced(&range.tests(&Affine::variable(x)));
-        for y in tests.names().into_iter().filter(|&y| y != x) {
-            point.entry(y).or_default();
-        }
-        let at = |y: Var| {
-            if y == x || y.is_local() {
-                Affine::variable(y)
-            } else {
-                Affine::constant(point.get(&y).cloned().unwrap_or_default())
-            }
-        };
-        let bounds = tests.replace(at).image_bounds(&Affine::variable(x))?;
-        let Some(bounds) = bounds else { return Ok(Some((Int::ZERO, example(&point)))) };
+        let (tests, run) = self.sampled(x, &range.tests(&Affine::variable(x)))?;
+        let bounds = tests.image_bounds(&Affine::variable(x))?;
+        let Some(bounds) = bounds else { return Ok(Some((Int::ZERO, run))) };
         let ends = bounds.max.zip(bounds.min);
         let count = |(last, first): (Int, Int)| (last - first).div_floor(&range.step) + 1;
-        Ok(ends.map(|ends| (count(ends), example(&point))))
+        Ok(ends.map(|ends| (count(ends), run)))
     }
 }

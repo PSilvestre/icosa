@@ -1,7 +1,8 @@
 # Generate loops
 
 `Schedule::lower` turns a checked schedule into nested loops. A `Shape` controls
-their form. It never changes the order of the instances.
+their form. It never changes the order of the instances. Python has the same requests as
+methods of `ic.Shape`, such as `Schedule.loop_tree(shape=ic.Shape().need(ic.Loops.at(1), "fixed"))`.
 
 ```rust
 use icosa::{Edit, Problem, Set, Solver, Values, schedule::{Shape, rust}};
@@ -102,7 +103,8 @@ cut the region first, so that it has loops of its own.
 the bounds of the domain remove no point. Skewed tiles work too, and so does a wavefront,
 whose first level is a sum of tile indices. A level without a constant
 extent for a fixed tile does not count. A stride that all instances share, such as
-`(i + j) % 2 = 0`, is not a bound.
+`(i + j) % 2 = 0`, is not a bound. If such a stride relates two coordinates of a skewed tile,
+the computation can take minutes.
 
 A cut is at the bounds of the region. A remainder, as in `{ [t0] : t0 % 2 = 0 }`, does not cut
 a loop. A loop that the region does not reach stays whole.
@@ -114,7 +116,7 @@ different kinds add up.
 
 | Kind | Form | Result |
 |---|---|---|
-| Separation | `Whole` | One loop, with tests where statements need them |
+| Separation | `Whole` | One loop, with tests where statements need them. It has several ranges only if their union is no single range. |
 | | `Separate` | A new loop wherever a statement starts or stops, also at a parameter |
 | Copies | `Unroll { by, aligned }` | A loop over blocks of `by` iterations with one copy for each, and loops for the rest |
 | | `Flat` | One copy for each iteration and no loop. The loop needs a constant bound. |
@@ -129,8 +131,8 @@ that a remainder by `by` is constant in each copy. A loop with several lower bou
 aligned blocks too. A mark or a need of an unrolled loop applies to its loop over blocks.
 A loop that is always shorter than a block stays as it is.
 
-A loop whose bounds leave at most one iteration becomes a binding and a test, as for the
-last, partial tile.
+A loop becomes a binding and a test if its bounds, together with one fact of the context, show
+that it runs at most once. The last, partial tile is an example.
 
 To unroll and jam, tile the loops and request `Flat` for the point loops within the whole
 tiles. This gives blocks of 4 by 2 iterations:
@@ -209,8 +211,9 @@ levels around the mark: `{ kernel[t0] -> [32] }`.
 ## Split a program into kernels
 
 `outline(nodes, name)` moves the body of each mark into a `Kernel` and puts a
-`Launch` in its place. Equal bodies share a kernel. A kernel is a complete program:
-its first nodes read the outer indices from new parameters. Each call of `outline` numbers
+`Launch` in its place. Equal bodies share a kernel. A kernel is a program of its own:
+its first nodes read the outer indices from new parameters. The host checks the facts about
+parameters, and the kernel relies on them, so run a kernel only where its host launches it. Each call of `outline` numbers
 its kernels from 0, so split a program with one call.
 
 ```rust

@@ -148,8 +148,6 @@ pub(super) struct Site<'a> {
     pub(super) x: Option<Var>,
     /// The tests that the index passes in these loops.
     pub(super) tests: Formula,
-    /// What holds around the loops.
-    pub(super) context: &'a Context,
     /// The levels up to this one.
     pub(super) prefix: Rc<Prefix>,
 }
@@ -203,12 +201,12 @@ impl Selection {
     }
 
     /// Whether the request is for the loops of `site`.
-    fn selects(&mut self, site: &Site) -> Result<bool> {
+    fn selects(&mut self, site: &Site, context: &Context) -> Result<bool> {
         if !self.fits(site.parts, site.level) {
             return Ok(false);
         }
         if let Some(region) = self.region.map(|k| &site.prefix.regions[k]) {
-            let outside = region.meets(site.parts, &site.tests, site.context, false)?;
+            let outside = region.meets(site.parts, &site.tests, context, false)?;
             if outside.is_some() {
                 self.outside = self.outside.take().or(outside);
                 return Ok(false);
@@ -365,14 +363,18 @@ impl Plan {
         })
     }
 
-    /// Whether to separate the loops of `site`, if a request says so.
-    pub(super) fn separation(&mut self, site: &Site) -> Result<Option<bool>> {
-        Ok(self.form(site, Kind::Separation)?.map(|form| form == Form::Separate))
+    /// How to separate the loops of `site`.
+    pub(super) fn separation(&mut self, site: &Site, context: &Context) -> Result<Separation> {
+        Ok(match self.form(site, context, Kind::Separation)? {
+            Some(Form::Separate) => Separation::Full,
+            Some(_) => Separation::None,
+            None => Separation::Constant,
+        })
     }
 
     /// The copies for the loops of `site`.
-    pub(super) fn copies(&mut self, site: &Site) -> Result<Option<Copies>> {
-        Ok(match self.form(site, Kind::Copies)? {
+    pub(super) fn copies(&mut self, site: &Site, context: &Context) -> Result<Option<Copies>> {
+        Ok(match self.form(site, context, Kind::Copies)? {
             Some(Form::Unroll { by, aligned }) if by > 1 => Some(Copies::Blocks { by, aligned }),
             Some(Form::Flat) => Some(Copies::All),
             _ => None,
@@ -380,18 +382,18 @@ impl Plan {
     }
 
     /// The mark around the loops of `site`.
-    pub(super) fn mark(&mut self, site: &Site) -> Result<Option<Name>> {
-        Ok(match self.form(site, Kind::Mark)? {
+    pub(super) fn mark(&mut self, site: &Site, context: &Context) -> Result<Option<Name>> {
+        Ok(match self.form(site, context, Kind::Mark)? {
             Some(Form::Mark(name)) => Some(name),
             _ => None,
         })
     }
 
     /// The last form of one kind for the loops of `site`.
-    fn form(&mut self, site: &Site, kind: Kind) -> Result<Option<Form>> {
+    fn form(&mut self, site: &Site, context: &Context, kind: Kind) -> Result<Option<Form>> {
         let mut last = None;
         for (selection, form) in &mut self.forms {
-            if form.kind() == kind && selection.selects(site)? {
+            if form.kind() == kind && selection.selects(site, context)? {
                 last = Some(*form);
             }
         }
@@ -400,16 +402,15 @@ impl Plan {
 
     /// Note that `site` has the forms that its requests ask for: a loop with one iteration is
     /// separate and its body is its only copy.
-    pub(super) fn meet(&mut self, site: &Site) -> Result<()> {
-        self.form(site, Kind::Separation)?;
-        self.form(site, Kind::Copies).map(drop)
+    pub(super) fn meet(&mut self, site: &Site, context: &Context) -> Result<()> {
+        self.forms.iter_mut().try_for_each(|(request, _)| request.selects(site, context).map(drop))
     }
 
     /// What must be true of the loops of `site`.
-    pub(super) fn needs(&mut self, site: &Site) -> Result<Vec<Need>> {
+    pub(super) fn needs(&mut self, site: &Site, context: &Context) -> Result<Vec<Need>> {
         let mut needs = Vec::new();
         for (selection, need) in &mut self.needs {
-            if selection.selects(site)? {
+            if selection.selects(site, context)? {
                 needs.push(*need);
             }
         }
@@ -422,6 +423,15 @@ impl Plan {
         let mut all = forms.chain(self.needs.iter().map(|(selection, _)| selection));
         all.try_for_each(|selection| selection.finish(&self.regions, parts, context))
     }
+}
+
+/// Where a new loop starts.
+pub(super) enum Separation {
+    /// Where the statements change at a constant.
+    Constant,
+    /// Wherever they change.
+    Full,
+    None,
 }
 
 /// The copies that replace a loop.

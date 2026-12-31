@@ -437,7 +437,7 @@ impl Formula {
         self.variables().collect()
     }
 
-    fn has_locals(&self) -> bool {
+    pub(crate) fn has_locals(&self) -> bool {
         self.variables().any(Var::is_local)
     }
 

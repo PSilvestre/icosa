@@ -20,44 +20,50 @@ impl Fresh {
 }
 
 /// Quotients that have a name around the copies.
-#[derive(Default)]
-pub(super) struct Names(Vec<(Var, Floor)>);
+pub(super) struct Names<'a> {
+    context: &'a Context,
+    known: Vec<(Var, Floor)>,
+}
 
-impl Names {
+impl<'a> Names<'a> {
+    fn new(context: &'a Context) -> Self {
+        Self { context, known: Vec::new() }
+    }
+
     /// The value of `floor` as an affine form, which can read a new name.
-    fn value(&mut self, floor: Floor, fresh: &mut Fresh) -> Affine {
+    fn value(&mut self, floor: Floor, fresh: &mut Fresh) -> Result<Affine> {
         let floor = floor.reduced(false);
-        if let Some(value) = floor.exact() {
-            return value;
+        if let Some(value) = self.context.exact(&floor)? {
+            return Ok(value);
         }
-        let known = self.0.iter().find(|(_, old)| *old == floor).map(|(x, _)| *x);
-        Affine::variable(known.unwrap_or_else(|| {
+        let known = self.known.iter().find(|(_, old)| *old == floor).map(|(x, _)| *x);
+        Ok(Affine::variable(known.unwrap_or_else(|| {
             let x = fresh.next();
-            self.0.push((x, floor));
+            self.known.push((x, floor));
             x
-        }))
+        })))
     }
 
     /// The smallest value from the lower bound `bound` on that has the phase of `range`.
-    fn first(&mut self, range: &LoopRange, bound: &Floor, fresh: &mut Fresh) -> Affine {
+    fn first(&mut self, range: &LoopRange, bound: &Floor, fresh: &mut Fresh) -> Result<Affine> {
         let Floor { numerator, divisor } = bound;
         let LoopRange { phase, step, .. } = range;
         let numerator = numerator.clone() - phase.clone() * divisor.clone();
-        let quotient = self.value(Floor::ceiling(numerator, divisor.clone() * step), fresh);
-        phase.clone() + quotient * step.clone()
+        let quotient = self.value(Floor::ceiling(numerator, divisor.clone() * step), fresh)?;
+        Ok(phase.clone() + quotient * step.clone())
     }
 
-    /// `context` where the names have their values.
-    pub(super) fn define(&self, context: &Context) -> Result<Context> {
+    /// The context where the names have their values.
+    pub(super) fn define(&self) -> Result<Context> {
         let bound = |context: Context, (x, floor): &(Var, Floor)| context.bound(*x, floor);
-        self.0.iter().try_fold(context.clone(), bound)
+        self.known.iter().try_fold(self.context.clone(), bound)
     }
 
     pub(super) fn bind(self, nodes: Vec<LoopNode>) -> Vec<LoopNode> {
         if nodes.is_empty() {
             return nodes;
         }
-        self.0.into_iter().rev().fold(nodes, |body, (x, value)| {
+        self.known.into_iter().rev().fold(nodes, |body, (x, value)| {
             vec![LoopNode::Let { index: LoopIndex::of(x), value, body }]
         })
     }
@@ -96,18 +102,18 @@ pub(super) struct Blocks {
 impl Blocks {
     /// The blocks of `by` iterations of an index with `ranges`, which have the same bounds. They
     /// start at the first iteration, or at multiples if they are `aligned`.
-    pub(super) fn new(
+    pub(super) fn new<'c>(
         x: Var,
         ranges: &[LoopRange],
         (by, aligned): (u32, bool),
-        context: &Context,
+        context: &'c Context,
         fresh: &mut Fresh,
-    ) -> Result<(Names, Self)> {
+    ) -> Result<(Names<'c>, Self)> {
         let range = merged(x, ranges, context)?;
-        let mut names = Names::default();
+        let mut names = Names::new(context);
         let stride = &range.step * Int::from(by);
         let start = match range.lower.as_slice() {
-            [bound] if !aligned => Some(names.first(&range, bound, fresh)),
+            [bound] if !aligned => Some(names.first(&range, bound, fresh)?),
             _ => None,
         };
         let origin = start.clone().unwrap_or_else(|| range.phase.clone());
@@ -126,11 +132,11 @@ impl Blocks {
         let value = |q: Affine| origin.clone() + q * stride.clone();
         let mut cut = Cut::default();
         for Floor { numerator, divisor } in &lower {
-            let first = names.value(Floor::ceiling(numerator.clone(), divisor.clone()), fresh);
+            let first = names.value(Floor::ceiling(numerator.clone(), divisor.clone()), fresh)?;
             cut.lower.push((value(first)).into());
         }
         for bound in &upper {
-            let next = names.value(bound.clone(), fresh) + Affine::constant(1);
+            let next = names.value(bound.clone(), fresh)? + Affine::constant(1);
             cut.upper.push((value(next) - Affine::constant(1)).into());
         }
         let numbers = LoopRange {
@@ -166,7 +172,7 @@ impl Blocks {
     }
 
     /// The values of the index that lie in blocks.
-    pub(super) fn inside(&self) -> LoopRange {
+    pub(super) fn covered(&self) -> LoopRange {
         let Cut { lower, upper, .. } = self.cut.clone();
         LoopRange { lower, upper, ..self.range.clone() }
     }
@@ -182,20 +188,20 @@ pub(super) struct Flat {
 
 impl Flat {
     /// The copies for an index with `ranges`, which have the same bounds.
-    pub(super) fn new(
+    pub(super) fn new<'c>(
         x: Var,
         ranges: &[LoopRange],
-        context: &Context,
+        context: &'c Context,
         fresh: &mut Fresh,
-    ) -> Result<(Names, Self)> {
+    ) -> Result<(Names<'c>, Self)> {
         let range = merged(x, ranges, context)?;
         let tests = range.tests(&Affine::variable(x));
         let mut best: Option<(Int, Affine, Names)> = None;
         for bound in &range.lower {
-            let mut names = Names::default();
-            let first = names.first(&range, bound, fresh);
+            let mut names = Names::new(context);
+            let first = names.first(&range, bound, fresh)?;
             let offset = Affine::variable(x) - first.clone();
-            if let Some(last) = names.define(context)?.greatest(&tests, &offset)?
+            if let Some(last) = names.define()?.greatest(&tests, &offset)?
                 && best.as_ref().is_none_or(|(least, ..)| last < *least)
             {
                 best = Some((last, first, names));

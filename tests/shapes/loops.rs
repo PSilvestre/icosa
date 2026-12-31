@@ -1,0 +1,172 @@
+//! Properties of loops without a region.
+use super::{Result, calls, check, checked, mapped, plain, text, tile};
+use icosa::schedule::{Form, LoopNode, Loops, Need, Shape, outline};
+use icosa::{Edit, Set};
+
+#[test]
+fn index_values_read_the_loops_around_them() -> Result<()> {
+    let line = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[i]}")?.edit(&[tile(&[32])])?;
+    let ring = |text: &str| Ok::<_, icosa::Error>(Shape::default().index("v", text.parse()?));
+    let nodes = line.lower(&Set::universe(), &ring("{A[i]->[i mod 32,floor(i/32)]}")?)?;
+    let text = text(&nodes);
+    assert!(text.ends_with("emit A[x0] v=[x0 - 32 * t0, t0]"), "{text}");
+    check(&line, &ring("{A[i]->[floor(i/4) mod 3]}")?, -1..70, |point, _| {
+        let x: i64 = (&point.coordinates[0]).try_into().unwrap();
+        format!("{point} {}", x / 4 % 3)
+    })?;
+    Ok(())
+}
+
+#[test]
+fn a_mark_with_two_lines_stays_a_comment() -> Result<()> {
+    let line = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[i]}")?;
+    let mark = Edit::Mark { path: vec![], level: None, name: "a\nb".into() };
+    let nodes = line.edit(&[mark])?.lower(&Set::universe(), &Shape::default())?;
+    let program = icosa::schedule::rust(&nodes)?;
+    assert!(program.contains(r#"// "a\nb""#), "{program}");
+    Ok(())
+}
+
+#[test]
+fn a_union_of_ranges_keeps_the_cases_of_the_context() -> Result<()> {
+    let domain = "domain=[N]->{S[i,j]:0<=i<N and N<=2j<=N+4;S[i,j]:N+2<=i<=N+3 and N<=2j<=N+4}";
+    let schedule = mapped(domain, "{S[i,j]->[i,j]}")?;
+    let context: Set = "[N]->{:N=4 or N=8}".parse()?;
+    let shape = Shape::default().cut("{[a,b]:b<2}".parse()?).index("v", "{S[i,j]->[j]}".parse()?);
+    let nodes = checked(&schedule, &context, &shape, [4, 8].into_iter(), |point, _| {
+        format!("{point} {}", point.coordinates[1])
+    })?;
+    assert_eq!(calls(&nodes), 1, "{}", text(&nodes));
+    Ok(())
+}
+
+#[test]
+fn ranges_with_one_length_have_a_fixed_count() -> Result<()> {
+    let domain = "domain=[N]->{A[i,j]:0<=i<N and 0<=j<=2;A[i,j]:N+3<=i<=N+5 and 0<=j<=2}";
+    let shape = Shape::default().need(Loops::at(1), Need::Fixed);
+    check(&mapped(domain, "{A[i,j]->[i,j]}")?, &shape, -1..9, plain)?;
+    Ok(())
+}
+
+#[test]
+fn a_mark_needs_a_value_only_where_it_runs() -> Result<()> {
+    let schedule = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[i]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(0), Form::Mark("pass".into()))
+        .index("size", "[N]->{pass[]->[N]:N>=1}".parse()?);
+    for context in ["{:}", "[N]->{:N=0 or N>=5}"] {
+        let context: Set = context.parse()?;
+        let nodes = schedule.lower(&context, &shape)?;
+        assert!(text(&nodes).contains("mark pass size=[$N]"), "{}", text(&nodes));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mark_decides_the_tests_inside() -> Result<()> {
+    let domain = "domain=[N]->{A[i]:0<=i<N;B[i]:0<=i<N}";
+    let schedule = mapped(domain, "{A[i]->[i,0];B[i]->[i+3,1]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(1), Form::Mark("pass".into()))
+        .need(Loops::at(1), Need::Plain);
+    let nodes = check(&schedule, &shape, -1..9, plain)?;
+    let (_, kernels) = outline(nodes, "pass");
+    assert_eq!(kernels.len(), 2);
+    for kernel in kernels {
+        let is_test = |node: &LoopNode| matches!(node, LoopNode::If { .. });
+        assert!(!LoopNode::walk(&kernel.body).any(is_test), "{}", text(&kernel.body));
+    }
+    Ok(())
+}
+
+#[test]
+fn copies_have_index_values_without_their_index() -> Result<()> {
+    let square = mapped("domain=[N]->{S[i,j]:0<=i,j<N}", "{S[i,j]->[i,j]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(0), Form::Unroll { by: 4, aligned: true })
+        .index("slot", "{S[i,j]->[4j+(i mod 4)]}".parse()?);
+    let nodes = checked(&square, &Set::universe(), &shape, -1..9, |point, _| {
+        let x = |k: usize| i64::try_from(&point.coordinates[k]).unwrap();
+        format!("{point} {}", 4 * x(1) + x(0).rem_euclid(4))
+    })?;
+    assert!(text(&nodes).contains("slot=[4 * x1 + 3]"), "{}", text(&nodes));
+    Ok(())
+}
+
+/// Blocks of 16 on a grid of 4 x 4 processors.
+#[test]
+fn a_processor_visits_only_its_own_blocks() -> Result<()> {
+    let own = "0<=i,j<N and floor(i/16) mod 4 = p and floor(j/16) mod 4 = q";
+    let map = "{A[i,j]->[floor(i/16),floor(j/16),i,j]}";
+    let blocks = mapped(&format!("domain=[N,p,q]->{{A[i,j]:{own}}}"), map)?;
+    let full = blocks.whole(2)?;
+    let point = |level| Loops::at(level).within(full.clone());
+    let shape = Shape::default().cut(full.clone()).need(point(2), Need::Fixed);
+    let shape = shape.need(point(3), Need::Fixed).need(point(2), Need::Plain);
+    let nodes = blocks.lower(&"[p,q]->{:0<=p,q<4}".parse()?, &shape)?;
+    let strides = LoopNode::walk(&nodes).filter_map(|node| match node {
+        LoopNode::Scan { level: 0 | 1, ranges, .. } => Some(ranges[0].step.to_string()),
+        _ => None,
+    });
+    assert!(strides.into_iter().all(|step| step == "4"), "{}", text(&nodes));
+    Ok(())
+}
+
+#[test]
+fn ranges_that_touch_are_one_loop() -> Result<()> {
+    let one = |nodes: &[LoopNode]| nodes.iter().flat_map(ranges).all(|ranges| ranges == 1);
+    let fused = mapped(
+        "domain = [N] -> { A[i] : 0 <= i < N; B[i] : 0 <= i < N }",
+        "{ A[i] -> [i, 0]; B[i] -> [i + 1, 1] }",
+    )?;
+    let whole = Shape::default().form(Loops::all(), Form::Whole);
+    assert!(one(&fused.lower(&Set::universe(), &whole)?));
+    let lu = mapped(
+        "domain = [N] -> { A[k, i] : 0 <= k < i < N; B[k, i, j] : 0 <= k < i < N and k < j < N }",
+        "{ A[k, i] -> [floor(k/4), floor(i/4), floor(k/4), k, i, k, 0];
+           B[k, i, j] -> [floor(k/4), floor(i/4), floor(j/4), k, i, j, 1] }",
+    )?;
+    assert!(one(&lu.lower(&Set::universe(), &Shape::default())?));
+    let halves = mapped(
+        "domain = { A[i] : 0 <= i < 4; B[i] : 4 <= i < 8 }",
+        "{ A[i] -> [i]; B[i] -> [i] }",
+    )?;
+    let nodes = halves.lower(&Set::universe(), &whole.need(Loops::at(0), Need::Fixed))?;
+    assert!(matches!(&nodes[..], [LoopNode::Scan { count: Some(count), .. }] if *count == 8));
+    Ok(())
+}
+
+/// The number of ranges of each scan in `node`.
+fn ranges(node: &LoopNode) -> Vec<usize> {
+    LoopNode::walk(std::slice::from_ref(node))
+        .filter_map(|node| match node {
+            LoopNode::Scan { ranges, .. } => Some(ranges.len()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_thread_has_one_iteration_of_each_block() -> Result<()> {
+    let threads = mapped(
+        "domain = [N, t] -> { S[i] : 0 <= i < N and i % 16 = t }",
+        "{ S[i] -> [floor(i / 16), i] }",
+    )?;
+    let nodes = threads.lower(&"[N, t] -> { : 0 <= t < 16 }".parse()?, &Shape::default())?;
+    let scans = LoopNode::walk(&nodes).filter(|node| matches!(node, LoopNode::Scan { .. }));
+    assert_eq!(scans.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn equal_facts_give_equal_answers_for_an_empty_domain() -> Result<()> {
+    let line = mapped("domain = [N] -> { S[i] : 0 <= i < N }", "{ S[i] -> [i] }")?;
+    let shape = Shape::default().form(Loops::at(0), Form::Unroll { by: 4, aligned: false });
+    for facts in ["[N] -> { : N = 0 }", "[N] -> { : N <= 0 }", "[N] -> { : N = 0 or N = -1 }"] {
+        assert!(
+            LoopNode::walk(&line.lower(&facts.parse()?, &shape)?)
+                .all(|node| { matches!(node, LoopNode::Assume { .. }) })
+        );
+    }
+    Ok(())
+}

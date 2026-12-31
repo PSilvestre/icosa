@@ -4,7 +4,7 @@ use super::{LoopNode, LoopRange, all, condition, either};
 use crate::algebra::{Condition, Floor};
 use crate::name::Var;
 use crate::solver::Formula;
-use crate::{Affine, Result, Test};
+use crate::{Affine, Int, Result};
 use num_traits::One;
 
 /// One range of a scan with its tests here.
@@ -33,11 +33,85 @@ impl Context {
                 kept = self.insert(kept, member)?;
             }
         }
-        self.always(kept.into_iter().map(|member| member.range).collect())
+        self.unguarded(kept.into_iter().map(|member| member.range).collect())
+    }
+
+    /// `ranges`, where each two whose union is one range are that range.
+    pub(super) fn connected(&self, x: Var, mut ranges: Vec<LoopRange>) -> Result<Vec<LoopRange>> {
+        let mut i = 0;
+        while i < ranges.len() {
+            let mut joined = None;
+            for j in i + 1..ranges.len() {
+                if let Some(range) = self.connect(x, &ranges[i], &ranges[j])? {
+                    joined = Some((j, range));
+                    break;
+                }
+            }
+            let Some((j, range)) = joined else {
+                i += 1;
+                continue;
+            };
+            // The longer range can meet one that the shorter one missed.
+            ranges.remove(j);
+            ranges[i] = range;
+            i = 0;
+        }
+        Ok(ranges)
+    }
+
+    /// The range that holds the values of `a` and `b` and no others, if there is one. It keeps the
+    /// bounds and guards of each that hold in the other.
+    fn connect(&self, x: Var, a: &LoopRange, b: &LoopRange) -> Result<Option<LoopRange>> {
+        if (&a.phase, &a.step) != (&b.phase, &b.step) {
+            return Ok(None);
+        }
+        let tests = |range: &LoopRange| range.tests(&Affine::variable(x));
+        let mut wide = LoopRange { lower: vec![], upper: vec![], guard: vec![], ..a.clone() };
+        for (own, other) in [(a, tests(b)), (b, tests(a))] {
+            let free = LoopRange { lower: vec![], upper: vec![], guard: vec![], ..a.clone() };
+            let lower =
+                own.lower.iter().map(|low| LoopRange { lower: vec![low.clone()], ..free.clone() });
+            let upper = own
+                .upper
+                .iter()
+                .map(|high| LoopRange { upper: vec![high.clone()], ..free.clone() });
+            let guard = own
+                .guard
+                .iter()
+                .map(|test| LoopRange { guard: vec![test.clone()], ..free.clone() });
+            for part in lower.chain(upper).chain(guard) {
+                if self.proves(&other, &tests(&part))? {
+                    wide.lower.extend(part.lower);
+                    wide.upper.extend(part.upper);
+                    wide.guard.extend(part.guard);
+                }
+            }
+        }
+        if wide.lower.is_empty() || wide.upper.is_empty() {
+            return Ok(None);
+        }
+        let mut either = tests(a);
+        either.append(tests(b));
+        let gap = tests(&wide).minus(&either)?;
+        if self.allows(&gap)? {
+            // Both can be empty where the joined range is not.
+            let runs = either.project([x])?;
+            let [row] = runs.clauses() else { return Ok(None) };
+            if runs.has_locals() {
+                return Ok(None);
+            }
+            if self.allows(&gap.and(&runs)?)? {
+                return Ok(None);
+            }
+            wide.guard.extend(row.iter().cloned().map(condition));
+        }
+        self.drop_bounds(x, &mut wide)?;
+        self.drop_guards(x, &mut wide)?;
+        Ok(Some(wide))
     }
 
     /// `ranges`, where those that differ only in their guards are one if some guard always holds.
-    fn always(&self, ranges: Vec<LoopRange>) -> Result<Vec<LoopRange>> {
+    fn unguarded(&self, ranges: Vec<LoopRange>) -> Result<Vec<LoopRange>> {
         if ranges.len() < 2 || ranges.iter().all(|range| range.guard.is_empty()) {
             return Ok(ranges);
         }
@@ -51,13 +125,29 @@ impl Context {
         }
         let mut joined = Vec::new();
         for (range, guards) in groups {
-            if guards.len() > 1 && self.counterexample(&either(&guards))?.is_none() {
+            if guards.len() > 1 && self.always(&either(&guards))? {
                 joined.push(range);
                 continue;
             }
             joined.extend(guards.into_iter().map(|guard| LoopRange { guard, ..range.clone() }));
         }
         Ok(joined)
+    }
+
+    /// Replace each bound of `range` that has an affine form here.
+    pub(super) fn evaluate(&self, range: &mut LoopRange) -> Result<()> {
+        for bound in &mut range.lower {
+            let Floor { numerator, divisor } = bound.clone();
+            if let Some(value) = self.exact(&Floor::ceiling(numerator, divisor))? {
+                *bound = value.into();
+            }
+        }
+        for bound in &mut range.upper {
+            if let Some(value) = self.exact(bound)? {
+                *bound = value.into();
+            }
+        }
+        Ok(())
     }
 
     /// Whether `range` can hold two values here.
@@ -67,35 +157,39 @@ impl Context {
         self.allows(&range.tests(&first).and(&range.tests(&next))?)
     }
 
-    /// Whether the bounds and one fact show that `range` holds at most one value here.
-    fn is_single(&self, range: &LoopRange) -> bool {
-        let limit = |low: &Floor, high: &Floor| {
-            let gap = high.numerator.clone() * low.divisor.clone()
-                - low.numerator.clone() * high.divisor.clone();
-            let gap = self.replaced(&gap);
-            let below = |width: &Affine| {
-                width.value().is_some_and(|width| *width < &low.divisor * &high.divisor)
-            };
-            let facts = self.facts().filter(|fact| fact.1 == Test::Nonnegative);
-            below(&gap) || facts.map(|fact| fact.0.clone() + gap.clone()).any(|sum| below(&sum))
-        };
-        range.lower.iter().any(|low| range.upper.iter().any(|high| limit(low, high)))
-    }
-
     /// A scan that never runs twice without its loop: the only value and the tests that it is
     /// there.
     pub(super) fn unrolled(&self, node: &mut LoopNode) -> Result<()> {
         let LoopNode::Scan { index, ranges, count: None, body, .. } = node else { return Ok(()) };
         let [range] = ranges.as_slice() else { return Ok(()) };
         let x = index.var();
-        let value = match (range.lower.as_slice(), range.upper.as_slice()) {
-            (_, [last]) => last.clone(),
-            ([first], _) => Floor::ceiling(first.numerator.clone(), first.divisor.clone()),
-            _ => return Ok(()),
-        };
-        if !range.step.is_one() || !self.is_single(range) {
+        let LoopRange { lower, upper, phase, step, .. } = range;
+        let is_single = |low: &Floor| upper.iter().any(|high| self.is_narrow(low, high, step));
+        if !lower.iter().any(is_single) {
             return Ok(());
         }
+        // The last value, or the first one if it has the only bound.
+        let bound = match (lower.as_slice(), upper.as_slice()) {
+            (_, [last]) => last.clone(),
+            ([first], _) => {
+                let last = step - Int::ONE;
+                let Floor { numerator, divisor } = first;
+                Floor::ceiling(
+                    numerator.clone() + Affine::constant(last * divisor),
+                    divisor.clone(),
+                )
+            }
+            _ => return Ok(()),
+        };
+        let value = if step.is_one() {
+            bound
+        } else {
+            // The greatest value of the progression that is not above the bound.
+            let numerator = bound.numerator - phase.clone() * bound.divisor.clone();
+            let steps = Floor { numerator, divisor: bound.divisor * step };
+            let Some(steps) = self.exact(&steps)? else { return Ok(()) };
+            (phase.clone() + steps * step.clone()).into()
+        };
         let tests = range.tests(&Affine::variable(x));
         let Some(open) = self.bound(x, &value)?.open(&Formula::all([]), &tests)? else {
             return Ok(());
@@ -109,22 +203,16 @@ impl Context {
         Ok(())
     }
 
-    /// Whether the tests `wide` of one range hold where those of another one, `tests`, do.
-    fn contains(&self, wide: &Formula, tests: &Formula) -> Result<bool> {
-        let [row] = wide.clauses() else { return Ok(false) };
-        self.proves(tests, row)
-    }
-
     /// `kept` with `next`, unless one of them contains it, and without the ranges inside `next`.
     fn insert(&self, kept: Vec<Member>, next: Member) -> Result<Vec<Member>> {
         for old in &kept {
-            if self.contains(&old.tests, &next.tests)? {
+            if self.proves(&next.tests, &old.tests)? {
                 return Ok(kept);
             }
         }
         let mut rest = Vec::with_capacity(kept.len() + 1);
         for old in kept {
-            if !self.contains(&next.tests, &old.tests)? {
+            if !self.proves(&old.tests, &next.tests)? {
                 rest.push(old);
             }
         }
@@ -134,8 +222,8 @@ impl Context {
 
     /// Whether every value of `x` in `range` is in `wide`.
     fn covers(&self, x: Var, wide: &LoopRange, range: &LoopRange) -> Result<bool> {
-        let tests = |range: &LoopRange| self.reduced(&range.tests(&Affine::variable(x)));
-        self.contains(&tests(wide), &tests(range))
+        let tests = |range: &LoopRange| range.tests(&Affine::variable(x));
+        self.proves(&tests(range), &tests(wide))
     }
 
     /// `range` without the conditions that hold here. `None` if it is empty here.
@@ -145,7 +233,7 @@ impl Context {
             let Some(open) = self.open(&Formula::all([]), &guard)? else { return Ok(None) };
             range.guard = open.into_iter().map(condition).collect();
         }
-        let tests = self.reduced(&range.tests(&Affine::variable(x)));
+        let tests = range.tests(&Affine::variable(x));
         Ok(self.allows(&tests)?.then_some(Member { range, tests }))
     }
 
@@ -156,7 +244,7 @@ impl Context {
         }
         let guard = all(&range.guard);
         let bounds = LoopRange { guard: vec![], ..range.clone() };
-        let bounds = self.reduced(&bounds.tests(&Affine::variable(x)));
+        let bounds = bounds.tests(&Affine::variable(x));
         if let Some(open) = self.open(&bounds, &guard)? {
             range.guard = open.into_iter().map(condition).collect();
         }
