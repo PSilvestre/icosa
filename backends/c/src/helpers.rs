@@ -1,7 +1,7 @@
 //! C functions that a scan can call.
 
 /// The name and the definition of each helper, after those that it calls.
-const HELPERS: [(&str, &str); 11] = [
+const HELPERS: [(&str, &str); 13] = [
     (
         "icosa_term",
         "static inline int icosa_term(int64_t *sum, int64_t x, int64_t coefficient) {
@@ -100,6 +100,33 @@ static inline int64_t icosa_delta(int64_t lo, int64_t phase, int64_t step) {
         }
     }
     return 1;
+}
+",
+    ),
+    (
+        "icosa_holds",
+        "static inline int icosa_holds(const icosa_span *spans, size_t count, int64_t value) {
+    for (size_t i = 0; i < count; ++i) {
+        const icosa_span *s = &spans[i];
+        if (s->active && s->value <= value && value <= s->end
+            && (value - s->value) % s->step == 0) return 1;
+    }
+    return 0;
+}
+",
+    ),
+    (
+        "icosa_hull",
+        "static inline icosa_span icosa_hull(const icosa_span *spans, size_t count) {
+    icosa_span hull = {0, -1, 1, 0};
+    for (size_t i = 0; i < count; ++i) {
+        const icosa_span *s = &spans[i];
+        if (!s->active) continue;
+        if (!hull.active || s->value < hull.value) hull.value = s->value;
+        if (!hull.active || s->end > hull.end) hull.end = s->end;
+        hull.active = 1;
+    }
+    return hull;
 }
 ",
     ),

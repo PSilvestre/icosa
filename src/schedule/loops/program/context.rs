@@ -8,7 +8,7 @@
 //! | `open` | Which of them must the program still test? |
 //!
 //! `replaced`, `exact`, `greatest` and `is_narrow` answer questions about forms. `given_also`,
-//! `bound`, `within` and `enter` give the context further inside.
+//! `bound`, `equals`, `within` and `enter` give the context further inside.
 use super::{LoopNode, LoopRange, either, union};
 use crate::algebra::Floor;
 use crate::name::{Assignment, Var};
@@ -19,12 +19,16 @@ use std::collections::BTreeMap;
 
 /// What holds inside the enclosing nodes: all tests of `facts`, which have a common point, and
 /// one clause of `cases`. A variable of `values` has that value, and the tests do not read it.
+///
+/// The context can say less than what is true. Two sets of cases would multiply, so a scan over
+/// several ranges replaces the cases of the scans around it, and an `If` with several clauses adds
+/// none to others.
 #[derive(Clone)]
 pub(super) struct Context {
     values: BTreeMap<Var, Affine>,
     facts: Formula,
     cases: Formula,
-    /// The cases of the parameters. Those of a scan join them until the next scan has its own.
+    /// The cases of the parameters, which stay in every scan.
     given: Formula,
 }
 
@@ -81,8 +85,7 @@ impl Context {
     pub(super) fn enter(&self, node: &LoopNode) -> Result<Self> {
         match node {
             LoopNode::Let { index, value, .. } => self.bound(index.var(), value),
-            LoopNode::Scan { index, ranges, .. } => self.within(index.var(), ranges, None),
-            // Two disjunctions would multiply.
+            LoopNode::Scan { index, ranges, .. } => self.within(index.var(), ranges),
             LoopNode::If { any, .. } if any.len() == 1 || !self.has_cases() => {
                 self.given_also(&either(any))
             }
@@ -131,7 +134,7 @@ impl Context {
     pub(super) fn bound(&self, x: Var, floor: &Floor) -> Result<Self> {
         let mut context = self.without(x)?;
         if let Some(value) = floor.exact() {
-            return context.within(x, &[], Some(&value));
+            return Ok(context.equals(x, &value));
         }
         let bounds = context.reduced(&Formula::all(floor.bounds(x)));
         context.facts = context.facts.and(&bounds)?;
@@ -180,24 +183,27 @@ impl Context {
         Ok(bounds.map_or(Some(Int::ZERO), |bounds| bounds.max))
     }
 
-    /// The context where `x` has a value of `ranges`, or the value `equal`. No range gives no test.
-    pub(super) fn within(
-        &self,
-        x: Var,
-        ranges: &[LoopRange],
-        equal: Option<&Affine>,
-    ) -> Result<Self> {
-        let cases = union(ranges, x);
+    /// The context where `x`, which it does not mention, has the value `value`.
+    pub(super) fn equals(&self, x: Var, value: &Affine) -> Self {
+        let value = self.replaced(value);
+        debug_assert!(!value.contains(x), "the value of an index reads the index");
+        let mut context = self.clone();
+        context.values.insert(x, value);
+        context
+    }
+
+    /// The context where `x` has a value of `ranges`.
+    pub(super) fn within(&self, x: Var, ranges: &[LoopRange]) -> Result<Self> {
+        let tests = union(ranges, x);
         // Only a test that every range states holds in the whole body.
-        let stated = |atom: &&Atom| cases.clauses().iter().all(|row| row.contains(atom));
-        let common = cases.clauses().iter().take(1).flatten().filter(stated).cloned();
-        let mut values = self.values.clone();
-        values.extend(equal.map(|value| (x, self.replaced(value))));
-        let facts = self.facts.and(&reduced(&Formula::all(common), &values))?;
-        let several = ranges.len() > 1;
-        let cases =
-            if several { self.given.and(&reduced(&cases, &values))? } else { self.cases.clone() };
-        let mut context = Self { values, facts, cases, given: self.given.clone() }.settled()?;
+        let stated = |atom: &&Atom| tests.clauses().iter().all(|row| row.contains(atom));
+        let common = tests.clauses().iter().take(1).flatten().filter(stated).cloned();
+        let mut context = self.clone();
+        context.facts = context.facts.and(&self.reduced(&Formula::all(common)))?;
+        if ranges.len() > 1 {
+            context.cases = self.given.and(&self.reduced(&tests))?;
+        }
+        let mut context = context.settled()?;
         let found = context.facts.values();
         if !found.is_empty() {
             for value in context.values.values_mut() {
@@ -216,13 +222,17 @@ impl Context {
         reduced(tests, &self.values)
     }
 
-    /// Whether the facts and `tests` prove `more`, one conjunction. `false` can also mean that the
-    /// cases would decide.
+    /// Whether `more`, one conjunction, holds wherever `tests` do. `false` can also mean that the
+    /// proof needs several facts at once.
     pub(super) fn proves(&self, tests: &Formula, more: &Formula) -> Result<bool> {
         let (tests, more) = (self.reduced(tests), self.reduced(more));
         let [row] = more.clauses() else { return Ok(false) };
         let facts = self.facts.near(tests.clauses().iter().flatten().chain(row)).and(&tests)?;
-        Ok(facts.prune(row, &BTreeMap::new())?.is_some_and(|open| open.is_empty()))
+        let Some(open) = facts.prune(row, &BTreeMap::new())? else { return Ok(false) };
+        if open.is_empty() || !self.has_cases() {
+            return Ok(open.is_empty());
+        }
+        Ok(!self.allows(&tests.minus(&Formula::all(open))?)?)
     }
 
     /// Whether `tests` hold everywhere here.
@@ -252,8 +262,9 @@ impl Context {
         for Atom(form, test) in self.facts.clauses().iter().flatten() {
             // From `numerator - divisor*index + offset >= 0`.
             let (offset, multiple) = (numerator.clone() - form.clone()).into_linear();
-            let is_multiple =
-                multiple.iter().all(|(x, c)| !x.is_local() && c.is_multiple_of(divisor));
+            // The name of a quotient can have another value further inside.
+            let lasts = |x: Var| !matches!(x, Var::Local(_) | Var::Output(_));
+            let is_multiple = multiple.iter().all(|(x, c)| lasts(x) && c.is_multiple_of(divisor));
             if *test != Test::Nonnegative || !is_multiple {
                 continue;
             }

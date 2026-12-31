@@ -250,6 +250,24 @@ fn only_a_proved_level_gets_a_pragma() -> Result<()> {
 }
 
 #[test]
+fn threads_share_a_loop_over_several_ranges() -> Result<()> {
+    let p: Problem = "domain=[N]->{A[i]:0<=i<N; B[i]:2N<=i<=4N and i%2=0}".parse()?;
+    let order = "[N]->{A[i]->[i]:0<=i<N; B[i]->[i]:2N<=i<=4N and i%2=0}".parse()?;
+    let schedule = Schedule::from_map(p, &order)?;
+    let mut nodes = schedule.lower(&Set::universe(), &whole())?;
+    schedule.mark_parallel(&mut nodes)?;
+    let options = Options { openmp: true, ..Options::default() };
+    assert_eq!(emit(&nodes, &options)?.matches("#pragma omp parallel for").count(), 1);
+    let (code, mut calls) = run(&build(&nodes, &options, "parallel-union", &["-fopenmp"])?, 6)?;
+    calls.sort();
+    let mut expected: Vec<_> = (0..6).map(|i| format!("A[{i}]")).collect();
+    expected.extend((12..=24).step_by(2).map(|i| format!("B[{i}]")));
+    expected.sort();
+    assert_eq!((code, calls), (Some(0), expected));
+    Ok(())
+}
+
+#[test]
 fn the_body_of_a_loop_alone_has_no_parameter_limit() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<=i}".parse()?;
     let schedule = Schedule::from_map(p, &"[N]->{S[i,j]->[i,j]:0<=j<=i<N}".parse()?)?;

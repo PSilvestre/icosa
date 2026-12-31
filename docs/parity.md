@@ -57,7 +57,7 @@ polynomial over a set. Icosa sums [moments and weights](algebra.md#symbolic-coun
 | Move marked loops into kernels | ✓ | With callbacks and nested generation |
 | Mark parallel loops | For each level | ✓, or for each loop in a callback |
 | Turn a loop of at most one iteration into a test | ✓ | ✓ |
-| Bind point loops to processor or thread numbers | With a parameter in the domain. The blocks of one processor form a loop with a stride. | With filters and a context |
+| Bind point loops to processor or thread numbers | With a parameter in the domain of a kernel. It also occurs in the tests around the mark, so a host that starts all threads needs its own schedule. | With filters and a context |
 | Run callbacks during generation | ✗ | ✓ |
 | Print options, `else` branches and scaled steps | ✗ | ✓ |
 

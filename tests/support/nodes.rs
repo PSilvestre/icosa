@@ -106,6 +106,9 @@ impl<'a> Machine<'a> {
         for node in nodes {
             match node {
                 LoopNode::Let { index, value, body } => {
+                    // In C, `int64_t q0 = q0;` reads the new variable.
+                    let own = LoopIndex::terms(&value.numerator).any(|(x, _)| x == *index);
+                    self.promise(!own, node);
                     let value = self.form(&value.numerator).div_floor(&value.divisor);
                     self.bind(*index, value, body);
                 }

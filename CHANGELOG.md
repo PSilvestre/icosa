@@ -23,6 +23,8 @@ instances is unchanged.
 - `lower` accepts schedules with a level such as `i % 2`. It returned `Unsupported`.
 - Loops no longer repeat a guard that their bounds imply. A loop of at most one iteration, such as
   that of the last tile, becomes a test.
+- One relation can give several index values that depend on each other, such as
+  `[i % 32, floor(i / 32) % 4]`.
 - Ranges that join into one, such as those of shifted statements, give one loop without a union.
 - Block-cyclic domains, such as `floor(i / 16) mod 8 = p`, give loops with a stride and no inner
   test.

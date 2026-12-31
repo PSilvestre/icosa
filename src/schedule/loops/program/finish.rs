@@ -1,10 +1,11 @@
 //! Shorter nodes with the same calls.
-use super::{Context, LoopIndex, LoopNode, LoopRange};
+use super::{Context, LoopIndex, LoopNode, LoopRange, condition};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
-use crate::solver::known;
-use crate::{Affine, Name, Result};
+use crate::solver::{Formula, known};
+use crate::{Affine, Int, Name, Result};
 use num_integer::Integer;
+use num_traits::One;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `nodes` without bounds and guards that others prove, constant indices, and neighbours that
@@ -182,18 +183,6 @@ impl LoopNode {
     }
 }
 
-/// Whether a scan in `nodes` can have a bound, a guard or a loop too many.
-fn is_loose(nodes: &[LoopNode]) -> bool {
-    let varies = |bounds: &[Floor]| bounds.iter().any(|bound| bound.numerator.value().is_none());
-    let loose = |range: &LoopRange| {
-        let LoopRange { guard, lower, upper, .. } = range;
-        let several = !guard.is_empty() || lower.len() > 1 || upper.len() > 1;
-        several || varies(lower) && varies(upper)
-    };
-    LoopNode::walk(nodes)
-        .any(|node| matches!(node, LoopNode::Scan { ranges, .. } if ranges.iter().any(loose)))
-}
-
 impl Context {
     /// Remove each bound and guard that the other bounds of its range and the enclosing nodes prove.
     fn tighten(&self, nodes: &mut [LoopNode]) -> Result<()> {
@@ -208,9 +197,9 @@ impl Context {
                     self.drop_bounds(index.var(), range)?;
                     self.evaluate(range)?;
                 }
-                self.unrolled(node)?;
+                self.without_loop(node)?;
             }
-            if is_loose(node.body()) {
+            if LoopNode::walk(node.body()).any(|node| matches!(node, LoopNode::Scan { .. })) {
                 let inner = self.enter(node)?;
                 node.body_mut().map_or(Ok(()), |body| inner.tighten(body))?;
             }
@@ -221,6 +210,68 @@ impl Context {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Replace each bound of `range` that has an affine form here.
+    fn evaluate(&self, range: &mut LoopRange) -> Result<()> {
+        for bound in &mut range.lower {
+            let Floor { numerator, divisor } = bound.clone();
+            if let Some(value) = self.exact(&Floor::ceiling(numerator, divisor))? {
+                *bound = value.into();
+            }
+        }
+        for bound in &mut range.upper {
+            if let Some(value) = self.exact(bound)? {
+                *bound = value.into();
+            }
+        }
+        Ok(())
+    }
+
+    /// A scan that never runs twice without its loop: the only value and the tests that it is
+    /// there.
+    fn without_loop(&self, node: &mut LoopNode) -> Result<()> {
+        let LoopNode::Scan { index, ranges, count: None, body, .. } = node else { return Ok(()) };
+        let [range] = ranges.as_slice() else { return Ok(()) };
+        let x = index.var();
+        let LoopRange { lower, upper, phase, step, .. } = range;
+        let is_single = |low: &Floor| upper.iter().any(|high| self.is_narrow(low, high, step));
+        if !lower.iter().any(is_single) {
+            return Ok(());
+        }
+        // The last value, or the first one if it has the only bound.
+        let bound = match (lower.as_slice(), upper.as_slice()) {
+            (_, [last]) => last.clone(),
+            ([first], _) => {
+                let last = step - Int::ONE;
+                let Floor { numerator, divisor } = first;
+                Floor::ceiling(
+                    numerator.clone() + Affine::constant(last * divisor),
+                    divisor.clone(),
+                )
+            }
+            _ => return Ok(()),
+        };
+        let value = if step.is_one() {
+            bound
+        } else {
+            // The greatest value of the progression that is not above the bound.
+            let numerator = bound.numerator - phase.clone() * bound.divisor.clone();
+            let steps = Floor { numerator, divisor: bound.divisor * step };
+            let Some(steps) = self.exact(&steps)? else { return Ok(()) };
+            (phase.clone() + steps * step.clone()).into()
+        };
+        let tests = range.tests(&Affine::variable(x));
+        let Some(open) = self.bound(x, &value)?.open(&Formula::all([]), &tests)? else {
+            return Ok(());
+        };
+        let mut body = std::mem::take(body);
+        if !open.is_empty() {
+            let any = vec![open.into_iter().map(condition).collect()];
+            body = vec![LoopNode::If { any, body }];
+        }
+        *node = LoopNode::Let { index: *index, value, body };
         Ok(())
     }
 }

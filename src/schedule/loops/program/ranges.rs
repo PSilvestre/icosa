@@ -1,11 +1,10 @@
 //! The ranges of a scan as short as the context allows.
 use super::context::Context;
-use super::{LoopNode, LoopRange, all, condition, either};
+use super::{LoopRange, all, condition, either};
 use crate::algebra::{Condition, Floor};
 use crate::name::Var;
 use crate::solver::Formula;
-use crate::{Affine, Int, Result};
-use num_traits::One;
+use crate::{Affine, Result};
 
 /// One range of a scan with its tests here.
 struct Member {
@@ -66,20 +65,9 @@ impl Context {
             return Ok(None);
         }
         let tests = |range: &LoopRange| range.tests(&Affine::variable(x));
-        let mut wide = LoopRange { lower: vec![], upper: vec![], guard: vec![], ..a.clone() };
+        let mut wide = a.free();
         for (own, other) in [(a, tests(b)), (b, tests(a))] {
-            let free = LoopRange { lower: vec![], upper: vec![], guard: vec![], ..a.clone() };
-            let lower =
-                own.lower.iter().map(|low| LoopRange { lower: vec![low.clone()], ..free.clone() });
-            let upper = own
-                .upper
-                .iter()
-                .map(|high| LoopRange { upper: vec![high.clone()], ..free.clone() });
-            let guard = own
-                .guard
-                .iter()
-                .map(|test| LoopRange { guard: vec![test.clone()], ..free.clone() });
-            for part in lower.chain(upper).chain(guard) {
+            for part in own.each() {
                 if self.proves(&other, &tests(&part))? {
                     wide.lower.extend(part.lower);
                     wide.upper.extend(part.upper);
@@ -132,75 +120,6 @@ impl Context {
             joined.extend(guards.into_iter().map(|guard| LoopRange { guard, ..range.clone() }));
         }
         Ok(joined)
-    }
-
-    /// Replace each bound of `range` that has an affine form here.
-    pub(super) fn evaluate(&self, range: &mut LoopRange) -> Result<()> {
-        for bound in &mut range.lower {
-            let Floor { numerator, divisor } = bound.clone();
-            if let Some(value) = self.exact(&Floor::ceiling(numerator, divisor))? {
-                *bound = value.into();
-            }
-        }
-        for bound in &mut range.upper {
-            if let Some(value) = self.exact(bound)? {
-                *bound = value.into();
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether `range` can hold two values here.
-    pub(super) fn repeats(&self, x: Var, range: &LoopRange) -> Result<bool> {
-        let first = Affine::variable(x);
-        let next = first.clone() + Affine::constant(range.step.clone());
-        self.allows(&range.tests(&first).and(&range.tests(&next))?)
-    }
-
-    /// A scan that never runs twice without its loop: the only value and the tests that it is
-    /// there.
-    pub(super) fn unrolled(&self, node: &mut LoopNode) -> Result<()> {
-        let LoopNode::Scan { index, ranges, count: None, body, .. } = node else { return Ok(()) };
-        let [range] = ranges.as_slice() else { return Ok(()) };
-        let x = index.var();
-        let LoopRange { lower, upper, phase, step, .. } = range;
-        let is_single = |low: &Floor| upper.iter().any(|high| self.is_narrow(low, high, step));
-        if !lower.iter().any(is_single) {
-            return Ok(());
-        }
-        // The last value, or the first one if it has the only bound.
-        let bound = match (lower.as_slice(), upper.as_slice()) {
-            (_, [last]) => last.clone(),
-            ([first], _) => {
-                let last = step - Int::ONE;
-                let Floor { numerator, divisor } = first;
-                Floor::ceiling(
-                    numerator.clone() + Affine::constant(last * divisor),
-                    divisor.clone(),
-                )
-            }
-            _ => return Ok(()),
-        };
-        let value = if step.is_one() {
-            bound
-        } else {
-            // The greatest value of the progression that is not above the bound.
-            let numerator = bound.numerator - phase.clone() * bound.divisor.clone();
-            let steps = Floor { numerator, divisor: bound.divisor * step };
-            let Some(steps) = self.exact(&steps)? else { return Ok(()) };
-            (phase.clone() + steps * step.clone()).into()
-        };
-        let tests = range.tests(&Affine::variable(x));
-        let Some(open) = self.bound(x, &value)?.open(&Formula::all([]), &tests)? else {
-            return Ok(());
-        };
-        let mut body = std::mem::take(body);
-        if !open.is_empty() {
-            let any = vec![open.into_iter().map(condition).collect()];
-            body = vec![LoopNode::If { any, body }];
-        }
-        *node = LoopNode::Let { index: *index, value, body };
-        Ok(())
     }
 
     /// `kept` with `next`, unless one of them contains it, and without the ranges inside `next`.
@@ -268,5 +187,20 @@ impl Context {
             }
         }
         Ok(())
+    }
+}
+
+impl LoopRange {
+    /// The range without its bounds and guards.
+    fn free(&self) -> Self {
+        Self { lower: vec![], upper: vec![], guard: vec![], ..self.clone() }
+    }
+
+    /// One range for each bound and each guard, which has only that one.
+    fn each(&self) -> impl Iterator<Item = Self> {
+        let lower = self.lower.iter().map(|low| Self { lower: vec![low.clone()], ..self.free() });
+        let upper = self.upper.iter().map(|high| Self { upper: vec![high.clone()], ..self.free() });
+        let guard = self.guard.iter().map(|test| Self { guard: vec![test.clone()], ..self.free() });
+        lower.chain(upper).chain(guard)
     }
 }

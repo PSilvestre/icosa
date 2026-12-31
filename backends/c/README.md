@@ -48,8 +48,8 @@ It can report an overflow in an intermediate sum although all coordinates fit.
 For threads, call `schedule.mark_parallel(&mut nodes)?` and set
 `Options::openmp`. The outermost proved loop of each nest then gets
 `#pragma omp parallel for`, so `emit` must allow concurrent calls. Compile with
-`-fopenmp`. A loop over several ranges, or outside the proved parameters, stays
-serial.
+`-fopenmp`. A parallel loop over several ranges also visits the values between them and skips
+each with a test. A loop outside the proved parameters stays serial.
 
 The [tests](tests/traces.rs) compare compiled traces against checked plans
 with undefined behavior sanitization enabled.

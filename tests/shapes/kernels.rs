@@ -71,7 +71,8 @@ fn facts_about_parameters_remove_loops_and_stay_as_an_assumption() -> Result<()>
     let nodes = line.lower(&"[N]->{:N%4=0 and N>=4}".parse()?, &shape)?;
     let expected = "\
 assume $N % 4 == 0 and $N >= 4
-for t2 in [0, floor(($N - 4) / 4)]:
+t1 = floor(($N - 4) / 4)
+for t2 in [0, t1]:
     x0 = 4 * t2
     emit A[x0]
     x0 = 4 * t2 + 1

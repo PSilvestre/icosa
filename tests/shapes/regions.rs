@@ -109,3 +109,38 @@ fn a_whole_tile_has_an_instance() -> Result<()> {
     assert_eq!(whole, ["1"]);
     Ok(())
 }
+
+#[test]
+fn whole_tiles_of_a_skewed_domain_are_one_piece() -> Result<()> {
+    let domain = "domain=[N]->{A[i,j]:0<=i<=j and j<N+2 and i<N}";
+    let tiles = mapped(domain, "{A[i,j]->[i+j,j]}")?.edit(&[tile(&[4, 4])])?;
+    assert_eq!(tiles.whole(2)?.piece_count(), 1);
+    Ok(())
+}
+
+#[test]
+fn whole_tiles_of_shifted_statements_cut_their_loops() -> Result<()> {
+    let domain = "domain=[N]->{A[i,j]:0<=i<N and 0<=j<N+2;B[i,j]:0<=i<=j and j<N+2 and i<N}";
+    let fused = mapped(domain, "{A[i,j]->[i+j,j,0];B[i,j]->[i+j-3,j+2,1]}")?;
+    let tiles = fused.edit(&[tile(&[4, 3])])?;
+    let shape = Shape::default().cut(tiles.whole(2)?);
+    check(&tiles, &shape, -1..14, plain)?;
+    Ok(())
+}
+
+#[test]
+fn a_union_of_overlapping_ranges_can_be_cut() -> Result<()> {
+    let ranges: Vec<_> = (0..5).map(|k| format!("S[i]:{}<=i<=N+{}", 7 * k, 7 * k)).collect();
+    let symbolic: Vec<_> = (0..5).map(|k| format!("S[i]:{k}M+{k}<=i<=N+{k}M")).collect();
+    let build = |ranges: Vec<String>| -> Result<_> {
+        let domain = format!("domain=[N,M]->{{{}}}", ranges.join(";"));
+        let tiles = mapped(&domain, "{S[i]->[i]}")?.edit(&[tile(&[8])])?;
+        let shape = Shape::default().cut(tiles.whole(1)?);
+        Ok((tiles, shape))
+    };
+    let (tiles, shape) = build(symbolic)?;
+    tiles.lower(&Set::universe(), &shape)?;
+    let (tiles, shape) = build(ranges)?;
+    check(&tiles, &shape, -1..30, plain)?;
+    Ok(())
+}

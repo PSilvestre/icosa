@@ -170,3 +170,48 @@ fn equal_facts_give_equal_answers_for_an_empty_domain() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn separated_loops_unroll() -> Result<()> {
+    let domain = "domain=[N]->{A[i]:0<=i<N;B[i]:4<=i<N-3}";
+    let pair = mapped(domain, "{A[i]->[i,0];B[i]->[i,1]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(0), Form::Separate)
+        .form(Loops::at(0), Form::Unroll { by: 2, aligned: false });
+    check(&pair, &shape, -1..45, plain)?;
+    Ok(())
+}
+
+#[test]
+fn one_relation_gives_a_slot_and_a_block() -> Result<()> {
+    let line = mapped("domain=[N]->{S[i]:0<=i<N}", "{S[i]->[i]}")?;
+    let shape = Shape::default().index("slot", "{S[i]->[i%4,floor(i/4)%3,floor(i/12)%2]}".parse()?);
+    check(&line, &shape, -1..60, |point, _| {
+        let i = &point.coordinates[0];
+        format!("{point} {},{},{}", i % 4, i / 4 % 3, i / 12 % 2)
+    })?;
+    Ok(())
+}
+
+#[test]
+fn an_inner_loop_that_runs_once_is_a_binding() -> Result<()> {
+    let plane = mapped("domain=[N]->{S[j,i]:0<=i<N and 0<=j<9}", "{S[j,i]->[j,i]}")?;
+    let nodes = plane.lower(&"[N]->{:N<=1}".parse()?, &Shape::default())?;
+    let scans = LoopNode::walk(&nodes).filter(|node| matches!(node, LoopNode::Scan { .. }));
+    assert_eq!(scans.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn every_case_of_the_context_removes_a_bound() -> Result<()> {
+    let line = mapped("domain=[N]->{S[i]:0<=i<N}", "{S[i]->[i]}")?;
+    let tiles = line.edit(&[tile(&[16])])?;
+    let facts = "[N]->{:N%16=0 and (0<N<100 or N>200)}".parse()?;
+    let nodes = tiles.lower(&facts, &Shape::default())?;
+    let inner = LoopNode::walk(&nodes).find_map(|node| match node {
+        LoopNode::Scan { level: 1, ranges, .. } => Some(ranges[0].upper.len()),
+        _ => None,
+    });
+    assert_eq!(inner, Some(1));
+    Ok(())
+}

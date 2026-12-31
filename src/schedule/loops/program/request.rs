@@ -181,8 +181,9 @@ impl Selection {
         parts.iter().all(|part| fits(&self.loops, part, level))
     }
 
-    /// Check that some level can have the loops, and that `form` can change one of them.
-    fn check(&self, form: Option<Form>, parts: &[Part]) -> Result<()> {
+    /// Check that some level can have the loops, and that one of them can have copies if the request
+    /// asks for them.
+    fn check(&self, copies: bool, parts: &[Part]) -> Result<()> {
         let Self { loops, .. } = self;
         let width = parts.iter().map(|part| part.levels.len()).max().unwrap_or_default();
         let fits = |&level: &usize| parts.iter().any(|part| fits(loops, part, level));
@@ -190,10 +191,6 @@ impl Selection {
         if levels.peek().is_none() && !parts.is_empty() {
             return Err(invalid(format!("the schedule has no level for {loops}")));
         }
-        if let Some(Form::Unroll { by: 0, .. }) = form {
-            return Err(invalid("a block needs at least one iteration"));
-        }
-        let copies = form.is_some_and(|form| form.kind() == Kind::Copies);
         if copies && !parts.is_empty() && levels.all(|level| is_constant(parts, level)) {
             return Err(invalid(format!("nothing to copy: {loops} have one value per statement")));
         }
@@ -237,7 +234,7 @@ impl Selection {
 /// The requests of a [`Shape`] and its regions.
 pub(super) struct Plan {
     regions: Vec<Region>,
-    forms: Vec<(Selection, Form)>,
+    forms: Vec<(Selection, Effect)>,
     needs: Vec<(Selection, Need)>,
     lookups: Vec<Lookup>,
 }
@@ -280,7 +277,7 @@ impl Plan {
         };
         let mut forms = Vec::with_capacity(shape.forms.len());
         for (loops, form) in &shape.forms {
-            forms.push((selected(loops)?, *form));
+            forms.push((selected(loops)?, Effect::of(*form)?));
         }
         let mut needs = Vec::with_capacity(shape.needs.len());
         for (loops, need) in &shape.needs {
@@ -300,14 +297,14 @@ impl Plan {
 
     /// Check the requests before any loop exists.
     pub(super) fn check(&self, parts: &[Part]) -> Result<()> {
-        for (selection, form) in &self.forms {
-            selection.check(Some(*form), parts)?;
+        for (selection, effect) in &self.forms {
+            selection.check(matches!(effect, Effect::Copies(_)), parts)?;
         }
         for (selection, _) in &self.needs {
-            selection.check(None, parts)?;
+            selection.check(false, parts)?;
         }
-        let requested = self.forms.iter().filter_map(|(_, form)| match form {
-            Form::Mark(name) => Some(*name),
+        let requested = self.forms.iter().filter_map(|(_, effect)| match effect {
+            Effect::Mark(name) => Some(*name),
             _ => None,
         });
         let scheduled = parts.iter().flat_map(|part| part.marks.iter().map(|mark| mark.1));
@@ -341,60 +338,62 @@ impl Plan {
 
     /// Whether a request can select a loop of `parts` at one of `levels`.
     pub(super) fn touches(&self, parts: &[Part], levels: Range<usize>) -> bool {
-        self.asks(parts, levels, |_| true)
+        levels.into_iter().any(|level| self.separates(parts, level) || self.changes(parts, level))
     }
 
     /// Whether a request can decide how the loops of `parts` at `level` are separated.
     pub(super) fn separates(&self, parts: &[Part], level: usize) -> bool {
-        self.asks(parts, level..level + 1, |kind| kind == Kind::Separation)
+        self.forms.iter().any(|(selection, effect)| {
+            matches!(effect, Effect::Separation(_)) && selection.fits(parts, level)
+        })
     }
 
     /// Whether a request can change or prove a loop of `parts` at `level` after the separation.
     pub(super) fn changes(&self, parts: &[Part], level: usize) -> bool {
-        self.asks(parts, level..level + 1, |kind| kind != Kind::Separation)
-    }
-
-    fn asks(&self, parts: &[Part], mut levels: Range<usize>, which: fn(Kind) -> bool) -> bool {
-        levels.any(|level| {
-            let forms = self.forms.iter().map(|(selection, form)| (selection, form.kind()));
-            let needs = self.needs.iter().map(|(selection, _)| (selection, Kind::Need));
-            let mut all = forms.chain(needs);
-            all.any(|(selection, kind)| which(kind) && selection.fits(parts, level))
-        })
+        let forms = self.forms.iter().filter(|(_, form)| !matches!(form, Effect::Separation(_)));
+        let mut all = forms.map(|(selection, _)| selection).chain(self.needs.iter().map(|n| &n.0));
+        all.any(|selection| selection.fits(parts, level))
     }
 
     /// How to separate the loops of `site`.
     pub(super) fn separation(&mut self, site: &Site, context: &Context) -> Result<Separation> {
-        Ok(match self.form(site, context, Kind::Separation)? {
-            Some(Form::Separate) => Separation::Full,
-            Some(_) => Separation::None,
-            None => Separation::Constant,
-        })
+        let last = self.last(site, context, |effect| match effect {
+            Effect::Separation(separation) => Some(separation),
+            _ => None,
+        });
+        Ok(last?.unwrap_or(Separation::Constant))
     }
 
     /// The copies for the loops of `site`.
     pub(super) fn copies(&mut self, site: &Site, context: &Context) -> Result<Option<Copies>> {
-        Ok(match self.form(site, context, Kind::Copies)? {
-            Some(Form::Unroll { by, aligned }) if by > 1 => Some(Copies::Blocks { by, aligned }),
-            Some(Form::Flat) => Some(Copies::All),
+        let last = self.last(site, context, |effect| match effect {
+            Effect::Copies(copies) => Some(copies),
             _ => None,
-        })
+        });
+        Ok(last?.flatten())
     }
 
     /// The mark around the loops of `site`.
     pub(super) fn mark(&mut self, site: &Site, context: &Context) -> Result<Option<Name>> {
-        Ok(match self.form(site, context, Kind::Mark)? {
-            Some(Form::Mark(name)) => Some(name),
+        self.last(site, context, |effect| match effect {
+            Effect::Mark(name) => Some(name),
             _ => None,
         })
     }
 
-    /// The last form of one kind for the loops of `site`.
-    fn form(&mut self, site: &Site, context: &Context, kind: Kind) -> Result<Option<Form>> {
+    /// What the last request for the loops of `site` decides, of those that `which` accepts.
+    fn last<T>(
+        &mut self,
+        site: &Site,
+        context: &Context,
+        which: impl Fn(Effect) -> Option<T>,
+    ) -> Result<Option<T>> {
         let mut last = None;
-        for (selection, form) in &mut self.forms {
-            if form.kind() == kind && selection.selects(site, context)? {
-                last = Some(*form);
+        for (selection, effect) in &mut self.forms {
+            if let Some(found) = which(*effect)
+                && selection.selects(site, context)?
+            {
+                last = Some(found);
             }
         }
         Ok(last)
@@ -426,6 +425,7 @@ impl Plan {
 }
 
 /// Where a new loop starts.
+#[derive(Clone, Copy)]
 pub(super) enum Separation {
     /// Where the statements change at a constant.
     Constant,
@@ -441,21 +441,27 @@ pub(super) enum Copies {
     All,
 }
 
-/// Which question a request answers. Forms of one kind replace each other.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Separation,
-    Copies,
-    Mark,
-    Need,
+/// What a form decides. Of the requests that decide the same thing, the last one wins.
+#[derive(Clone, Copy)]
+enum Effect {
+    Separation(Separation),
+    /// The copies, or none.
+    Copies(Option<Copies>),
+    Mark(Name),
 }
 
-impl Form {
-    fn kind(self) -> Kind {
-        match self {
-            Self::Whole | Self::Separate => Kind::Separation,
-            Self::Unroll { .. } | Self::Flat => Kind::Copies,
-            Self::Mark(_) => Kind::Mark,
-        }
+impl Effect {
+    fn of(form: Form) -> Result<Self> {
+        Ok(match form {
+            Form::Unroll { by: 0, .. } => {
+                return Err(invalid("a block needs at least one iteration"));
+            }
+            Form::Whole => Self::Separation(Separation::None),
+            Form::Separate => Self::Separation(Separation::Full),
+            Form::Unroll { by: 1, .. } => Self::Copies(None),
+            Form::Unroll { by, aligned } => Self::Copies(Some(Copies::Blocks { by, aligned })),
+            Form::Flat => Self::Copies(Some(Copies::All)),
+            Form::Mark(name) => Self::Mark(name),
+        })
     }
 }

@@ -12,10 +12,13 @@ use std::iter;
 
 impl Callbacks {
     /// The name of each callback and the types of its arguments.
-    fn all(self) -> impl Iterator<Item = (&'static str, String)> {
-        let values = if self.values { ", &[i128]" } else { "" };
-        let launch = self.launches.then(|| ("launch", format!("usize, &[i128]{values}")));
-        iter::once(("emit", format!("&str, &[i128]{values}"))).chain(launch)
+    fn all(self) -> impl Iterator<Item = (&'static str, Vec<&'static str>)> {
+        let types = move |first| {
+            let values = self.values.then_some("&[i128]");
+            [first, "&[i128]"].into_iter().chain(values).collect()
+        };
+        let launch = self.launches.then(|| ("launch", types("usize")));
+        iter::once(("emit", types("&str"))).chain(launch)
     }
 
     /// Arguments that pass on each callback.
@@ -25,8 +28,8 @@ impl Callbacks {
 
     /// Arguments that do nothing.
     fn quiet(self) -> Vec<String> {
-        let ignored = |types: String| {
-            types.split(", ").map(|ty| format!("_: {ty}")).collect::<Vec<_>>().join(", ")
+        let ignored = |types: Vec<_>| {
+            types.into_iter().map(|ty| format!("_: {ty}")).collect::<Vec<_>>().join(", ")
         };
         self.all().map(|(_, types)| format!("&mut |{}| {{}}", ignored(types))).collect()
     }
@@ -508,7 +511,7 @@ fn function(
     if role != Role::Context {
         let arguments = callbacks.all().map(|(name, types)| {
             let unused = name == "emit" && !callbacks.calls;
-            format!("{}: &mut impl FnMut({types})", if unused { "_" } else { name })
+            format!("{}: &mut impl FnMut({})", if unused { "_" } else { name }, types.join(", "))
         });
         text.push_str(&arguments.collect::<Vec<_>>().join(", "));
     }
@@ -546,7 +549,7 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
     let mut text = String::from("pub fn run(\n");
     text.push_str("    params: &std::collections::BTreeMap<String, i128>,\n");
     for (name, types) in callbacks.all() {
-        writeln!(text, "    mut {name}: impl FnMut({types}),").unwrap();
+        writeln!(text, "    mut {name}: impl FnMut({}),", types.join(", ")).unwrap();
     }
     text.push_str(") -> Result<(), &'static str> {\n");
     if nodes.is_empty() {

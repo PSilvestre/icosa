@@ -26,9 +26,14 @@ fn level(k: usize) -> Var {
     Side::Temporary.var(k)
 }
 
-/// The number of a level as the coordinate of a tuple, and back.
+/// The coordinate `k` of a tuple for level `k`.
 fn coordinate(x: Var) -> Var {
     Side::Temporary.index(x).map_or(x, |k| Side::Input.var(k))
+}
+
+/// Level `k` for the coordinate `k` of a tuple.
+fn level_of(x: Var) -> Var {
+    Side::Input.index(x).map_or(x, level)
 }
 
 /// Values of the first `depth` levels, where level `k` is temporary `k`.
@@ -77,7 +82,7 @@ impl Schedule {
     /// The values that a region of [`Shape`](super::Shape) selects.
     pub(super) fn region(&self, region: &Set) -> Result<Points> {
         let (depth, inside) = self.serial().resolved(region)?;
-        let inside = points(&inside).rename(|x| Side::Input.index(x).map_or(x, level));
+        let inside = points(&inside).rename(level_of);
         Ok(Points { depth, inside, related: None })
     }
 
@@ -85,7 +90,6 @@ impl Schedule {
     pub(super) fn cut(&self, region: &Set) -> Result<Points> {
         let serial = self.serial();
         let Points { depth, inside, .. } = serial.region(region)?;
-        let level_of = |x| Side::Input.index(x).map_or(x, level);
         let mut hulls: Vec<Formula> = Vec::new();
         for Fragment { entry, .. } in serial.fragments()? {
             let values = entry.values(entry.guard(), depth)?;
@@ -188,25 +192,33 @@ impl Schedule {
                 }
                 let present = entry.values(entry.guard(), k + 1)?;
                 let before = present.clone().project([level(k)])?;
-                let missing = before.and(&possible)?.minus(&present)?;
+                let missing = without(&before.and(&possible)?, &present)?;
                 broken.append(missing.project((depth..=k).map(level))?);
             }
         }
-        let broken = broken.rename(coordinate);
-        let whole = all.difference(&tuples(depth, broken)?)?;
-        merged(&whole, &tuples(depth, Formula::all([]))?)
+        // The part of each broken tile that `all` does not imply is often one bound.
+        let broken = tuples(depth, broken.rename(coordinate))?.gist(&all)?;
+        merged(&all.difference(&broken)?, &tuples(depth, Formula::all([]))?)
     }
 }
 
-/// The most pieces that [`merged`] simplifies. The work can double with each one.
-const PIECES: usize = 16;
+/// The points of `all` outside `present`. One conjunction gives one piece for each test that fails,
+/// which can overlap: disjoint pieces would need the other tests too.
+fn without(all: &Formula, present: &Formula) -> Result<Formula> {
+    let [row] = present.clauses() else { return all.minus(present) };
+    if present.has_locals() {
+        return all.minus(present);
+    }
+    let mut outside = Formula::default();
+    for test in row {
+        outside.append(all.and(&Formula::all([test.clone().negate()]))?);
+    }
+    Ok(outside)
+}
 
 /// `values` with as few pieces as possible, where only the points of `all` matter. A shape that
 /// is too hard to simplify stays.
 fn merged(values: &Set, all: &Set) -> Result<Set> {
-    if values.piece_count() > PIECES {
-        return Ok(values.clone());
-    }
     let shorter = |shorter: Result<Set>| match shorter {
         Ok(set) => Ok(Some(set)),
         Err(Error::Limit(Limit::Cap(_)) | Error::Unsupported(_)) => Ok(None),
@@ -214,6 +226,7 @@ fn merged(values: &Set, all: &Set) -> Result<Set> {
     };
     let values = shorter(values.simplify())?.unwrap_or_else(|| values.clone());
     if values.piece_count() > 1
+        && !points(&values).has_locals()
         && let Some(hull) = shorter(values.integer_hull())?
         && hull.intersection(all)?.is_subset(&values)?
     {

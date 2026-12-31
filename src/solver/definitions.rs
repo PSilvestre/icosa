@@ -377,32 +377,37 @@ fn nested(row: &Clause, x: Var, unknown: &BTreeSet<Var>) -> Option<FloorKey> {
 }
 
 /// `x` as the only member of its residue class in a window, without a variable of `unknown`.
-/// From `m | k*x + b` with `gcd(k, m) = 1` and `l <= c*x <= h` with `h - l < c*m` follows
-/// `x = r + m*q` for `r = -inverse(k, m)*b` and `q = floor((h - c*r) / (c*m))`. The first step
-/// gives `q` the name `x`.
+/// From `m | k*x + b` with `g = gcd(k, m)` and `l <= c*x <= h` with `h - l < c*m/g` follows
+/// `x = (r + m*q)/g` for `r = -inverse(k/g, m/g)*b` and `q = floor((g*h - c*r) / (c*m))`. The first
+/// step gives `q` the name `x`. Another unknown with the coefficient `a` goes from the class with
+/// the modulus `gcd(m, a)`.
 fn residue_window(row: &[Atom], x: Var, unknown: &BTreeSet<Var>) -> Option<Vec<Definition>> {
     let known = |f: &Affine| f.variables().all(|v| !unknown.contains(&v));
     row.iter().find_map(|Atom(class, test)| {
         let Test::Divisible(m, true) = test else { return None };
-        let (unit, rest) = class.split_term(x).filter(|(_, rest)| known(rest))?;
-        let inverse = unit.extended_gcd(m);
-        if !inverse.gcd.is_one() {
-            return None;
+        let (k, mut rest) = class.split_term(x)?;
+        let mut m = m.clone();
+        for &y in unknown {
+            if let Some((a, others)) = rest.split_term(y) {
+                (m, rest) = (m.gcd(&a), others);
+            }
         }
+        let inverse = k.extended_gcd(&m);
+        let g = inverse.gcd;
         let mut residue = rest * -inverse.x;
-        residue.reduce_mod(m, true);
+        residue.reduce_mod(&m, true);
         row.iter().find_map(|Atom(upper, test)| {
             let (scale, end) =
                 upper.split_term(x).filter(|(scale, end)| scale.is_negative() && known(end))?;
             let scale = -scale;
-            let period = &scale * m;
+            let period = &scale * &m;
             let window = row.iter().any(|Atom(lower, test)| {
                 *test == Test::Nonnegative
-                    && lower.bound_width(upper).is_some_and(|width| width < period)
+                    && lower.bound_width(upper).is_some_and(|width| width * &g < period)
             });
             (*test == Test::Nonnegative && window).then(|| {
                 let member = residue.clone() + Affine::variable(x) * m.clone();
-                vec![(x, end - residue.clone() * scale, period), (x, member, Int::one())]
+                vec![(x, end * g.clone() - residue.clone() * scale, period), (x, member, g.clone())]
             })
         })
     })

@@ -153,6 +153,13 @@ fn prove_plain(nodes: &mut Vec<LoopNode>, context: &Context, outside: Option<Var
 }
 
 impl Context {
+    /// Whether `range` can hold two values here.
+    fn repeats(&self, x: Var, range: &LoopRange) -> Result<bool> {
+        let first = Affine::variable(x);
+        let next = first.clone() + Affine::constant(range.step.clone());
+        self.allows(&range.tests(&first).and(&range.tests(&next))?)
+    }
+
     /// Enclosing values where a scan that never runs twice is empty.
     fn optional(&self, x: Var, ranges: &[LoopRange]) -> Result<Option<String>> {
         let [range] = ranges else { return Ok(None) };

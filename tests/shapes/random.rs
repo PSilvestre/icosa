@@ -220,7 +220,10 @@ fn whole_tiles_lose_no_point() -> Result<()> {
 fn whole_tiles_have_every_point_of_any_map() -> Result<()> {
     type Tile = fn(i64, i64) -> (i64, i64);
     type Lattice = (&'static [&'static str], fn(i64, i64) -> bool);
-    let maps: [(&str, Tile); 6] = [
+    let maps: [(&str, Tile); 7] = [
+        ("[floor(i/2)+floor((i+j)/3),floor(i/2),i,j]", |i, j| {
+            (i.div_euclid(2) + (i + j).div_euclid(3), i.div_euclid(2))
+        }),
         ("[floor(i/4),floor(j/4),i,j]", |i, j| (i.div_euclid(4), j.div_euclid(4))),
         ("[floor(i/4)+floor(j/4),floor(i/4),i,j]", |i, j| {
             (i.div_euclid(4) + j.div_euclid(4), i.div_euclid(4))

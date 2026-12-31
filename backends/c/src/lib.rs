@@ -242,8 +242,15 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// One loop over the union of the ranges.
-    fn merge(&mut self, x: &str, ranges: &[LoopRange], body: &[LoopNode]) -> Result<()> {
+    /// One loop over the union of the ranges. With a pragma it visits every value between the ends
+    /// of the union, because threads need a `for` loop.
+    fn merge(
+        &mut self,
+        x: &str,
+        ranges: &[LoopRange],
+        body: &[LoopNode],
+        pragma: bool,
+    ) -> Result<()> {
         let n = ranges.len();
         self.open("");
         self.line(&format!("icosa_span spans[{n}] = {{0}};"));
@@ -254,8 +261,15 @@ impl Writer<'_> {
             self.line(&format!("spans[{i}] = {span};"));
             self.close(" while (0);");
         }
-        self.line(&format!("int64_t {x};"));
-        self.open(&format!("while (icosa_next(spans, {n}, &{x})) "));
+        if pragma {
+            self.line(&format!("icosa_span hull = icosa_hull(spans, {n});"));
+            self.body.push_str("#pragma omp parallel for\n");
+            self.open(&format!("for (int64_t {x} = hull.value; {x} <= hull.end; ++{x}) "));
+            self.line(&format!("if (!icosa_holds(spans, {n}, {x})) continue;"));
+        } else {
+            self.line(&format!("int64_t {x};"));
+            self.open(&format!("while (icosa_next(spans, {n}, &{x})) "));
+        }
         self.nodes(body)?;
         self.close("");
         self.close("");
@@ -362,17 +376,15 @@ impl Writer<'_> {
                 LoopNode::If { any, body } => self.choose(any, body)?,
                 LoopNode::Scan { index, parallel, ranges, body, .. } => {
                     let x = self.index(*index);
+                    // Only one level of a nest gets a team of threads.
+                    let openmp = self.openmp;
+                    let pragma = openmp && *parallel;
+                    self.openmp = openmp && !pragma;
                     match ranges.as_slice() {
-                        [range] if !self.checked => {
-                            // Only one level of a nest gets a team of threads.
-                            let openmp = self.openmp;
-                            let pragma = openmp && *parallel;
-                            self.openmp = openmp && !pragma;
-                            self.count(&x, range, body, pragma)?;
-                            self.openmp = openmp;
-                        }
-                        _ => self.merge(&x, ranges, body)?,
+                        [range] if !self.checked => self.count(&x, range, body, pragma)?,
+                        _ => self.merge(&x, ranges, body, pragma)?,
                     }
+                    self.openmp = openmp;
                 }
                 LoopNode::Assume { any, body } => {
                     if !body.is_empty() {

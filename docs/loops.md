@@ -104,7 +104,7 @@ the bounds of the domain remove no point. Skewed tiles work too, and so does a w
 whose first level is a sum of tile indices. A level without a constant
 extent for a fixed tile does not count. A stride that all instances share, such as
 `(i + j) % 2 = 0`, is not a bound. If such a stride relates two coordinates of a skewed tile,
-the computation can take minutes.
+the computation can take seconds.
 
 A cut is at the bounds of the region. A remainder, as in `{ [t0] : t0 % 2 = 0 }`, does not cut
 a loop. A loop that the region does not reach stays whole.
@@ -116,7 +116,7 @@ different kinds add up.
 
 | Kind | Form | Result |
 |---|---|---|
-| Separation | `Whole` | One loop, with tests where statements need them. It has several ranges only if their union is no single range. |
+| Separation | `Whole` | One loop, with tests where statements need them. If no single pair of bounds describes its values, as for `i < N` or `i < M`, the loop runs over a union of ranges. `Separate` avoids that. |
 | | `Separate` | A new loop wherever a statement starts or stops, also at a parameter |
 | Copies | `Unroll { by, aligned }` | A loop over blocks of `by` iterations with one copy for each, and loops for the rest |
 | | `Flat` | One copy for each iteration and no loop. The loop needs a constant bound. |

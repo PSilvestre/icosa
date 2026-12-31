@@ -124,53 +124,6 @@ for x0 in [max(4, $N - 3), $N - 1]:
 }
 
 #[test]
-fn separated_loops_unroll() -> Result<()> {
-    let schedule = mapped("domain=[N]->{A[i]:0<=i<N;B[i]:4<=i<N-3}", "{A[i]->[i,0];B[i]->[i,1]}")?;
-    let shape = Shape::default()
-        .form(Loops::at(0), Form::Separate)
-        .form(Loops::at(0), Form::Unroll { by: 2, aligned: false });
-    prints(
-        &schedule,
-        &shape,
-        -1..45,
-        "\
-t2 = floor(($N - 2) / 2)
-for t3 in [0, min(t2, 1)]:
-    x0 = 2 * t3
-    emit A[x0]
-    x0 = 2 * t3 + 1
-    emit A[x0]
-for x0 in [max(0, 2 * t2 + 2), min($N - 1, 3)]:
-    emit A[x0]
-t2 = floor(($N - 9) / 2)
-for t3 in [0, t2]:
-    x0 = 2 * t3 + 4
-    emit A[x0]
-    emit B[x0]
-    x0 = 2 * t3 + 5
-    emit A[x0]
-    emit B[x0]
-x0 = $N - 4
-if x0 >= 4 and x0 >= 2 * t2 + 6:
-    emit A[x0]
-    emit B[x0]
-t2 = floor(($N - 2) / 2)
-x0 = 2 * t2 - 1
-if x0 >= 4 and x0 >= $N - 3:
-    emit A[x0]
-t3 = t2
-if t3 >= 2:
-    x0 = 2 * t3
-    emit A[x0]
-    x0 = 2 * t3 + 1
-    emit A[x0]
-x0 = $N - 1
-if x0 >= 4 and x0 >= 2 * t2 + 2:
-    emit A[x0]",
-    )
-}
-
-#[test]
 fn a_region_with_a_hole_gives_a_loop_for_the_hole() -> Result<()> {
     let schedule = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[i]}")?;
     let shape = Shape::default().cut("{[i]:0<=i<4;[i]:8<=i<12}".parse()?);

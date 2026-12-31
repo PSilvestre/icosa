@@ -133,6 +133,8 @@ _Linear: TypeAlias = tuple[int, tuple[tuple[str, int, int], ...]]
 _Basic: TypeAlias = tuple[tuple[tuple[_Linear, int] | None, ...], tuple[tuple[str, int | None, _Linear], ...]]
 _Affine: TypeAlias = tuple[int, tuple[tuple[str, int], ...]]
 _Floor: TypeAlias = tuple[_Affine, int]
+# Each test has a kind, a modulus and a form: "ge", "eq" and "ne" compare the form with zero,
+# "divisible" and "excluded" ask whether the modulus divides it or not.
 _Guards: TypeAlias = tuple[tuple[str, int | None, _Affine], ...]
 _Range: TypeAlias = tuple[tuple[_Floor, ...], tuple[_Floor, ...], _Affine, int, _Guards]
 
