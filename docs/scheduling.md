@@ -26,7 +26,7 @@ before clipping.
 
 You can also [name rules](#build-dependencies-without-text),
 [choose a solver](#choose-a-solver), [explain a failure](#explain-an-order-or-change-a-placement)
-or [generate loops](#generate-rust-loops). See the [Rust setup](../README.md#quick-start)
+or [generate loops](loops.md). See the [Rust setup](../README.md#quick-start)
 or [Python guide](../python/README.md#schedule-a-domain).
 
 ## One reader, four microbatches
@@ -67,7 +67,7 @@ short distance. Brackets below group the operations in each step.
 [F0] [F1] [F2] [F3 B0]    violates retention at B[0] -> F[3]
 ```
 
-For code that runs these steps, [generate loops](#generate-rust-loops).
+For code that runs these steps, [generate loops](loops.md).
 
 ## Build dependencies without text
 
@@ -536,7 +536,7 @@ of levels. The empty path is the root.
 | `Edit::Interchange` | Swap two levels of a group |
 | `Edit::Strip` | Insert `floor(level / size)` before one level of some statements. Needs a schedule without a split. |
 | `Edit::Split` | Give parts of a group to ordered or unordered children |
-| `Edit::Mark` | Name a group |
+| `Edit::Mark` | Name a group, or everything from one of its levels on. [Generated loops](loops.md#split-a-program-into-kernels) keep the name. |
 
 A split keeps groups unordered. Here A and B each precede C. Either can run first.
 
@@ -588,77 +588,11 @@ placement for each added instance and explicit orders. Both operations take the 
 candidate and its access facts. Every change checks the orders of those facts.
 `bound.schedule()` is an ordinary schedule. Its JSON keeps these orders, but not the facts.
 
-## Generate Rust loops
+## Generate loops
 
-```rust
-use icosa::{Edit, Problem, Solver, Values, schedule::Split};
-
-fn main() -> icosa::Result<()> {
-    let problem: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<N}
-        deps={S[i,j]->S[i,j+1];S[i,j]->S[i+1,j-1]}".parse()?;
-    let schedule = problem.solve(&Solver::default())?;
-    let tiled = schedule.edit(&[Edit::Tile { path: vec![], sizes: vec![8, 4] }])?;
-    let symbolic = tiled.rust()?;
-    let known = Values::from([("N".into(), 64.into())]);
-    let fixed = icosa::schedule::rust(&tiled.lower(&known, Split::Ordered)?)?;
-    assert!(symbolic.contains("fn run") && fixed.contains("fn run"));
-    Ok(())
-}
-```
-
-`rust` prints the loops of `lower` for symbolic parameters. Call `lower`
-yourself to fix parameters, to choose a split or to consume the loops.
-
-| Split | Loops |
-|---|---|
-| `Split::Ordered` | Cut the outermost varying loop where the set of active statements changes, and share equal work. The default of `rust`. |
-| `Split::Whole` | One loop per level. Choose it if the caller can stop a loop at run time. |
-
-Both visit every instance once, in the order of `map`.
-
-The generated `run` accepts `&BTreeMap<String, i128>` and a callback
-`FnMut(&str, &[i128])`. It reads every parameter and
-[selects plain i64 or checked i128 arithmetic](design.md#scan-arithmetic).
-An overflow or a missing parameter is an error before the first callback,
-even if no iteration needs that parameter. The
-[execution tests](../tests/loops.rs) compare complete traces
-from compiled code with checked plans.
-
-### Consume the loops
-
-`lower` returns a list of `LoopNode` values to run in order.
-
-| Node | Meaning |
-|---|---|
-| `Let` | Bind `index` to one floor, then run `body` |
-| `If` | Run `body` once if all conditions of one list in `any` hold |
-| `Scan` | Run `body` for each value in the union of `ranges`, in increasing order and once per value |
-| `Call` | Call the statement with coordinates `0..arity` |
-
-A `LoopRange` applies only if all conditions of its `guard` hold. It runs from
-the largest `lower` to the smallest `upper` and keeps the values equal to
-`phase` modulo `step`. Round each lower bound up and every other floor down,
-including for negative values.
-
-`Scan::level` is the level of the schedule that a loop runs over.
-`schedule.mark_parallel(&mut nodes)?` sets `parallel` on each scan whose level
-carries no required pair. A node prints as pseudocode.
-
-`LoopIndex::terms(&form)` reads the variables of a form. A `Coordinate` belongs
-to the statement, an `Outer` index is a level of the schedule and a `Floor`
-is an intermediate value. Each is bound by an enclosing `Let` or `Scan`. A
-`Parameter` comes from the caller.
-
-### C and CUDA
-
-The [C backend](../backends/c) consumes the same nodes.
-Use `icosa_c::emit(&schedule.lower(&known, Split::Ordered)?, &Options::default())?`
-for a C11 callback loop in 64-bit arithmetic, with optional OpenMP. Rust supports wider integer ranges.
-
-The [CUDA backend](../backends/cuda) also needs the operation and buffer
-layout. It checks which lanes can run together and emits CUDA C++ for
-independent maps and triangular recurrences. A callback alone gives no
-information about memory hazards between lanes.
+`schedule.rust()?` prints the loops as a Rust function. `schedule.lower(&context, &shape)?`
+returns them as data. A `Shape` cuts, unrolls and marks loops without a change of the order.
+See [Generate loops](loops.md).
 
 ## Parallel execution
 

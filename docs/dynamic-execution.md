@@ -23,9 +23,9 @@ in a set of times, and `plan_at(&times, &params, limit)` lists a finite
 selection. For example, `[T] -> { [t] : t >= T }` selects instances at or after
 T. Use `Set::substitute` to replace a parameter with an affine expression.
 
-To stop generated loops at run time, lower with
-[`Split::Whole`](scheduling.md#generate-rust-loops). It keeps one loop per level.
-`Split::Ordered` can cut the outer loop into several. Generated Rust reads
+To stop generated loops at run time, request
+[`Form::Whole` for all loops](loops.md#choose-a-form). It keeps one loop per level.
+The default can cut the outer loop into several. Generated Rust reads
 every parameter before the first call, so the bound `T` needs a value first.
 
 ## Where the idea comes from

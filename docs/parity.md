@@ -6,7 +6,7 @@
 library or application code. The comparison covers the Rust API and the
 [ISL 0.28 C API](https://libisl.sourceforge.io/user.html). Supported inputs,
 budgets and failure modes [can differ](#behavior-checks).
-Icosa is narrower in function arithmetic, hulls and loop generation options.
+Icosa is narrower in function arithmetic and hulls.
 
 | Integer sets and relations | Icosa | ISL |
 |:---|:---:|:---:|
@@ -31,7 +31,7 @@ polynomial over a set. Icosa sums [moments and weights](algebra.md#symbolic-coun
 | Scheduling and code generation | Icosa | ISL |
 |:---|:---:|:---:|
 | Schedule with validity and proximity constraints | ✓ | ✓ |
-| [Tile a loop nest](scheduling.md#generate-rust-loops) | ✓ | ✓ |
+| [Tile a loop nest](scheduling.md#edit-a-schedule) | ✓ | ✓ |
 | [Infer flow from memory accesses](accesses.md) | ✓ | ✓ |
 | Edit structured schedules with unordered branches | ✓ | ✓ |
 | Read and write ISL schedule trees | [Optional adapter, subset](../adapters/isl-tree) | ✓ |
@@ -39,12 +39,26 @@ polynomial over a set. Icosa sums [moments and weights](algebra.md#symbolic-coun
 | [Explain a conflict](scheduling.md#explain-an-order-or-change-a-placement) with named rules and witnesses | ✓ | ✗ |
 | [Enforce a live-byte budget](memory.md#optimize-intervening-work-and-live-bytes) over a bounded parameter context | ✓ | ✗ |
 | Emit C loop source | [Optional, 64-bit](../backends/c) | ✓ |
-| Mark parallel loops in the generated loop tree | ✓ | ✓ |
-| Choose separation, unrolling or atomic loops for each band | ✗ | ✓ |
-| Run callbacks and build typed expressions during loop generation | ✗ | ✓ |
 | Emit Rust loop source | ✓ | ✗ |
 
-Both libraries can exchange schedules as [maps](scheduling.md#generate-rust-loops).
+| [Control over generated loops](loops.md) | Icosa | ISL |
+|:---|:---:|:---:|
+| Choose separate, whole or fully unrolled loops | For any level, region or mark | For each band |
+| Give a region its own loops and choices | Several regions, of any depth or as instances | One per band |
+| Compute the full tiles of a schedule | ✓ | ✗ |
+| Unroll by a factor, with loops for the rest | ✓ | Strip-mine and isolate by hand |
+| Align copies so that remainders are constants | ✓ | ✗ |
+| Prove a constant number of iterations, or loops without tests | ✓ | ✗ |
+| Report a request that has no effect | ✓ | ✗ |
+| Use facts about parameters | ✓, the code checks them | ✓ |
+| Give calls simplified values, such as array indices | ✓ | ✓ |
+| Keep marks of the schedule in the loops | ✓ | ✓ |
+| Move marked loops into kernels | ✓ | With callbacks and nested generation |
+| Mark parallel loops | For each level | ✓, or for each loop in a callback |
+| Run callbacks during generation | ✗ | ✓ |
+| Print options, `else` branches and scaled steps | ✗ | ✓ |
+
+Both libraries can exchange schedules as [maps](scheduling.md#check-an-external-schedule).
 A map gives each instance a time. To preserve unordered groups in Icosa,
 keep the [`Schedule`](scheduling.md#edit-a-schedule) and take its map last.
 
@@ -63,7 +77,8 @@ callers supply the dependences and the statement bodies.
 | Emit OpenMP loops | [Optional](../backends/c) | ✓ |
 | Diamond tiling | ✗ | ✓ |
 | Split index sets automatically | ✗ | ✓ |
-| Unroll and jam, vectorization hints | ✗ | ✓ |
+| Unroll and jam | [On request](loops.md#choose-a-form) | ✓ |
+| Choose loops to vectorize, and print hints | A mark on request | ✓ |
 | [Weight named rules](scheduling.md#rank-competing-schedules) and rank them by priority | ✓ | ✗ |
 | [Explain a conflict](scheduling.md#explain-an-order-or-change-a-placement) with witnesses | ✓ | ✗ |
 

@@ -84,7 +84,11 @@ a context shared by a group of objects. Icosa passes them per call.
 | `schedule_max_coefficient`, `schedule_max_constant_term`, `schedule_parametric` | `AffineOptions::max_coefficient`, `max_offset`, `parametric` |
 | `schedule_outer_coincidence`, `schedule_maximize_coincidence` | `Goals::parallel` on named rules. Check with `is_parallel`. |
 | `schedule_whole_component`, `schedule_serialize_sccs` | `Fusion::Joint`, `Auto` or `Separate` |
-| `ast_build_group_coscheduled`, `ast_build_separation_bounds` | `Split::Ordered` or `Split::Whole` in `Schedule::lower` |
+| `ast_build_group_coscheduled`, `ast_build_separation_bounds` | Automatic |
+| Band options `atomic`, `separate`, `unroll` | [`Form::Whole`, `Separate`, `Flat`](loops.md#choose-a-form) for any selection of loops |
+| Band option `isolate` | [`Shape::cut`](loops.md#cut-around-a-region), with several regions of any depth. `Schedule::whole` computes the full tiles. |
+| Context of `isl_ast_build` | The `context` of [`Schedule::lower`](loops.md#facts-about-parameters). The generated code checks it. |
+| `at_each_domain`, `isl_ast_build_access_from_pw_multi_aff` | [`Shape::index`](loops.md#give-calls-a-value) |
 | `tile_scale_tile_loops`, `tile_shift_point_loops` | Tiles add floor-divided levels and keep the original points |
 | `context`, `gbr`, `closure`, `convex`, `bound` | Internal. Icosa selects the algorithm and reports exactness. |
 

@@ -1,6 +1,6 @@
 # C loop generation
 
-Call `icosa_c::emit(&nodes, &Options::default())?` with the nodes of [`Schedule::lower`](../../docs/scheduling.md#generate-rust-loops).
+Call `icosa_c::emit(&nodes, &Options::default())?` with the nodes of [`Schedule::lower`](../../docs/loops.md).
 The result is a standalone C11 function for GCC or Clang. It uses their
 checked arithmetic builtins. No Rust runtime or Icosa library is required at execution.
 
@@ -18,6 +18,15 @@ int icosa_run(void *ctx, int (*lookup)(void *, const char *, int64_t *),
               void (*emit)(void *, const char *, const int64_t *, size_t));
 ```
 
+If the program has [index values](../../docs/loops.md#give-calls-a-value), `emit` gets
+them as one more pointer and length. If it has
+[launches](../../docs/loops.md#split-a-program-into-kernels), a second function follows
+`emit`. It gets the number of the kernel in place of a name.
+
+```c
+void (*launch)(void *, size_t kernel, const int64_t *, size_t)
+```
+
 `Options::name` replaces `icosa_run`, so that several scans link into one program.
 Compile each scan as its own translation unit.
 
@@ -27,8 +36,9 @@ statement name, original coordinates and arity. The coordinates live only
 during the call. A scalar has arity zero and a null coordinate pointer.
 
 Generation rejects constants outside `int64_t` and names containing a null
-byte. Execution returns 0 on success, 1 for a missing parameter and 2 for
-arithmetic overflow. An error comes before the first `emit`.
+byte. Execution returns 0 on success, 1 for a missing parameter, 2 for
+arithmetic overflow and 3 for parameters outside the context of the loops. An error comes
+before the first `emit`.
 
 `LoopNode::parameter_limit` proves a range of parameters without overflow.
 There the scan uses plain loops and arithmetic. Outside it the scan checks

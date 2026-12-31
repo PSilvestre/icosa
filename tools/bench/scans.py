@@ -21,7 +21,14 @@ CASES = (
     "tiles",
     "whole",
     "ordered",
+    "rows",
+    "jammed",
 )
+# The same request in the options of a band with three levels.
+ISL_OPTIONS = {
+    "jammed": """[N] -> { isolate[[] -> [a,j,i]] : 0 <= a and 4a + 4 <= N;
+                [isolate[] -> unroll[2]] }""",
+}
 RUST = """
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -84,9 +91,16 @@ int main(int argc, char **argv) {
 """
 
 
-def compile_cpp(folder, schedule, label):
+def compile_cpp(folder, schedule, label, options=None):
     build = isl.AstBuild.from_context(isl.Set("[N] -> { : }"))
-    code = build.node_from_schedule_map(schedule).to_C_str()
+    if options is None:
+        node = build.node_from_schedule_map(schedule)
+    else:
+        band = isl.MultiUnionPwAff.from_union_map(schedule)
+        tree = isl.Schedule.from_domain(schedule.domain()).insert_partial_schedule(band)
+        band = tree.get_root().child(0).band_set_ast_build_options(isl.UnionSet(options))
+        node = build.node_from_schedule(band.get_schedule())
+    code = node.to_C_str()
     cpp = folder / "scan.cpp"
     cpp.write_text(CPP.replace("/* schedule */", code))
     worker = folder / label
@@ -99,7 +113,7 @@ def compile_cpp(folder, schedule, label):
 
 def compile_scans(folder, tag, programs, baseline):
     schedule = isl.UnionMap((programs / f"{tag}.isl").read_text())
-    workers = {"isl": compile_cpp(folder, schedule, "isl")}
+    workers = {"isl": compile_cpp(folder, schedule, "isl", ISL_OPTIONS.get(tag))}
     for label, root in [("icosa", programs), ("baseline", baseline)]:
         if root is None:
             continue

@@ -66,8 +66,9 @@ def runs(order):
     """Check printed loops by running them. They must emit the instances in this order."""
 
     def check(shown):
+        shown = re.sub(r"(\[[^]]*\]) if ([^:∪]+)", r"*[\1] * (\2)", shown)
         source = re.sub(
-            r"in (\[.*\]):",
+            r"in (.*\]):",
             lambda m: f"in span({m[1].replace(' ∪ ', ', ')}):",
             re.sub(r"emit (\w+)\[(.*)\]", r'emit("\1", \2)', shown),
         )
@@ -826,6 +827,10 @@ class Code(Course):
             self.assertIn("for x0 in [0, 3] if $N >= 5:", general)
             runs([(name, i) for name in "AB" for i in range(4)])(known)
 
+        def blocks(shown):
+            for n in (0, 1, 7, 8, 9, 16, 27):
+                runs([("A", i) for i in range(n)])(shown.replace("$N", str(n)))
+
         def both(n):
             return [(x, i) for i in range(n) for x in "AB" if x == "A" or i >= 2]
 
@@ -857,6 +862,9 @@ class Code(Course):
                 sized(both),
                 sized(both),
                 optional,
+                sized(lambda n: [("A", i) for i in range(n)]),
+                "[N] -> { [i] : -8 * i + N - 8 >= 0 and 0 <= i }",
+                *[blocks] * 3,
                 self.compile([("A", i, j) for i in range(4) for j in range(i, 4)]),
                 repr([("A", [i, j]) for j in range(3) for i in range(j + 1)]),
                 repr((True, True, idle)),

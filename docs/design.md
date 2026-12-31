@@ -240,9 +240,14 @@ unique. The exported map, the finite plan and the generated code share
 this order.
 
 `lower` computes bounds, strides and guards for each prefix and returns
-[loop nodes](scheduling.md#consume-the-loops). The Rust emitter and the
+[loop nodes](loops.md#consume-the-loops). The Rust emitter and the
 [C backend](../backends/c) consume them. A call keeps the exact
 integer guard unless the enclosing loops already prove it.
+
+A [`Shape`](loops.md#control-the-form) acts at each level in a fixed order: cuts around regions,
+separation, copies, marks. Each step splits the ranges of a scan into cells that run one after
+another, and every statement keeps its own guard. So a request can change the loops but not the
+instances or their order. Generation stops after 1024 calls and cells beyond one per statement.
 
 Limits of this form
 

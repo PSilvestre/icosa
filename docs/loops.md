@@ -1,0 +1,242 @@
+# Generate loops
+
+`Schedule::lower` turns a checked schedule into nested loops. A `Shape` controls
+their form. It never changes the order of the instances.
+
+```rust
+use icosa::{Edit, Problem, Set, Solver, Values, schedule::{Shape, rust}};
+
+fn main() -> icosa::Result<()> {
+    let problem: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<N}
+        deps={S[i,j]->S[i,j+1];S[i,j]->S[i+1,j-1]}".parse()?;
+    let schedule = problem.solve(&Solver::default())?;
+    let tiled = schedule.edit(&[Edit::Tile { path: vec![], sizes: vec![8, 4] }])?;
+    let symbolic = rust(&tiled.lower(&Set::universe(), &Shape::default())?)?;
+    assert_eq!(symbolic, tiled.rust()?);
+    let known = Values::from([("N".into(), 64.into())]);
+    let fixed = tiled.lower(&Set::from(&known), &Shape::default())?;
+    assert!(rust(&fixed)?.contains("fn run"));
+    Ok(())
+}
+```
+
+The loops visit every instance once, in the order of `map`.
+
+## Facts about parameters
+
+The first argument of `lower` is a set without coordinates. The loops hold for its parameters
+only.
+
+| Context | Effect |
+|---|---|
+| `Set::universe()` | No facts. |
+| `Set::from(&values)` | Each parameter becomes its value. |
+| `"[N] -> { : N % 4 = 0 and N > 0 }"` | Tests that follow from the facts go. The generated function checks the facts first and returns an error if they do not hold. |
+
+## Control the form
+
+A request selects loops and says what becomes of them.
+
+```rust
+use icosa::schedule::{Form, Loops, Need, Shape};
+use icosa::{Edit, Problem, Set, Solver};
+
+fn main() -> icosa::Result<()> {
+    let problem: Problem = "domain = [N] -> { S[i] : 0 <= i < N }".parse()?;
+    let schedule = problem.solve(&Solver::default())?;
+    let tiled = schedule.edit(&[Edit::Tile { path: vec![], sizes: vec![32] }])?;
+    let full = tiled.whole(1)?;
+    let inner = Loops::at(1).within(full.clone());
+    let shape = Shape::default()
+        .cut(full)
+        .form(inner.clone(), Form::Unroll { by: 4, aligned: false })
+        .need(inner, Need::Fixed);
+    let nodes = tiled.lower(&Set::universe(), &shape)?;
+    let text = "\
+for t0 in [0, floor(($N - 32) / 32)]:
+    for t4 in [0, 7]:
+        x0 = 32 * t0 + 4 * t4
+        emit S[x0]
+        x0 = 32 * t0 + 4 * t4 + 1
+        emit S[x0]
+        x0 = 32 * t0 + 4 * t4 + 2
+        emit S[x0]
+        x0 = 32 * t0 + 4 * t4 + 3
+        emit S[x0]";
+    assert_eq!(nodes[0].to_string(), text);
+    Ok(())
+}
+```
+
+`whole(1)` is the set of tiles that have all 32 points. The cut gives them loops of
+their own, where the inner loop runs 8 blocks of 4 iterations. The last, partial tile
+gets another loop. `Need::Fixed` proves the constant count.
+
+### Select loops
+
+| Selection | Loops |
+|---|---|
+| `Loops::all()` | Every loop |
+| `Loops::at(level)` | The loops of one level of the schedule |
+| `Loops::marked(name, offset)` | The level `offset` places after a mark of the schedule, inside the mark |
+| `.within(region)` | Of these, only the loops that lie wholly in the region |
+
+A level with one value counts as a loop with one iteration. A request that selects
+no loop is an error, unless its region is empty for these parameters.
+
+### Cut around a region
+
+`cut(region)` gives a region its own loops, before and after the others. A region is
+
+- a set of values of the first levels, `{ [t0] : t0 < 4 }`, such as the result of `whole`, or
+- a set of instances, `{ S[i] : i < 64 }`. The cut is at the first level that separates
+  them from the others.
+
+`whole(depth)` returns the tiles, as values of the first `depth` levels, from which
+the bounds of the domain remove no point. Skewed tiles work too. A level without a constant
+extent for a fixed tile does not count.
+
+### Choose a form
+
+There are three kinds of forms. The last request of each kind wins, and requests of
+different kinds add up.
+
+| Kind | Form | Result |
+|---|---|---|
+| Separation | `Whole` | One loop, with tests where statements need them |
+| | `Separate` | A new loop wherever a statement starts or stops, also at a parameter |
+| Copies | `Unroll { by, aligned }` | A loop over blocks of `by` iterations with one copy for each, and loops for the rest |
+| | `Flat` | One copy for each iteration and no loop. The loop needs a constant bound. |
+| Mark | `Mark(name)` | A `LoopNode::Mark` around each loop |
+
+Without a request, `lower` cuts the outermost loop that varies at constants where the
+set of active statements changes. Every other level has one loop. If the caller can
+stop a loop at run time, use `form(Loops::all(), Form::Whole)`.
+
+Blocks start at the first iteration. Aligned blocks start at multiples of `by`, so
+that a remainder by `by` is constant in each copy.
+
+To unroll and jam, tile a loop, move the point loop inward with
+`Edit::Interchange`, and request `Flat` for it within the whole tiles.
+
+### Require a property
+
+`need` proves a property of the finished loops. If it does not hold, `lower` fails and
+names parameters and indices where it fails.
+
+| Need | Meaning |
+|---|---|
+| `Fixed` | Every run has the same number of iterations. `Scan::count` holds it. |
+| `Plain` | Nothing inside depends on a test: no `If`, no guard, no union of ranges and no loop that is sometimes empty. |
+
+## Give calls a value
+
+`index(name, relation)` gives each call the value of a relation at its instance, for
+example the slot of a ring buffer. The relation needs exactly one value for each
+instance.
+
+```rust
+use icosa::schedule::{Form, Loops, Shape};
+use icosa::{Problem, Set, Solver};
+
+fn main() -> icosa::Result<()> {
+    let problem: Problem = "domain = [N] -> { S[t] : 0 <= t < N }".parse()?;
+    let shape = Shape::default()
+        .form(Loops::at(0), Form::Unroll { by: 3, aligned: true })
+        .index("slot", "{ S[t] -> [t mod 3] }".parse()?);
+    let nodes = problem.solve(&Solver::default())?.lower(&Set::universe(), &shape)?;
+    let text: String = nodes.iter().map(ToString::to_string).collect();
+    assert!(text.contains("x0 = 3 * t4 + 1\n    emit S[x0] slot=[1]"));
+    Ok(())
+}
+```
+
+A relation from the name of a mark gives values to the mark. Its coordinates are the
+levels around the mark: `{ kernel[t0] -> [32] }`.
+
+## Split a program into kernels
+
+`outline(nodes, name)` moves the body of each mark into a `Kernel` and puts a
+`Launch` in its place. Equal bodies share a kernel. A kernel is a complete program:
+its first nodes read the outer indices from new parameters.
+
+```rust
+use icosa::schedule::{Form, Loops, Shape, outline, rust};
+use icosa::{Edit, Problem, Set, Solver};
+
+fn main() -> icosa::Result<()> {
+    let problem: Problem = "domain = [N] -> { S[i] : 0 <= i < N }".parse()?;
+    let schedule = problem.solve(&Solver::default())?;
+    let tiled = schedule.edit(&[Edit::Tile { path: vec![], sizes: vec![32] }])?;
+    let shape = Shape::default().form(Loops::at(1), Form::Mark("tile".into()));
+    let (host, kernels) = outline(tiled.lower(&Set::universe(), &shape)?, "tile");
+    assert_eq!(kernels.len(), 1);
+    assert!(rust(&host)?.contains("launch(0, &[t0"));
+    assert!(rust(&kernels[0].body)?.contains("fn run"));
+    Ok(())
+}
+```
+
+`Edit::Mark` puts a mark into the schedule instead. A mark with a `level` moves with that
+level when another edit inserts or swaps levels. A mark without one stays in front of its
+group. It holds all loops of the group, so a cut inside it still gives one kernel.
+
+A mark runs only if its body has an instance.
+
+## Generated Rust
+
+`rust(&nodes)` prints a function `run`. It takes `&BTreeMap<String, i128>` and a callback
+`FnMut(&str, &[i128])` for the name and the coordinates of each call.
+
+- With index values, the callback gets them as a second array.
+- With launches, a second callback `FnMut(usize, &[i128])` gets the number of the kernel
+  and its arguments, and also its index values if there are any.
+
+`run` reads every parameter and
+[selects plain i64 or checked i128 arithmetic](design.md#scan-arithmetic).
+A missing parameter, an overflow or a parameter outside the context is an error before
+the first callback. The [execution tests](../tests/loops.rs) compare complete traces from
+compiled code with checked plans.
+
+## C and CUDA
+
+The [C backend](../backends/c) consumes the same nodes.
+`icosa_c::emit(&nodes, &Options::default())?` gives a C11 function in 64-bit
+arithmetic, with optional OpenMP. Rust supports wider integer ranges.
+
+The [CUDA backend](../backends/cuda) also needs the operation and buffer
+layout. It checks which lanes can run together and emits CUDA C++ for
+independent maps and triangular recurrences. A callback alone gives no
+information about memory hazards between lanes.
+
+## Consume the loops
+
+`lower` returns a list of `LoopNode` values to run in order. `LoopNode::walk` visits
+them all.
+
+| Node | Meaning |
+|---|---|
+| `Let` | Bind `index` to one floor, then run `body` |
+| `If` | Run `body` once if all conditions of one list in `any` hold |
+| `Scan` | Run `body` for each value in the union of `ranges`, in increasing order and once per value |
+| `Assume` | The facts of the context, around the whole program |
+| `Mark` | Run `body`. The name is for the caller. |
+| `Call` | Call the statement with coordinates `0..arity` |
+| `Launch` | Run a kernel with these arguments |
+
+A `LoopRange` applies only if all conditions of its `guard` hold. It runs from
+the largest `lower` to the smallest `upper` and keeps the values equal to
+`phase` modulo `step`. Round each lower bound up and every other floor down,
+including for negative values.
+
+`Indices` holds the values of a call, mark or launch as a list of cases. The first case
+whose tests all hold gives the values, and the last one has no test.
+
+`Scan::level` is the level of the schedule that a loop runs over.
+`schedule.mark_parallel(&mut nodes)?` sets `parallel` on each scan whose level
+carries no required pair. A node prints as pseudocode.
+
+`LoopIndex::terms(&form)` reads the variables of a form. A `Coordinate` belongs
+to the statement, an `Outer` index is a level of the schedule or the number of a block,
+and a `Floor` is an intermediate value. Each is bound by an enclosing `Let` or `Scan`. A
+`Parameter` comes from the caller.

@@ -142,22 +142,23 @@ def _(ic, scheduled, show):
 
 
 @app.cell
-def _(show, together):
-    show(together.loops(split="whole"))
+def _(ic, show, together):
+    one_loop = ic.Shape().form(ic.Loops.all(), ic.Form.whole())
+    show(together.loops(shape=one_loop))
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     The default splits the loop where the range of a statement starts or ends. The loops
-    here need no tests, so they are fast. `split="whole"` keeps one loop with a **guard**.
-    The code is shorter, but it tests the condition in every iteration.
+    here need no tests, so they are fast. The second cell asks for one loop. It has a
+    **guard**: the code is shorter, but it tests the condition in every iteration.
 
-    `known` gives the values of parameters. The generated code then works only for these
+    `context` gives the values of parameters. The generated code then works only for these
     values, and unnecessary conditions disappear.
 
     **Exercise.** `B` runs only if `N` is at least 5. Generate the loops without and with
-    `known={"N": 8}`. What changes?
+    `context={"N": 8}`. What changes?
     """)
 
 
@@ -166,8 +167,99 @@ def _(ic, scheduled, solution):
     optional = ic.Set("[N] -> { A[i] : 0 <= i < 4; B[i] : 0 <= i < 4 and N >= 5 }")
     optional_schedule = scheduled(optional, "A[i] -> [0,i]; B[i] -> [1,i]")
     solution(
-        optional_schedule.loops() + "\n\n" + optional_schedule.loops(known={"N": 8}),
+        optional_schedule.loops() + "\n\n" + optional_schedule.loops(context={"N": 8}),
         "The test `N >= 5` is gone, because it is true for `N = 8`.",
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Full tiles
+
+    A compiler can turn a loop with a constant number of iterations into vector
+    instructions. In a tiled loop, only the last tile can be shorter, but the bound of the
+    inner loop is a minimum for every tile.
+    """)
+
+
+@app.cell
+def _(ic, scheduled, show):
+    blocks = scheduled(
+        ic.Set("[N] -> { A[i] : 0 <= i < N }"), "A[i] -> [floor(i / 8), i]"
+    )
+    show(blocks.loops())
+    return (blocks,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    `whole(1)` returns the **full tiles**: the values of the first loop for which all eight
+    instances exist.
+    """)
+
+
+@app.cell
+def _(blocks, show):
+    full = blocks.whole(1)
+    show(full)
+    return (full,)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    A **shape** collects requests about the loops. `cut` gives a region its own loops, and
+    `need` proves a property of the result. It fails with an example if the property does
+    not hold.
+    """)
+
+
+@app.cell
+def _(blocks, full, ic, show):
+    in_full_tiles = ic.Loops.at(1).within(full)
+    separate_tiles = ic.Shape().cut(full).need(in_full_tiles, "fixed")
+    show(blocks.loops(shape=separate_tiles))
+    return in_full_tiles, separate_tiles
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    The first loop now runs over the full tiles, and its inner loop always has eight
+    iterations. The last tile has a loop of its own.
+
+    `form` chooses what happens to a loop. `unroll(4)` repeats the body four times, so that
+    the loop needs a quarter of its iterations. This is **unrolling**.
+    """)
+
+
+@app.cell
+def _(blocks, ic, in_full_tiles, separate_tiles, show):
+    unrolled = separate_tiles.form(in_full_tiles, ic.Form.unroll(4))
+    show(blocks.loops(shape=unrolled))
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    A shape changes the loops but never the order of the instances. The
+    [documentation](https://github.com/greenlionlabs/icosa/blob/main/docs/loops.md) lists
+    all forms.
+
+    **Exercise.** Remove the inner loop of the full tiles completely with
+    `ic.Form.flat()`. Why does this fail without `within(full)`?
+    """)
+
+
+@app.cell(hide_code=True)
+def _(blocks, ic, in_full_tiles, separate_tiles, solution):
+    flat = separate_tiles.form(in_full_tiles, ic.Form.flat())
+    solution(
+        blocks.loops(shape=flat),
+        "The last tile has between one and seven instances. The number depends on `N`, so "
+        "there is no fixed number of copies.",
     )
 
 
@@ -193,8 +285,8 @@ def _(mo):
     available from Python. The [documentation](https://github.com/greenlionlabs/icosa)
     describes them.
 
-    `loop_tree()` returns the loops as objects, so you can write your own generator. There
-    are four kinds of nodes:
+    `loop_tree()` returns the loops as objects, so you can write your own generator. These
+    are the kinds of nodes that they have without requests:
 
     | Kind | Content |
     |:--|:--|

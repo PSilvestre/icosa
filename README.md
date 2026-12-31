@@ -136,7 +136,7 @@ iterations inside one wave. A backend can distribute the latter.
 |---|---|
 | Build and query sets or relations | [Algebra](docs/algebra.md) · [Typed builder](docs/algebra.md#build-the-same-query-without-strings) · [Python](python/README.md#query-a-set) |
 | Count, compare or simplify | [Counts and bounds](docs/algebra.md#counts-and-bounds) · [What counting costs](docs/counting.md) · [Queries](docs/algebra.md#queries-on-sets-and-relations) |
-| Order iterations and generate loops | [Scheduling](docs/scheduling.md) · [Solver choices](docs/scheduling.md#choose-a-solver) · [Edits](docs/scheduling.md#edit-a-schedule) · [Lowering](docs/scheduling.md#generate-rust-loops) |
+| Order iterations and generate loops | [Scheduling](docs/scheduling.md) · [Solver choices](docs/scheduling.md#choose-a-solver) · [Edits](docs/scheduling.md#edit-a-schedule) · [Loops](docs/loops.md) |
 | Diagnose an unexpected result | [Order failures](docs/scheduling.md#explain-an-order-or-change-a-placement) · [Save and replay](docs/replay.md) |
 | Limit, time out or cancel work | [Rust requests](docs/scheduling.md#limit-one-request) · [Python requests](python/README.md#request-controls) |
 | Restrict execution to the required points | [Demand and safe domains](docs/algebra.md#required-points-and-safe-domains) · [Runtime bounds](docs/dynamic-execution.md) |

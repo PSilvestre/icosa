@@ -2,7 +2,7 @@
 //! `tools/bench/{scans,lowering,footprint}.py` measure these programs.
 use icosa::schedule::{Clock, rust};
 use icosa::{
-    Edit, Problem, Schedule, Set, Solver,
+    Edit, Problem, Relation, Schedule, Set, Solver,
     schedule::{Form, Loops, Shape, SharedOptions},
 };
 use std::path::Path;
@@ -20,7 +20,7 @@ fn shared(problem: &str) -> icosa::Result<Schedule> {
     problem.parse::<Problem>()?.solve(&Solver::Shared(SharedOptions::default()))
 }
 
-fn schedules() -> icosa::Result<[(&'static str, Schedule, Shape); 8]> {
+fn schedules() -> icosa::Result<[(&'static str, Schedule, Shape); 10]> {
     let fibers: Problem =
         "domain=[N]->{S[i,j]:0<=i<N and i%4=0 and 0<=j<2048 and j%33=10; S[i,7]:0<=i<N}".parse()?;
     let skewed: Problem = "domain=[N]->{S[i,j]:-2<=i<N and -2<=j<N}
@@ -30,6 +30,12 @@ fn schedules() -> icosa::Result<[(&'static str, Schedule, Shape); 8]> {
         "domain=[N]->{A[i]:-8<=i<12;B[i]:-8<=i<12;C[i]:3<=i<19 and i%3!=1;D[j]:25<=j<=40 and (j-N)%4=0}
         data={A[i]->B[i]}",
     )?;
+    // Blocks of four rows that run column by column.
+    let rows = "[N] -> { S[i,j] -> [floor(i/4),j,i] : 0 <= i < N and 0 <= j < N }";
+    let rows: Relation = rows.parse()?;
+    let rows = Schedule::from_map(Problem::new(rows.domain()?, vec![])?, &rows)?;
+    let full = rows.whole(1)?;
+    let jammed = Shape::default().cut(full.clone()).form(Loops::at(2).within(full), Form::Flat);
     Ok([
         (
             "sparse",
@@ -71,6 +77,8 @@ fn schedules() -> icosa::Result<[(&'static str, Schedule, Shape); 8]> {
         ),
         ("whole", regions.clone(), Shape::default().form(Loops::all(), Form::Whole)),
         ("ordered", regions, Shape::default()),
+        ("rows", rows.clone(), Shape::default()),
+        ("jammed", rows, jammed),
     ])
 }
 
