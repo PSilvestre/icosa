@@ -41,6 +41,9 @@ fn substituted(nodes: Vec<LoopNode>, constants: &Constants) -> Vec<LoopNode> {
             bind(index, value, body, constants, &mut out);
             continue;
         }
+        if let LoopNode::Scan { ranges, .. } = &mut node {
+            ranges.iter_mut().for_each(LoopRange::reduce);
+        }
         if let Some(body) = node.body_mut() {
             *body = substituted(std::mem::take(body), constants);
         }

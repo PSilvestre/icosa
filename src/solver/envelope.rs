@@ -124,7 +124,21 @@ pub(super) fn rescale(row: &Clause, x: Var) -> Option<(Cow<'_, Clause>, Option<A
     Some((Cow::Owned(substitute(row, x, &expr)?), Some(expr)))
 }
 
+/// `row` with an equality in place of each two opposite bounds that leave one value.
+fn tightened(row: &Clause, x: Var) -> Cow<'_, Clause> {
+    let is_bound = |a: &&Atom| a.1 == Test::Nonnegative && a.0.contains(x);
+    let opposite = |a: &Atom| row.iter().any(|b| b.1 == a.1 && b.0 == -a.0.clone());
+    let equal: Vec<&Atom> = row.iter().filter(is_bound).filter(|a| opposite(a)).collect();
+    if equal.is_empty() {
+        return Cow::Borrowed(row);
+    }
+    let atoms =
+        row.iter().map(|a| if equal.contains(&a) { Atom::eq(a.0.clone()) } else { a.clone() });
+    Cow::Owned(atoms.collect())
+}
+
 fn project(row: &Clause, x: Var) -> Result<Option<Vec<Atom>>> {
+    let row = &*tightened(row, x);
     if row.iter().any(|a| a.1 == Test::Equal && a.0.contains(x)) {
         return Ok(solve_equality(row, x)?.map(|(row, ..)| row));
     }

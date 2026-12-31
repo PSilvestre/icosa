@@ -163,8 +163,8 @@ impl Schedule {
         Err(invalid(format!("no loop separates the region of {example} from the other instances")))
     }
 
-    /// The whole tiles, where a tile is a value of the first `depth` levels: the tiles from which
-    /// the bounds of the domain remove no point.
+    /// The whole tiles, where a tile is a value of the first `depth` levels that an instance has:
+    /// the tiles from which the bounds of the domain remove no point.
     ///
     /// A later level counts if its values are bounded for fixed values of the levels before it,
     /// also without the bounds of the domain. Then each of these values has an instance, for each
@@ -190,7 +190,8 @@ impl Schedule {
             }
         }
         let broken = broken.rename(coordinate);
-        merged(&all.difference(&tuples(depth, broken)?)?, &all)
+        let whole = all.difference(&tuples(depth, broken)?)?;
+        merged(&whole, &tuples(depth, Formula::all([]))?)
     }
 }
 

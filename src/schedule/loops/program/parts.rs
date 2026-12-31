@@ -123,7 +123,12 @@ pub(super) fn joined(parts: &[Part], depth: usize) -> Cow<'_, [Part]> {
     let mut out: Vec<Part> = Vec::with_capacity(parts.len());
     for part in parts {
         match out.iter_mut().find(|old| same(old, part)) {
-            Some(twin) => twin.guard.append(part.guard.clone()),
+            Some(twin) => {
+                twin.guard.append(part.guard.clone());
+                // The clauses of one part can read quotients that the other one does not have.
+                let free: BTreeSet<_> = twin.free.iter().chain(&part.free).copied().collect();
+                twin.free = free.into_iter().collect();
+            }
             None => out.push(part.clone()),
         }
     }

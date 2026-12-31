@@ -14,38 +14,15 @@ pub(super) type Cell = Vec<(usize, LoopRange)>;
 /// The first value of a range and the first one after it, where constants give them.
 type Ends = (Option<Int>, Option<Int>);
 
+/// The value of a bound without variables.
+fn fixed(bound: &Floor, lower: bool) -> Option<Int> {
+    let n = bound.numerator.value()?;
+    Some(if lower { n.div_ceil(&bound.divisor) } else { n.div_floor(&bound.divisor) })
+}
+
 /// The bounds that read a variable.
 fn symbolic(bounds: &[Floor]) -> impl Iterator<Item = &Floor> {
     bounds.iter().filter(|b| b.numerator.value().is_none())
-}
-
-impl LoopRange {
-    /// The greatest constant lower bound.
-    fn start(&self) -> Option<Int> {
-        self.lower.iter().filter_map(|b| Some(b.numerator.value()?.div_ceil(&b.divisor))).max()
-    }
-
-    /// The first value after the least constant upper bound.
-    fn end(&self) -> Option<Int> {
-        let last = |b: &Floor| Some(b.numerator.value()?.div_floor(&b.divisor));
-        self.upper.iter().filter_map(last).min().map(|last| last + 1)
-    }
-
-    /// The values of this range from `start` up to `end`, which is excluded. An absent limit is
-    /// open.
-    fn clip(&self, start: Option<&Int>, end: Option<&Int>) -> Self {
-        let side = |bounds: &[Floor], limit: Option<Int>| {
-            let limit = limit.map(|x| Affine::constant(x).into());
-            symbolic(bounds).cloned().chain(limit).collect()
-        };
-        let start = self.start().max(start.cloned());
-        let end = self.end().into_iter().chain(end.cloned()).min();
-        Self {
-            lower: side(&self.lower, start),
-            upper: side(&self.upper, end.map(|x| x - 1)),
-            ..self.clone()
-        }
-    }
 }
 
 /// The values from the greatest lower to the least upper bound, if `guard` holds. A side without a
@@ -78,46 +55,24 @@ impl Cut {
         });
         Ok(spans.collect())
     }
-}
 
-/// The value of a bound without variables.
-fn fixed(bound: &Floor, lower: bool) -> Option<Int> {
-    let n = bound.numerator.value()?;
-    Some(if lower { n.div_ceil(&bound.divisor) } else { n.div_floor(&bound.divisor) })
-}
-
-/// Add `bound` to the bounds of one side, which keeps at most one constant.
-fn add(bounds: &mut Vec<Floor>, bound: &Floor, lower: bool) {
-    let Some(value) = fixed(bound, lower) else {
-        if !bounds.contains(bound) {
-            bounds.push(bound.clone());
-        }
-        return;
-    };
-    let old = bounds.iter().filter_map(|b| fixed(b, lower));
-    let best = old.chain([value]).reduce(|a, b| if lower { a.max(b) } else { a.min(b) });
-    bounds.retain(|b| b.numerator.value().is_none());
-    bounds.extend(best.map(|value| Floor::from(Affine::constant(value))));
-}
-
-impl Cut {
     /// The values of `range` before this cut, in it and after it. Each side is a union.
     pub(super) fn split(&self, range: &LoopRange) -> [Vec<LoopRange>; 3] {
         let before = self.lower.iter().map(|b| {
             let mut before = range.clone();
             let last = Floor { numerator: b.numerator.clone() - Affine::constant(1), ..b.clone() };
-            add(&mut before.upper, &last, false);
+            add(&mut before.upper, last, false);
             before
         });
         let mut rest = range.clone();
-        self.lower.iter().for_each(|b| add(&mut rest.lower, b, true));
+        self.lower.iter().for_each(|b| add(&mut rest.lower, b.clone(), true));
         let mut during = rest.clone();
-        self.upper.iter().for_each(|b| add(&mut during.upper, b, false));
+        self.upper.iter().for_each(|b| add(&mut during.upper, b.clone(), false));
         during.guard.extend(self.guard.iter().cloned());
         let past = self.upper.iter().map(|b| {
             let mut past = rest.clone();
             let next = Floor { numerator: b.numerator.clone() + Affine::constant(1), ..b.clone() };
-            add(&mut past.lower, &next, true);
+            add(&mut past.lower, next, true);
             past
         });
         let failed = self.guard.iter().map(|test| {
@@ -127,6 +82,22 @@ impl Cut {
         });
         [before.collect(), vec![during], past.chain(failed).collect()]
     }
+}
+
+/// Add `bound` to the bounds of one side. Of two bounds that differ by a constant, only the
+/// tighter one stays.
+fn add(bounds: &mut Vec<Floor>, bound: Floor, lower: bool) {
+    let bound = fixed(&bound, lower).map_or(bound, |value| Affine::constant(value).into());
+    for old in &mut *bounds {
+        if old.divisor == bound.divisor && old.numerator.terms() == bound.numerator.terms() {
+            let (a, b) = (old.numerator.intercept(), bound.numerator.intercept());
+            if if lower { a < b } else { a > b } {
+                *old = bound;
+            }
+            return;
+        }
+    }
+    bounds.push(bound);
 }
 
 /// The cells between `cuts`, in increasing order and without those that no range meets.
@@ -169,6 +140,32 @@ pub(super) fn constant(ranges: Cell, parts: usize) -> Vec<Cell> {
 }
 
 impl LoopRange {
+    /// The greatest constant lower bound.
+    fn start(&self) -> Option<Int> {
+        self.lower.iter().filter_map(|bound| fixed(bound, true)).max()
+    }
+
+    /// The first value after the least constant upper bound.
+    fn end(&self) -> Option<Int> {
+        self.upper.iter().filter_map(|bound| fixed(bound, false)).min().map(|last| last + 1)
+    }
+
+    /// The values of this range from `start` up to `end`, which is excluded. An absent limit is
+    /// open.
+    fn clip(&self, start: Option<&Int>, end: Option<&Int>) -> Self {
+        let side = |bounds: &[Floor], limit: Option<Int>| {
+            let limit = limit.map(|x| Affine::constant(x).into());
+            symbolic(bounds).cloned().chain(limit).collect()
+        };
+        let start = self.start().max(start.cloned());
+        let end = self.end().into_iter().chain(end.cloned()).min();
+        Self {
+            lower: side(&self.lower, start),
+            upper: side(&self.upper, end.map(|x| x - 1)),
+            ..self.clone()
+        }
+    }
+
     /// Extend a dense range over `next` if `next` starts at its end.
     pub(super) fn extend(&mut self, next: &Self) -> bool {
         let joins = self.step.is_one()

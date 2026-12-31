@@ -153,6 +153,15 @@ impl LoopRange {
         Ok(Self { guard, lower: floors(lower), upper: floors(upper), phase, step })
     }
 
+    /// Divide each bound by the common divisor of its terms.
+    fn reduce(&mut self) {
+        for (bounds, up) in [(&mut self.lower, true), (&mut self.upper, false)] {
+            for bound in bounds {
+                *bound = bound.clone().reduced(up);
+            }
+        }
+    }
+
     /// The tests that `x` is in the range: one clause, or none if they contradict each other.
     fn tests(&self, x: &Affine) -> Formula {
         let below = |b: &Floor| b.numerator.clone() - x.clone() * b.divisor.clone();

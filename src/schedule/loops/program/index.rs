@@ -141,7 +141,7 @@ impl Lookup {
             let values = piece.values().iter().map(|value| {
                 let value = value.replace(&known(&names));
                 let shorter = context.replaced(&value);
-                if shorter.value().is_some() { shorter } else { value }
+                if shorter.terms().len() < value.terms().len() { shorter } else { value }
             });
             let values = slots.forms(&values.collect::<Vec<_>>(), &floors)?;
             cases.push((slots.place(&row, &floors)?, values));
