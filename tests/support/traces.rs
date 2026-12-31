@@ -5,7 +5,7 @@ use icosa::{Schedule, Set, Values};
 use std::error::Error;
 use std::fmt::Write;
 
-/// Compile the loops of both splits together, with the values of `known` in place of these
+/// Compile the loops of several shapes together, with the values of `known` in place of these
 /// parameters. For each value of N in `inputs` the calls must equal the instances of the
 /// schedule in order, including how often each one runs.
 pub(crate) fn check_known(
@@ -23,7 +23,12 @@ pub(crate) fn check_known(
             writeln!(expected, "{n} {}{:?}", point.space.name(), point.coordinates)?;
         }
     }
-    let shapes = [Shape::default(), Shape::default().form(Loops::all(), Form::Whole)];
+    let shape = |form| Shape::default().form(Loops::all(), form);
+    let mut shapes = vec![Shape::default(), shape(Form::Whole), shape(Form::Separate)];
+    // A schedule without loops has nothing to copy.
+    let copied = [(3, false), (4, true)].map(|(by, aligned)| shape(Form::Unroll { by, aligned }));
+    let lowers = |shape: &Shape| schedule.lower(&Set::from(known), shape).is_ok();
+    shapes.extend(copied.into_iter().filter(lowers));
     let mut source = String::from("fn main() {\n");
     for shape in &shapes {
         let code = rust(&schedule.lower(&Set::from(known), shape)?)?;

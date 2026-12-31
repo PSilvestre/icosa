@@ -18,6 +18,7 @@ use crate::name::Var;
 use crate::schedule::{Schedule, Shape};
 use crate::solver::{Atom, Formula, Test, known};
 use crate::{Affine, Error, Int, Name, Result, Set, invalid};
+pub(super) use finish::outer;
 use num_traits::One;
 pub use outline::{Kernel, outline};
 use request::Plan;
@@ -158,6 +159,35 @@ impl LoopNode {
             | Self::Mark { body, .. } => body,
             Self::Call { .. } | Self::Launch { .. } => &[],
         }
+    }
+
+    /// Every node of `nodes`, each before the nodes inside it.
+    pub fn walk(nodes: &[Self]) -> impl Iterator<Item = &Self> {
+        let mut open: Vec<_> = nodes.iter().rev().collect();
+        std::iter::from_fn(move || {
+            let node = open.pop()?;
+            open.extend(node.body().iter().rev());
+            Some(node)
+        })
+    }
+
+    /// The outermost [`Self::Assume`] of a program with nothing inside, and the nodes that it
+    /// covers. So a printer can check the facts before any call.
+    pub fn context(nodes: &[Self]) -> (Vec<Self>, &[Self]) {
+        fn split(nodes: &[LoopNode]) -> Option<(LoopNode, &[LoopNode])> {
+            match nodes {
+                [LoopNode::Assume { any, body }] => {
+                    Some((LoopNode::Assume { any: any.clone(), body: vec![] }, body))
+                }
+                [LoopNode::Let { index, value, body }] => {
+                    let (inner, rest) = split(body)?;
+                    let (index, value) = (*index, value.clone());
+                    Some((LoopNode::Let { index, value, body: vec![inner] }, rest))
+                }
+                _ => None,
+            }
+        }
+        split(nodes).map_or((vec![], nodes), |(context, rest)| (vec![context], rest))
     }
 
     fn body_mut(&mut self) -> Option<&mut Vec<Self>> {

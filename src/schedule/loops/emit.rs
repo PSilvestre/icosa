@@ -1,9 +1,9 @@
 //! Prints a loop program as one Rust function.
-use super::program::{Indices, LoopIndex, LoopNode, LoopRange, grouped};
+use super::program::{Indices, LoopIndex, LoopNode, LoopRange, grouped, outer};
 use super::shape::Shape;
 use crate::algebra::{Condition, Floor};
 use crate::schedule::Schedule;
-use crate::{Affine, Cap, Error, Int, Name, Result, Set, Test};
+use crate::{Affine, Cap, Error, Int, Name, Result, Set, Test, invalid};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,18 +21,17 @@ struct Callbacks {
 
 impl Callbacks {
     fn of(nodes: &[LoopNode]) -> Self {
-        let mut found = Self { values: false, launches: false };
-        for node in nodes {
-            let inner = Self::of(node.body());
-            let (values, launch) = match node {
-                LoopNode::Call { indices, .. } => (!indices.is_empty(), false),
-                LoopNode::Launch { indices, .. } => (!indices.is_empty(), true),
-                _ => (false, false),
-            };
-            found.values |= inner.values || values;
-            found.launches |= inner.launches || launch;
+        let launch = |node: &LoopNode| matches!(node, LoopNode::Launch { .. });
+        let valued = |node: &LoopNode| match node {
+            LoopNode::Call { indices, .. } | LoopNode::Launch { indices, .. } => {
+                !indices.is_empty()
+            }
+            _ => false,
+        };
+        Self {
+            values: LoopNode::walk(nodes).any(valued),
+            launches: LoopNode::walk(nodes).any(launch),
         }
-        found
     }
 
     /// The name of each callback and the types of its arguments.
@@ -374,7 +373,8 @@ impl Emitter<'_> {
     }
 
     fn scan(&mut self, index: LoopIndex, ranges: &[LoopRange], body: &[LoopNode]) -> Result<()> {
-        let x = self.variable(index);
+        let read = outer(body).contains(&index);
+        let x = if read { self.variable(index) } else { "_".into() };
         let mut guarded = false;
         let iter = match ranges {
             [range] if range.step.is_one() => {
@@ -468,11 +468,13 @@ impl Emitter<'_> {
                 }
                 LoopNode::Scan { index, ranges, body, .. } => self.scan(*index, ranges, body)?,
                 LoopNode::Assume { any, body } => {
+                    if !body.is_empty() {
+                        return Err(invalid("an assumption holds in the whole program"));
+                    }
                     let any = any.iter().map(|all| self.clause(all)).collect::<Result<Vec<_>>>()?;
                     self.open(&format!("if !({})", any.join(" || ")));
                     self.line("return Err(\"the parameters are outside the context\");");
                     self.close();
-                    self.render(body)?;
                 }
                 LoopNode::Mark { name, body, .. } => {
                     self.line(&format!("// {name}"));
@@ -497,21 +499,6 @@ impl Emitter<'_> {
     }
 }
 
-/// The outermost assumption of `nodes` without its body, and the nodes that it covers.
-fn assumed(nodes: &[LoopNode]) -> Option<(Vec<LoopNode>, &[LoopNode])> {
-    match nodes {
-        [LoopNode::Assume { any, body }] => {
-            Some((vec![LoopNode::Assume { any: any.clone(), body: vec![] }], body))
-        }
-        [LoopNode::Let { index, value, body }] => {
-            let (context, rest) = assumed(body)?;
-            let (index, value) = (*index, value.clone());
-            Some((vec![LoopNode::Let { index, value, body: context }], rest))
-        }
-        _ => None,
-    }
-}
-
 /// The scan of `nodes` as the function `name` inside `run`, and whether it can fail.
 fn function(
     name: &str,
@@ -527,7 +514,10 @@ fn function(
     let mut text = format!("    fn {name}(");
     text.extend(params.values().map(|slot| format!("p{slot}: {integer}, ")));
     let callbacks = callbacks.all().filter(|_| name != "context");
-    let callbacks = callbacks.map(|(name, types)| format!("{name}: &mut impl FnMut({types})"));
+    let callbacks = callbacks.map(|(name, types)| {
+        let used = emitter.body.contains(&format!("{name}("));
+        format!("{}: &mut impl FnMut({types})", if used { name } else { "_" })
+    });
     text.push_str(&callbacks.collect::<Vec<_>>().join(", "));
     text.push(')');
     text.push_str(if wide { " -> Result<(), &'static str> {\n" } else { " {\n" });
@@ -571,7 +561,7 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
         return Ok(text);
     }
     let params: BTreeMap<Name, usize> = LoopNode::parameters(nodes).into_iter().zip(0..).collect();
-    let (context, nodes) = assumed(nodes).unwrap_or((vec![], nodes));
+    let (context, nodes) = LoopNode::context(nodes);
     let print = |name, nodes, wide| function(name, nodes, &params, wide, callbacks);
     if !context.is_empty() {
         text.push_str(&print("context", &context, true)?.0);

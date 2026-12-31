@@ -1,7 +1,7 @@
 use icosa::schedule::{Clock, Step};
 use icosa::{
     Edit, Problem, Schedule, Set, Solver, Values,
-    schedule::{Form, LoopNode, Loops, Shape, SharedOptions},
+    schedule::{Form, LoopNode, Loops, Shape, SharedOptions, outline},
 };
 use icosa_c::{Options, emit};
 use std::path::{Path, PathBuf};
@@ -35,6 +35,56 @@ int main(int argc, char **argv) {
 }
 "#;
 
+const KERNEL_DRIVER: &str = r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <inttypes.h>
+typedef int (*lookup_fn)(void *, const char *, int64_t *);
+typedef void (*emit_fn)(void *, const char *, const int64_t *, size_t, const int64_t *, size_t);
+typedef void (*launch_fn)(void *, size_t, const int64_t *, size_t, const int64_t *, size_t);
+int host(void *, lookup_fn, emit_fn, launch_fn);
+int kernel(void *, lookup_fn, emit_fn);
+static const char *const names[] = {NAMES};
+struct context {
+    int64_t n;
+    const int64_t *arguments;
+    size_t count;
+};
+static int lookup(void *ctx, const char *name, int64_t *value) {
+    struct context *context = ctx;
+    if (!strcmp(name, "N")) {
+        *value = context->n;
+        return 1;
+    }
+    for (size_t i = 0; i < context->count; ++i) {
+        if (!strcmp(name, names[i])) {
+            *value = context->arguments[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+static void emit(void *ctx, const char *name, const int64_t *xs, size_t n, const int64_t *values,
+                 size_t count) {
+    (void)ctx;
+    if (n != 2 || count != 2) abort();
+    printf("%s[%" PRId64 ",%" PRId64 "] %" PRId64 " %" PRId64 "\n", name, xs[0], xs[1], values[0],
+           values[1]);
+}
+static void launch(void *ctx, size_t number, const int64_t *arguments, size_t n,
+                   const int64_t *values, size_t count) {
+    struct context context = {((struct context *)ctx)->n, arguments, n};
+    if (number != 0 || count != 1) abort();
+    printf("launch %" PRId64 "\n", values[0]);
+    if (kernel(&context, lookup, emit)) abort();
+}
+int main(int argc, char **argv) {
+    struct context context = {argc > 1 ? strtoll(argv[1], NULL, 10) : 0, NULL, 0};
+    return host(&context, lookup, emit, launch);
+}
+"#;
+
 /// One loop for each level.
 fn whole() -> Shape {
     Shape::default().form(Loops::all(), Form::Whole)
@@ -49,24 +99,21 @@ fn compile(schedule: &Schedule, shape: &Shape, tag: &str) -> Result<PathBuf> {
 }
 
 fn build(nodes: &[LoopNode], options: &Options<'_>, tag: &str, flags: &[&str]) -> Result<PathBuf> {
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scan-{tag}"));
-    let driver = DRIVER.replace("icosa_run", options.name);
-    fs::write(path.with_extension("c"), emit(nodes, options)? + &driver)?;
-    let build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
-        .args([
-            "-std=c11",
-            "-O2",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-fsanitize=undefined",
-            "-fno-sanitize-recover=all",
-        ])
-        .args(flags)
-        .arg(path.with_extension("c"))
-        .arg("-o")
-        .arg(&path)
-        .output()?;
+    link(&[emit(nodes, options)? + &DRIVER.replace("icosa_run", options.name)], tag, flags)
+}
+
+/// Compile each source as its own unit.
+fn link(sources: &[String], tag: &str, flags: &[&str]) -> Result<PathBuf> {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scan-{tag}"));
+    let mut build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
+    build.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined"]);
+    build.arg("-fno-sanitize-recover=all").args(flags);
+    for (k, source) in sources.iter().enumerate() {
+        let file = path.with_extension(format!("{k}.c"));
+        fs::write(&file, source)?;
+        build.arg(file);
+    }
+    let build = build.arg("-o").arg(&path).output()?;
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     Ok(path)
 }
@@ -240,6 +287,47 @@ fn a_caller_names_the_function() -> Result<()> {
         "WCHAR_MAX",
     ] {
         assert!(emit(&nodes, &named(wrong)).is_err(), "{wrong}");
+    }
+    Ok(())
+}
+
+/// Tiles as kernels: the host launches each one with its size, and each call has a slot.
+#[test]
+fn a_host_and_its_kernels_match_the_checked_plan() -> Result<()> {
+    let p: Problem = "domain=[N]->{S[i,j]:0<=i,j<N}".parse()?;
+    let order = "[N]->{S[i,j]->[i,j]:0<=i,j<N}".parse()?;
+    let tile = Edit::Tile { path: vec![], sizes: vec![4, 3] };
+    let schedule = Schedule::from_map(p, &order)?.edit(&[tile])?;
+    let shape = Shape::default()
+        .form(Loops::at(2), Form::Mark("tile".into()))
+        .index("slot", "[N]->{S[i,j]->[i%2,N-j]}".parse()?)
+        .index("rows", "[N]->{tile[a,b]->[4]:4a+4<=N; tile[a,b]->[N-4a]:4a+4>N}".parse()?);
+    let nodes = schedule.lower(&"[N]->{:N<10}".parse()?, &shape)?;
+    let (host, kernels) = outline(nodes, "tile");
+    assert_eq!(kernels.len(), 1);
+    let mut sources = vec![emit(&host, &Options { name: "host", ..Options::default() })?];
+    sources.push(emit(&kernels[0].body, &Options { name: "kernel", ..Options::default() })?);
+    let names = kernels[0].parameters.iter().map(|(_, name)| format!("{:?}", name.to_string()));
+    let names: Vec<_> = names.collect();
+    sources.push(KERNEL_DRIVER.replace("NAMES", &names.join(", ")));
+    let path = link(&sources, "kernels", &[])?;
+    for n in [-3, 0, 1, 5, 9] {
+        let plan = schedule.instantiate(&Values::from([("N".into(), n.into())]), 4096)?;
+        let mut expected = Vec::new();
+        let mut last = None;
+        for point in plan.plan().0.iter().flat_map(Step::points) {
+            let x: Vec<i64> = point.coordinates.iter().map(|x| x.try_into().unwrap()).collect();
+            let tile = Some((x[0] / 4, x[1] / 3));
+            if last != tile {
+                expected.push(format!("launch {}", (n - x[0] / 4 * 4).min(4)));
+                last = tile;
+            }
+            expected.push(format!("S[{},{}] {} {}", x[0], x[1], x[0] % 2, n - x[1]));
+        }
+        assert_eq!(run(&path, n)?, (Some(0), expected), "N = {n}");
+    }
+    for n in [10, i64::MAX] {
+        assert_eq!(run(&path, n)?, (Some(3), vec![]), "N = {n} is outside the context");
     }
     Ok(())
 }

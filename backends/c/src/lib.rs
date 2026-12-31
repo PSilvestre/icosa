@@ -3,7 +3,7 @@ mod helpers;
 use icosa::{
     Affine, Int, Name,
     algebra::{Condition, Floor, Test},
-    schedule::{LoopIndex, LoopNode, LoopRange},
+    schedule::{Indices, LoopIndex, LoopNode, LoopRange},
 };
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -19,7 +19,8 @@ const KEYWORDS: [&str; 36] = [
 /// The first parts of the macro names in `<stdint.h>`.
 const LIMITS: [&str; 7] = ["INT", "UINT", "SIZE_", "PTRDIFF_", "SIG_ATOMIC_", "WCHAR_", "WINT_"];
 const INCLUDES: &str = "#include <stddef.h>\n#include <stdint.h>\n\n";
-const EMIT: &str = "void (*emit)(void *, const char *, const int64_t *, size_t)";
+/// The arguments for one array.
+const ARRAY: &str = ", const int64_t *, size_t";
 
 /// How to print the function.
 #[derive(Clone, Copy, Debug)]
@@ -78,14 +79,62 @@ fn quoted(name: Name) -> Result<String> {
     Ok(out)
 }
 
+/// The functions that the caller supplies.
+#[derive(Clone, Copy)]
+struct Callbacks {
+    /// Each gets a second array, with the index values.
+    values: bool,
+    /// Kernels have a function of their own.
+    launches: bool,
+}
+
+impl Callbacks {
+    fn of(nodes: &[LoopNode]) -> Self {
+        let launch = |node: &LoopNode| matches!(node, LoopNode::Launch { .. });
+        let valued = |node: &LoopNode| match node {
+            LoopNode::Call { indices, .. } | LoopNode::Launch { indices, .. } => {
+                !indices.is_empty()
+            }
+            _ => false,
+        };
+        Self {
+            values: LoopNode::walk(nodes).any(valued),
+            launches: LoopNode::walk(nodes).any(launch),
+        }
+    }
+
+    fn names(self) -> impl Iterator<Item = &'static str> {
+        std::iter::once("emit").chain(self.launches.then_some("launch"))
+    }
+
+    /// The parameters of a function that calls them.
+    fn declared(self) -> String {
+        let values = if self.values { ARRAY } else { "" };
+        let first = |name| if name == "emit" { "const char *" } else { "size_t" };
+        let declare = |name| format!("void (*{name})(void *, {}{ARRAY}{values})", first(name));
+        self.names().map(declare).collect::<Vec<_>>().join(",\n    ")
+    }
+}
+
+/// An array literal and its length, as arguments.
+fn array(items: &[String]) -> String {
+    match items {
+        [] => ", NULL, 0".into(),
+        _ => format!(", (const int64_t[]){{{}}}, {}", items.join(", "), items.len()),
+    }
+}
+
 /// Prints the scan with plain arithmetic, or as statements that check each operation.
 struct Writer<'a> {
     parameters: &'a BTreeMap<Name, usize>,
     checked: bool,
     /// Whether a marked loop gets a pragma.
     openmp: bool,
+    callbacks: Callbacks,
     /// The number of checked sums.
     sums: usize,
+    /// The number of values with several cases.
+    choices: usize,
     depth: usize,
     body: String,
 }
@@ -237,16 +286,22 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Set `take` if some clause of `any` holds.
+    fn take(&mut self, any: &[Vec<Condition>]) -> Result<()> {
+        self.line("int take = 0;");
+        for all in any {
+            self.open("if (!take) do ");
+            self.guard(all)?;
+            self.line("take = 1;");
+            self.close(" while (0);");
+        }
+        Ok(())
+    }
+
     fn choose(&mut self, any: &[Vec<Condition>], body: &[LoopNode]) -> Result<()> {
         if self.checked {
             self.open("");
-            self.line("int take = 0;");
-            for all in any {
-                self.open("if (!take) do ");
-                self.guard(all)?;
-                self.line("take = 1;");
-                self.close(" while (0);");
-            }
+            self.take(any)?;
             self.open("if (take) ");
         } else {
             let any = any.iter().map(|all| self.clause(all)).collect::<Result<Vec<_>>>()?;
@@ -265,15 +320,49 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn call(&mut self, name: Name, arity: usize) -> Result<()> {
-        let xs: Vec<_> = (0..arity).map(|i| format!("x{i}")).collect();
-        let xs = if arity == 0 {
-            "NULL".into()
-        } else {
-            format!("(const int64_t[]){{{}}}", xs.join(", "))
-        };
-        let test = if self.checked { "if (emit) " } else { "" };
-        self.line(&format!("{test}emit(ctx, {}, {xs}, {arity});", quoted(name)?));
+    /// The arguments with these index values. The first case that holds gives them.
+    fn values(&mut self, indices: &[Indices]) -> Result<String> {
+        if !self.callbacks.values {
+            return Ok(String::new());
+        }
+        let mut items = Vec::new();
+        for Indices { cases, .. } in indices {
+            if let [(_, values)] = cases.as_slice() {
+                for value in values {
+                    items.push(self.affine(value)?);
+                }
+                continue;
+            }
+            let arity = cases.first().map_or(0, |(_, values)| values.len());
+            if arity == 0 {
+                continue;
+            }
+            let choice = self.choices;
+            self.choices += 1;
+            self.line(&format!("int64_t v{choice}[{arity}] = {{0}};"));
+            self.open("");
+            self.line("int take = 0;");
+            for (tests, values) in cases {
+                self.open("if (!take) do ");
+                self.guard(tests)?;
+                for (i, value) in values.iter().enumerate() {
+                    let value = self.affine(value)?;
+                    self.line(&format!("v{choice}[{i}] = {value};"));
+                }
+                self.line("take = 1;");
+                self.close(" while (0);");
+            }
+            self.close("");
+            items.extend((0..arity).map(|i| format!("v{choice}[{i}]")));
+        }
+        Ok(array(&items))
+    }
+
+    /// Call `callback` with its first argument, coordinates and index values.
+    fn call(&mut self, callback: &str, first: &str, xs: &[String], more: &[Indices]) -> Result<()> {
+        let values = self.values(more)?;
+        let test = if self.checked { format!("if ({callback}) ") } else { String::new() };
+        self.line(&format!("{test}{callback}(ctx, {first}{}{values});", array(xs)));
         Ok(())
     }
 
@@ -302,30 +391,77 @@ impl Writer<'_> {
                         _ => self.merge(&x, ranges, body)?,
                     }
                 }
-                LoopNode::Call { name, arity } => self.call(*name, *arity)?,
+                LoopNode::Assume { any, body } => {
+                    if !body.is_empty() {
+                        return Err("an assumption holds in the whole program");
+                    }
+                    self.open("");
+                    self.take(any)?;
+                    self.line("if (!take) return 3;");
+                    self.close("");
+                }
+                LoopNode::Mark { name, body, .. } => {
+                    self.line(&format!("/* {} */", quoted(*name)?));
+                    self.nodes(body)?;
+                }
+                LoopNode::Call { name, arity, indices } => {
+                    let xs: Vec<_> = (0..*arity).map(|i| format!("x{i}")).collect();
+                    self.call("emit", &quoted(*name)?, &xs, indices)?;
+                }
+                LoopNode::Launch { kernel, arguments, indices } => {
+                    let xs: Vec<_> = arguments.iter().map(|&x| self.index(x)).collect();
+                    self.call("launch", &kernel.to_string(), &xs, indices)?;
+                }
             }
         }
         Ok(())
     }
 }
 
-/// The scan as a static function, and whether it can fail.
+/// What a static function does.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    /// Check the facts about the parameters.
+    Context,
+    /// Run the scan with plain arithmetic.
+    Plain,
+    /// Run the scan and check each operation.
+    Checked,
+}
+
+/// The nodes as a static function, and whether it can overflow.
 fn function(
+    role: Role,
     nodes: &[LoopNode],
     options: &Options<'_>,
     parameters: &BTreeMap<Name, usize>,
-    checked: bool,
+    callbacks: Callbacks,
 ) -> Result<(String, bool)> {
+    let checked = role != Role::Plain;
     let openmp = options.openmp && !checked;
-    let mut writer = Writer { parameters, checked, openmp, sums: 0, depth: 1, body: String::new() };
+    let (sums, choices, depth, body) = (0, 0, 1, String::new());
+    let mut writer = Writer { parameters, checked, openmp, callbacks, sums, choices, depth, body };
     writer.nodes(nodes)?;
     if checked {
         writer.line("return 0;");
     }
-    let (result, suffix) = if checked { ("int", "checked") } else { ("void", "plain") };
-    let slots: Vec<_> = parameters.values().map(|slot| format!(", int64_t p{slot}")).collect();
-    let slots = slots.concat();
-    let head = format!("static {result} {}_{suffix}(void *ctx, {EMIT}{slots}) {{\n", options.name);
+    let (result, suffix) = match role {
+        Role::Context => ("int", "context"),
+        Role::Plain => ("void", "plain"),
+        Role::Checked => ("int", "checked"),
+    };
+    let mut arguments: Vec<_> =
+        parameters.values().map(|slot| format!("int64_t p{slot}")).collect();
+    if role != Role::Context {
+        arguments.splice(0..0, ["void *ctx".into(), callbacks.declared()]);
+    }
+    let arguments = arguments.join(", ");
+    let mut head = format!("static {result} {}_{suffix}({arguments}) {{\n", options.name);
+    if role != Role::Context {
+        for name in callbacks.names().filter(|name| !writer.body.contains(&format!("{name}(ctx"))) {
+            writeln!(head, "    (void){name};").unwrap();
+        }
+    }
     Ok((head + &writer.body + "}\n\n", writer.sums > 0))
 }
 
@@ -335,8 +471,15 @@ fn function(
 ///          void (*emit)(void *, const char *, const int64_t *, size_t));
 /// ```
 /// `lookup` writes the value of a parameter and returns nonzero on success. The function returns
-/// 0 on success, 1 for a missing parameter and 2 for an overflow. An error comes before the
-/// first call of `emit`.
+/// 0 on success, 1 for a missing parameter, 2 for an overflow and 3 for parameters outside the
+/// context of the loops. An error comes before the first call of `emit`.
+///
+/// If the program has index values, `emit` gets those of the call as one more array and its
+/// length. If it has launches, one more function follows `emit`:
+/// ```c
+/// void (*launch)(void *, size_t kernel, const int64_t *, size_t)
+/// ```
+/// It gets the arguments of the kernel, and the index values as `emit` does.
 ///
 /// The scan uses plain arithmetic for the parameters that [`LoopNode::parameter_limit`] proves
 /// safe. For others it checks each operation and runs once without calls first.
@@ -345,13 +488,19 @@ pub fn emit(nodes: &[LoopNode], options: &Options<'_>) -> Result<String> {
     let name = options.name;
     let parameters: BTreeMap<Name, usize> =
         LoopNode::parameters(nodes).into_iter().zip(0..).collect();
-    let arguments: Vec<_> = parameters.values().map(|slot| format!(", p{slot}")).collect();
-    let arguments = arguments.concat();
-    let limit = LoopNode::parameter_limit(nodes);
+    let callbacks = Callbacks::of(nodes);
+    let slots: Vec<_> = parameters.values().map(|slot| format!("p{slot}")).collect();
+    let call = |suffix: &str, functions: Vec<&str>| {
+        let slots = slots.iter().map(String::as_str);
+        let arguments: Vec<_> = functions.into_iter().chain(slots).collect();
+        format!("{name}_{suffix}({})", arguments.join(", "))
+    };
+    let run_with = |suffix| call(suffix, std::iter::once("ctx").chain(callbacks.names()).collect());
 
     let mut functions = String::new();
     let mut run = format!(
-        "int {name}(void *ctx, int (*lookup)(void *, const char *, int64_t *),\n    {EMIT}) {{\n"
+        "int {name}(void *ctx, int (*lookup)(void *, const char *, int64_t *),\n    {}) {{\n",
+        callbacks.declared()
     );
     if parameters.is_empty() {
         run.push_str("    (void)lookup;\n");
@@ -365,24 +514,33 @@ pub fn emit(nodes: &[LoopNode], options: &Options<'_>) -> Result<String> {
         run.push_str("    (void)ctx;\n    (void)emit;\n    return 0;\n}\n");
         return Ok(format!("{INCLUDES}{run}"));
     }
+    let (context, nodes) = LoopNode::context(nodes);
+    let limit = LoopNode::parameter_limit(nodes);
+    let print = |role, nodes| function(role, nodes, options, &parameters, callbacks);
+    if !context.is_empty() {
+        functions.push_str(&print(Role::Context, &context)?.0);
+        writeln!(run, "    int outside = {};", call("context", vec![])).unwrap();
+        run.push_str("    if (outside) return outside;\n");
+    }
     if let Some(limit) = limit {
-        functions.push_str(&function(nodes, options, &parameters, false)?.0);
+        functions.push_str(&print(Role::Plain, nodes)?.0);
         let within = |p: &usize| format!("p{p} >= -INT64_C({limit}) && p{p} <= INT64_C({limit})");
         let tests: Vec<_> = parameters.values().map(within).collect();
         let head = match tests.as_slice() {
             [] => String::new(),
             _ => format!("if ({}) ", tests.join(" && ")),
         };
-        writeln!(run, "    {head}{{\n        {name}_plain(ctx, emit{arguments});").unwrap();
+        writeln!(run, "    {head}{{\n        {};", run_with("plain")).unwrap();
         run.push_str("        return 0;\n    }\n");
     }
     if limit.is_none() || !parameters.is_empty() {
-        let (checked, can_fail) = function(nodes, options, &parameters, true)?;
+        let (checked, can_fail) = print(Role::Checked, nodes)?;
         functions.push_str(&checked);
         if can_fail {
-            writeln!(run, "    if ({name}_checked(ctx, NULL{arguments})) return 2;").unwrap();
+            let quiet = std::iter::once("ctx").chain(callbacks.names().map(|_| "NULL"));
+            writeln!(run, "    if ({}) return 2;", call("checked", quiet.collect())).unwrap();
         }
-        writeln!(run, "    return {name}_checked(ctx, emit{arguments});").unwrap();
+        writeln!(run, "    return {};", run_with("checked")).unwrap();
     }
     run.push_str("}\n");
     functions.push_str(&run);

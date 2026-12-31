@@ -130,7 +130,7 @@ impl LoopNode {
 }
 
 /// The indices that `nodes` read and do not bind.
-pub(super) fn outer(nodes: &[LoopNode]) -> BTreeSet<LoopIndex> {
+pub(in crate::schedule::loops) fn outer(nodes: &[LoopNode]) -> BTreeSet<LoopIndex> {
     let mut read = BTreeSet::new();
     for node in nodes {
         let mut inner = outer(node.body());

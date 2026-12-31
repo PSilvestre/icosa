@@ -1,4 +1,7 @@
 //! Loops in the form that a shape requests.
+#[path = "../support/compile.rs"]
+mod compile;
+mod compiled;
 mod kernels;
 #[path = "../support/nodes.rs"]
 mod nodes;
