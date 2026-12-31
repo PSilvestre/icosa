@@ -31,7 +31,7 @@ fn params(n: i64) -> Values {
 
 /// The text of nodes.
 fn text(nodes: &[LoopNode]) -> String {
-    nodes.iter().map(|node| format!("{node}\n")).collect()
+    nodes.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
 }
 
 /// Check that the loops run the instances of the schedule in order, where `call` gives the text
@@ -55,7 +55,7 @@ fn check(
             if machine.calls != expected || machine.broken.is_some() {
                 let (map, broken) = (schedule.map()?, machine.broken.unwrap_or_default());
                 let (found, text) = (machine.calls, text(nodes));
-                let error = format!("N = {n}\n{map}\n{text}{broken}\n{found:?}\n{expected:?}");
+                let error = format!("N = {n}\n{map}\n{text}\n{broken}\n{found:?}\n{expected:?}");
                 return Err(error.into());
             }
         }

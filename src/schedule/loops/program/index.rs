@@ -4,7 +4,6 @@ use super::simplify::{Context, Slots, defined};
 use super::{Indices, atom};
 use crate::algebra::{Floor, Side, Space};
 use crate::name::Var;
-use crate::schedule::Schedule;
 use crate::solver::{Atom, Formula, Piece, known};
 use crate::{Affine, Error, Name, Relation, Result, Set, Test, invalid};
 use std::collections::BTreeMap;
@@ -12,10 +11,10 @@ use std::collections::BTreeMap;
 /// The values that one relation gives to a statement or to a mark.
 pub(super) struct Lookup {
     name: Name,
-    pub(super) target: Name,
+    target: Name,
     pub(super) arity: usize,
     /// Whether the target is a mark, whose coordinates are the levels around it.
-    pub(super) marks: bool,
+    marks: bool,
     pieces: Vec<Piece>,
 }
 
@@ -40,24 +39,24 @@ fn doubled(pairs: &Formula, arity: usize) -> Result<Formula> {
 }
 
 impl Lookup {
-    /// The lookups of `relation`, which has one value for each instance of its statements where
-    /// `facts` hold.
+    /// The lookups of `relation`, which has one value for each instance of its statements in
+    /// `domain` where `facts` hold and the parameters in `fixed` have these values.
     pub(super) fn new(
-        schedule: &Schedule,
+        domain: &Set,
         (name, relation): &(Name, Relation),
         fixed: &BTreeMap<Var, Affine>,
         facts: &Formula,
     ) -> Result<Vec<Self>> {
-        let domain = schedule.problem().domain();
         let mut lookups: Vec<Self> = Vec::new();
         for (source, target) in relation.keys() {
             let points = relation.points_in(&(source.clone(), target.clone())).cloned();
             let mut pairs = points.unwrap_or_default().replace(known(fixed));
             let instances = domain.points_in(source);
             if let Some(instances) = instances {
-                pairs = pairs.and(&instances.replace(known(fixed)))?.and(facts)?;
+                let instances = instances.replace(known(fixed));
+                pairs = pairs.and(&instances)?.and(facts)?;
                 let some = pairs.clone().project(Side::Output.vars(target.arity()))?;
-                let missing = instances.replace(known(fixed)).and(facts)?.minus(&some)?;
+                let missing = instances.and(facts)?.minus(&some)?;
                 if let Some(point) = sample(source, missing)? {
                     return Err(invalid(format!("index {name} has no value at {point}")));
                 }
@@ -83,6 +82,16 @@ impl Lookup {
             });
         }
         Ok(lookups)
+    }
+
+    /// Whether it gives values to `name`, a mark or a statement.
+    pub(super) fn is_for(&self, name: Name, marks: bool) -> bool {
+        self.marks == marks && self.target == name
+    }
+
+    /// The mark that gets the values.
+    pub(super) fn mark(&self) -> Option<Name> {
+        self.marks.then_some(self.target)
     }
 
     /// The values in `context`, where `inputs` are the coordinates of a mark. A statement has its

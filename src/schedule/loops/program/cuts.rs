@@ -1,5 +1,4 @@
 //! Where a scan is cut.
-use super::generate::Loop;
 use super::{LoopRange, atom, condition, whole};
 use crate::algebra::{Condition, Floor};
 use crate::name::Var;
@@ -101,30 +100,30 @@ fn add(bounds: &mut Vec<Floor>, bound: &Floor, lower: bool) {
     bounds.extend(best.map(|value| whole(Affine::constant(value))));
 }
 
-impl LoopRange {
-    /// The values before `cut`, in it and after it. Each side is a union.
-    pub(super) fn apart(&self, cut: &Cut) -> [Vec<Self>; 3] {
-        let before = cut.lower.iter().map(|b| {
-            let mut range = self.clone();
+impl Cut {
+    /// The values of `range` before this cut, in it and after it. Each side is a union.
+    pub(super) fn split(&self, range: &LoopRange) -> [Vec<LoopRange>; 3] {
+        let before = self.lower.iter().map(|b| {
+            let mut before = range.clone();
             let last = Floor { numerator: b.numerator.clone() - Affine::constant(1), ..b.clone() };
-            add(&mut range.upper, &last, false);
-            range
+            add(&mut before.upper, &last, false);
+            before
         });
-        let mut rest = self.clone();
-        cut.lower.iter().for_each(|b| add(&mut rest.lower, b, true));
+        let mut rest = range.clone();
+        self.lower.iter().for_each(|b| add(&mut rest.lower, b, true));
         let mut during = rest.clone();
-        cut.upper.iter().for_each(|b| add(&mut during.upper, b, false));
-        during.guard.extend(cut.guard.iter().cloned());
-        let past = cut.upper.iter().map(|b| {
-            let mut range = rest.clone();
+        self.upper.iter().for_each(|b| add(&mut during.upper, b, false));
+        during.guard.extend(self.guard.iter().cloned());
+        let past = self.upper.iter().map(|b| {
+            let mut past = rest.clone();
             let next = Floor { numerator: b.numerator.clone() + Affine::constant(1), ..b.clone() };
-            add(&mut range.lower, &next, true);
-            range
+            add(&mut past.lower, &next, true);
+            past
         });
-        let failed = cut.guard.iter().map(|test| {
-            let mut range = rest.clone();
-            range.guard.push(condition(atom(test).negate()));
-            range
+        let failed = self.guard.iter().map(|test| {
+            let mut past = rest.clone();
+            past.guard.push(condition(atom(test).negate()));
+            past
         });
         [before.collect(), vec![during], past.chain(failed).collect()]
     }
@@ -169,20 +168,18 @@ pub(super) fn constant(ranges: Cell, parts: usize) -> Vec<Cell> {
     cells(&ranges, &ends, &first.into_iter().chain(last).collect())
 }
 
-impl Loop {
-    /// Extend a dense range over `next` if both run the same nodes and `next` starts at its end.
-    pub(super) fn join(&mut self, next: &Self) -> bool {
-        let ([a], [b]) = (self.ranges.as_mut_slice(), next.ranges.as_slice()) else { return false };
-        let joins = a.step.is_one()
-            && b.step.is_one()
-            && a.guard == b.guard
-            && a.end().is_some()
-            && a.end() == b.start()
-            && symbolic(&a.lower).eq(symbolic(&b.lower))
-            && symbolic(&a.upper).eq(symbolic(&b.upper))
-            && self.body == next.body;
+impl LoopRange {
+    /// Extend a dense range over `next` if `next` starts at its end.
+    pub(super) fn extend(&mut self, next: &Self) -> bool {
+        let joins = self.step.is_one()
+            && next.step.is_one()
+            && self.guard == next.guard
+            && self.end().is_some()
+            && self.end() == next.start()
+            && symbolic(&self.lower).eq(symbolic(&next.lower))
+            && symbolic(&self.upper).eq(symbolic(&next.upper));
         if joins {
-            a.upper.clone_from(&b.upper);
+            self.upper.clone_from(&next.upper);
         }
         joins
     }

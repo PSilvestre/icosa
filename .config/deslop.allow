@@ -20,7 +20,7 @@ tangle icosa::algebra::cardinality::PiecewisePolynomial,icosa::algebra::cardinal
 # behind methods of Problem, so they join the circle.
 tangle icosa::schedule::diagnostics::Conflict,icosa::schedule::diagnostics::cycle::CycleAnalysis,icosa::schedule::diagnostics::cycle::CycleProof,icosa::schedule::diagnostics::rejection,icosa::schedule::loops::clock::Clock,icosa::schedule::loops::partial::Schedule,icosa::schedule::loops::partial::edit::Draft,icosa::schedule::loops::partial::edit::rewrite::Rewrite,icosa::schedule::pluto::route::solve,icosa::schedule::pluto::rows::checked,icosa::schedule::pluto::solve,icosa::schedule::pluto::state::Solver,icosa::schedule::pluto::synthesize,icosa::schedule::problem::Problem,icosa::schedule::search::Search,icosa::schedule::solve::Solver,icosa::schedule::solve::file::ProblemFile,icosa::schedule::solve::file::ScheduleFile,icosa::schedule::solve::file::same_problem,icosa::schedule::trace::Finite
 # A node answers for its parameters with two walks over the tree of nodes.
-tangle icosa::schedule::loops::program::LoopNode,icosa::schedule::loops::program::finish::forms,icosa::schedule::loops::program::width::Proof
+tangle icosa::schedule::loops::program::LoopNode,icosa::schedule::loops::program::width::Proof
 # The Python classes return each other, as in problem.solve(solver) and schedule.problem.
 tangle icosa::scheduling::Order,icosa::scheduling::Problem,icosa::scheduling::cycle::CycleAnalysis,icosa::scheduling::result::Schedule,icosa::scheduling::result::rewrite::Rewrite
 # The simplifications of a formula are methods of Formula, and their helpers take

@@ -89,7 +89,8 @@ impl<'a> Machine<'a> {
         for Indices { cases, .. } in indices {
             let (_, values) = cases.iter().find(|(tests, _)| self.holds(tests)).unwrap();
             let values: Vec<_> = values.iter().map(|form| self.form(form).to_string()).collect();
-            out += &format!(" {}", values.join(","));
+            out.push(' ');
+            out.push_str(&values.join(","));
         }
         out
     }

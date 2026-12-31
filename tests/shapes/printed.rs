@@ -9,7 +9,7 @@ fn a_block_loop_has_a_loop_for_the_rest() -> Result<()> {
     let shape = Shape::default().form(Loops::all(), Form::Unroll { by: 4, aligned: false });
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 t1 = floor(($N - 4) / 4)
 for t2 in [0, floor(($N - 4) / 4)]:
@@ -33,7 +33,7 @@ fn copies_of_even_values_count_in_steps() -> Result<()> {
     let shape = Shape::default().form(Loops::all(), Form::Unroll { by: 2, aligned: false });
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 t1 = floor(($N - 3) / 4)
 for t2 in [0, floor(($N - 3) / 4)]:
@@ -55,7 +55,7 @@ fn aligned_copies_have_constant_slots() -> Result<()> {
         .index("ring", "{A[t]->[t mod 3]}".parse()?);
     let nodes = check(&schedule, &shape, -1..45, |p, _| format!("{p} {}", &p.coordinates[0] % 3))?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 t1 = floor(($N - 3) / 3)
 for t2 in [0, floor(($N - 3) / 3)]:
@@ -80,7 +80,7 @@ fn steps_of_two_and_three_unroll_by_six() -> Result<()> {
     )?;
     let shape = Shape::default().form(Loops::at(0), Form::Unroll { by: 6, aligned: true });
     let nodes = check(&schedule, &shape, -1..45, plain)?;
-    assert_eq!(text(&nodes).trim_end(), "\
+    assert_eq!(text(&nodes), "\
 t2 = floor(($N - 6) / 6)
 for t3 in [0, floor(($N - 6) / 6)]:
     x0 = 6 * t3
@@ -106,7 +106,7 @@ fn separate_starts_and_stops_statements() -> Result<()> {
     let shape = Shape::default().form(Loops::at(0), Form::Separate);
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for x0 in [0, min($N - 1, 3)]:
     emit A[x0]
@@ -127,7 +127,7 @@ fn separated_loops_unroll() -> Result<()> {
         .form(Loops::at(0), Form::Unroll { by: 2, aligned: false });
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 t2 = floor(($N - 2) / 2)
 for t3 in [0, min(floor(($N - 2) / 2), 1)]:
@@ -168,7 +168,7 @@ fn a_region_with_a_hole_gives_a_loop_for_the_hole() -> Result<()> {
     let shape = Shape::default().cut("{[i]:0<=i<4;[i]:8<=i<12}".parse()?);
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for x0 in [0, min($N - 1, 3)]:
     emit A[x0]
@@ -188,7 +188,7 @@ fn a_missing_iteration_stays_a_test_in_the_copies() -> Result<()> {
     let shape = Shape::default().form(Loops::all(), Form::Unroll { by: 4, aligned: true });
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 t1 = floor(($N - 4) / 4)
 for t2 in [0, floor(($N - 4) / 4)]:
@@ -214,7 +214,7 @@ fn two_symbolic_ends_bound_the_blocks() -> Result<()> {
     let shape = Shape::default().form(Loops::all(), Form::Unroll { by: 4, aligned: false });
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 t1 = floor(($N - 4) / 4)
 t2 = floor(($N - 6) / 2)
@@ -247,7 +247,7 @@ fn tiles_of_ten_unroll_by_four() -> Result<()> {
     };
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, floor(($N - 10) / 10)] if $N >= 1:
     for t2 in [0, 1]:
@@ -282,7 +282,7 @@ fn unroll_and_jam() -> Result<()> {
     };
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, floor(($N - 2) / 2)] if $N >= 1:
     for x1 in [0, $N - 1]:
@@ -305,7 +305,7 @@ fn a_missing_middle_tile_makes_five_cells() -> Result<()> {
     let shape = Shape::default().cut("{[t]:t=2}".parse()?);
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, min(floor(($N - 1) / 4), 1)] if $N >= 1:
     for x0 in [4 * t0, min(4 * t0 + 3, $N - 1)]:
@@ -327,7 +327,7 @@ fn a_region_of_instances_cuts_its_first_exact_level() -> Result<()> {
     let shape = Shape::default().cut("{A[i]:i<40}".parse()?);
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, min(floor(($N - 1) / 32), 1)] if $N >= 1:
     for x0 in [32 * t0, min(32 * t0 + 31, $N - 1, 39)]:
@@ -352,7 +352,7 @@ fn a_triangle_inside_a_whole_tile() -> Result<()> {
     };
     let nodes = check(&schedule, &shape, -1..20, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, floor(($N - 4) / 4)] if $N >= 4:
     for t1 in [0, floor(($N - 4) / 4)]:
@@ -381,7 +381,7 @@ fn marks_of_siblings_stay_apart() -> Result<()> {
     let shape = Shape::default().form(Loops::at(1), Form::Mark("pass".into()));
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 if $N >= 1:
     mark pass:
@@ -400,7 +400,7 @@ fn a_loop_with_one_iteration_has_a_mark() -> Result<()> {
     let shape = Shape::default().form(Loops::at(0), Form::Mark("pass".into()));
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 if $N >= 1:
     mark pass:
@@ -421,7 +421,7 @@ fn a_mark_moves_with_its_level() -> Result<()> {
     let shape = Shape::default();
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, floor(($N - 1) / 4)] if $N >= 1:
     for x0 in [4 * t0, min(4 * t0 + 3, $N - 1)]:
@@ -440,7 +440,7 @@ fn a_mark_of_a_group_stays_in_front() -> Result<()> {
     let shape = Shape::default();
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 if $N >= 1:
     mark nest:
@@ -466,7 +466,7 @@ fn a_vector_loop_has_a_mark_and_a_fixed_count() -> Result<()> {
     };
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, floor(($N - 8) / 8)] if $N >= 1:
     mark simd:
@@ -488,7 +488,7 @@ fn a_mark_has_a_size_with_two_cases() -> Result<()> {
         .index("size", "[N]->{copy[t]->[N-8t]:N-8t<8;copy[t]->[8]:N-8t>=8}".parse()?);
     let nodes = check(&schedule, &shape, -1..45, plain)?;
     assert_eq!(
-        text(&nodes).trim_end(),
+        text(&nodes),
         "\
 for t0 in [0, floor(($N - 1) / 8)] if $N >= 1:
     mark copy size=[-8 * t0 + $N] if 8 * t0 >= $N - 7 else [8]:

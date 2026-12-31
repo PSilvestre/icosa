@@ -174,20 +174,21 @@ impl LoopNode {
     /// The outermost [`Self::Assume`] of a program with nothing inside, and the nodes that it
     /// covers. So a printer can check the facts before any call.
     pub fn context(nodes: &[Self]) -> (Vec<Self>, &[Self]) {
-        fn split(nodes: &[LoopNode]) -> Option<(LoopNode, &[LoopNode])> {
-            match nodes {
-                [LoopNode::Assume { any, body }] => {
-                    Some((LoopNode::Assume { any: any.clone(), body: vec![] }, body))
-                }
-                [LoopNode::Let { index, value, body }] => {
-                    let (inner, rest) = split(body)?;
-                    let (index, value) = (*index, value.clone());
-                    Some((LoopNode::Let { index, value, body: vec![inner] }, rest))
-                }
-                _ => None,
+        Self::assumed(nodes).map_or((vec![], nodes), |(context, rest)| (vec![context], rest))
+    }
+
+    fn assumed(nodes: &[Self]) -> Option<(Self, &[Self])> {
+        match nodes {
+            [Self::Assume { any, body }] => {
+                Some((Self::Assume { any: any.clone(), body: vec![] }, body))
             }
+            [Self::Let { index, value, body }] => {
+                let (inner, rest) = Self::assumed(body)?;
+                let (index, value) = (*index, value.clone());
+                Some((Self::Let { index, value, body: vec![inner] }, rest))
+            }
+            _ => None,
         }
-        split(nodes).map_or((vec![], nodes), |(context, rest)| (vec![context], rest))
     }
 
     fn body_mut(&mut self) -> Option<&mut Vec<Self>> {
@@ -259,8 +260,9 @@ impl Schedule {
         let facts = facts.replace(known(&fixed));
         let parts = self.parts(&fixed)?;
         let context = Context::given(&facts);
-        let plan = Plan::new(self, shape, &fixed, &facts)?;
-        let mut nodes = generate::lower(parts, plan, &context)?;
+        let domain = self.problem().domain();
+        let plan = Plan::new(shape, domain, &fixed, &facts, |set| self.region(set))?;
+        let mut nodes = generate::lower(&parts, plan, &context)?;
         context.tighten(&mut nodes)?;
         let mut nodes = finish::substituted(nodes, &BTreeMap::new());
         share(&mut nodes);

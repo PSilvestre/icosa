@@ -128,7 +128,7 @@ impl Schedule {
                 return Ok((depth, merged(&values, &all)?));
             }
         }
-        let example = inside.sample()?.map(|(point, _)| point.to_string()).unwrap_or_default();
+        let example = inside.sample()?.map_or_default(|(point, _)| point.to_string());
         Err(invalid(format!("no loop separates the region of {example} from the other instances")))
     }
 

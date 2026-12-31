@@ -121,7 +121,8 @@ impl LoopNode {
             | LoopNode::Call { indices, .. }
             | LoopNode::Launch { indices, .. } => {
                 for (tests, values) in indices.iter().flat_map(|i| &i.cases) {
-                    tests.iter().for_each(|test| visit(&test.form));
+                    let tests = tests.iter().map(|test| &test.form);
+                    tests.for_each(&mut *visit);
                     values.iter().for_each(&mut *visit);
                 }
             }

@@ -13,11 +13,11 @@ fn a_kernel_reads_the_indices_around_it_as_parameters() -> Result<()> {
     let square = mapped("domain=[N]->{A[i,j]:0<=i,j<N}", "{A[i,j]->[i,j]}")?;
     let nodes = check(&square, &kernel_shape(1), -1..9, plain)?;
     let (host, kernels) = outline(nodes, "mark");
-    assert_eq!(text(&host).trim_end(), "for x0 in [0, $N - 1] if $N >= 1:\n    launch 0(x0)");
+    assert_eq!(text(&host), "for x0 in [0, $N - 1] if $N >= 1:\n    launch 0(x0)");
     let [Kernel { parameters, body }] = kernels.as_slice() else { panic!("{kernels:?}") };
     let [(LoopIndex::Coordinate(0), _)] = parameters[..] else { panic!("{parameters:?}") };
     let expected = "x0 = $x0\nfor x1 in [0, $N - 1]:\n    emit A[x0, x1]";
-    assert_eq!(text(body).trim_end(), expected);
+    assert_eq!(text(body), expected);
     Ok(())
 }
 
@@ -80,7 +80,7 @@ for t2 in [0, floor(($N - 4) / 4)]:
     emit A[x0]
     x0 = 4 * t2 + 3
     emit A[x0]";
-    assert_eq!(text(&nodes).trim_end(), expected);
+    assert_eq!(text(&nodes), expected);
     let values = params(8);
     let mut machine = Machine::new(&values, &[]);
     machine.run(&nodes);
@@ -93,7 +93,7 @@ fn a_fixed_parameter_becomes_its_value() -> Result<()> {
     let line = mapped("domain=[N]->{A[i]:0<=i<N}", "{A[i]->[i]}")?;
     let shape = Shape::default().need(Loops::all(), Need::Fixed);
     let nodes = line.lower(&Set::from(&params(6)), &shape)?;
-    assert_eq!(text(&nodes).trim_end(), "for x0 in [0, 5]:\n    emit A[x0]");
+    assert_eq!(text(&nodes), "for x0 in [0, 5]:\n    emit A[x0]");
     let equal = line.lower(&"[N]->{:N=6}".parse()?, &shape)?;
     assert_eq!(nodes, equal);
     Ok(())

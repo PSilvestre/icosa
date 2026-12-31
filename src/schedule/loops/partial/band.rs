@@ -169,12 +169,15 @@ impl Entry {
     }
 }
 
+/// The marks around a statement, each with the level where it starts.
+type Marks = Vec<(usize, Name)>;
+
 impl Schedule {
     /// Entries of [`Self::serial`] that have instances, with levels of one width that read no
     /// temporaries. No instance is in two of them. The levels can read quotients: input
     /// coordinates after those of the statement, which the active points define. Each comes with
     /// the marks around it and the level where each one starts.
-    pub(in crate::schedule) fn pieces(&self) -> Result<Vec<(Entry, Vec<(usize, Name)>)>> {
+    pub(in crate::schedule) fn pieces(&self) -> Result<Vec<(Entry, Marks)>> {
         let mut pieces = Vec::new();
         for (entry, original) in self.serial().times.entries.into_iter().zip(self.times.entries()) {
             let path = original.path();

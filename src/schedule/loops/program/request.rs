@@ -5,7 +5,6 @@ use super::parts::Part;
 use super::simplify::Context;
 use crate::algebra::Side;
 use crate::name::Var;
-use crate::schedule::Schedule;
 use crate::schedule::loops::shape::{Form, Loops, Need, Place, Shape};
 use crate::solver::{Formula, known};
 use crate::{Affine, Name, Result, Set, invalid};
@@ -110,30 +109,57 @@ pub(super) struct Site<'a> {
     pub(super) prefix: &'a Prefix,
 }
 
-/// A request, and whether it selected a loop.
-pub(super) struct Request<T> {
+/// The loops of one request, and whether it met one.
+struct Selection {
     loops: Loops,
     region: Option<usize>,
-    pub(super) what: T,
     met: bool,
     /// Values outside the region at a place that fits.
     outside: Option<String>,
 }
 
-impl<T: Copy> Request<T> {
-    fn fits(&self, parts: &[Part], level: usize) -> bool {
-        match self.loops.place {
-            Place::All => true,
-            Place::Level(at) => at == level,
-            Place::Mark(name, offset) => {
-                let marked = |&(at, mark): &(usize, _)| mark == name && at + offset == level;
-                parts.iter().all(|part| part.marks.iter().any(marked))
-            }
+/// Whether `loops` can be at `level` of `part`.
+fn fits(loops: &Loops, part: &Part, level: usize) -> bool {
+    match loops.place {
+        Place::All => true,
+        Place::Level(at) => at == level,
+        Place::Mark(name, offset) => {
+            part.marks.iter().any(|&(at, mark)| mark == name && at + offset == level)
         }
+    }
+}
+
+impl Selection {
+    fn new(loops: &Loops, region: &mut impl FnMut(&Set) -> Result<usize>) -> Result<Self> {
+        let index = loops.region.as_ref().map(region).transpose()?;
+        Ok(Self { loops: loops.clone(), region: index, met: false, outside: None })
+    }
+
+    fn fits(&self, parts: &[Part], level: usize) -> bool {
+        parts.iter().all(|part| fits(&self.loops, part, level))
+    }
+
+    /// Check that some level can have the loops, and that `form` can change one of them.
+    fn check(&self, form: Option<Form>, parts: &[Part]) -> Result<()> {
+        let Self { loops, .. } = self;
+        let width = parts.iter().map(|part| part.levels.len()).max().unwrap_or_default();
+        let fits = |&level: &usize| parts.iter().any(|part| fits(loops, part, level));
+        let mut levels = (0..width).filter(fits).peekable();
+        if levels.peek().is_none() && !parts.is_empty() {
+            return Err(invalid(format!("the schedule has no level for {loops}")));
+        }
+        if let Some(Form::Unroll { by: 0, .. }) = form {
+            return Err(invalid("a block needs at least one iteration"));
+        }
+        let copies = form.is_some_and(|form| form.kind() == Kind::Copies);
+        if copies && !parts.is_empty() && levels.all(|level| is_constant(parts, level)) {
+            return Err(invalid(format!("nothing to copy: {loops} have one value per statement")));
+        }
+        Ok(())
     }
 
     /// Whether the request is for the loops of `site`.
-    pub(super) fn selects(&mut self, site: &Site) -> Result<bool> {
+    fn selects(&mut self, site: &Site) -> Result<bool> {
         if !self.fits(site.parts, site.level) {
             return Ok(false);
         }
@@ -148,12 +174,13 @@ impl<T: Copy> Request<T> {
         Ok(true)
     }
 
-    fn finish(&self, plan: &[Region], parts: &[Part], context: &Context) -> Result<()> {
+    /// [`Error::Invalid`] if the request met no loop, unless its region has no instance.
+    fn finish(&self, regions: &[Region], parts: &[Part], context: &Context) -> Result<()> {
         let Self { loops, .. } = self;
         if self.met || parts.is_empty() {
             return Ok(());
         }
-        if let Some(region) = self.region.map(|k| &plan[k])
+        if let Some(region) = self.region.map(|k| &regions[k])
             && region.meets(parts, &Formula::all([]), context, true)?.is_none()
         {
             return Ok(());
@@ -169,10 +196,10 @@ impl<T: Copy> Request<T> {
 
 /// The requests of a [`Shape`] and its regions.
 pub(super) struct Plan {
-    pub(super) regions: Vec<Region>,
-    pub(super) forms: Vec<Request<Form>>,
-    pub(super) needs: Vec<Request<Need>>,
-    pub(super) lookups: Vec<Lookup>,
+    regions: Vec<Region>,
+    forms: Vec<(Selection, Form)>,
+    needs: Vec<(Selection, Need)>,
+    lookups: Vec<Lookup>,
 }
 
 /// Whether a level is the same for all instances of each statement.
@@ -181,68 +208,51 @@ fn is_constant(parts: &[Part], level: usize) -> bool {
 }
 
 impl Plan {
+    /// The requests of `shape` for the statements in `domain`, where the parameters in `fixed`
+    /// have these values and `facts` hold. `region` gives the depth and the points of a
+    /// [`Region`].
     pub(super) fn new(
-        schedule: &Schedule,
         shape: &Shape,
+        domain: &Set,
         fixed: &BTreeMap<Var, Affine>,
         facts: &Formula,
+        mut region: impl FnMut(&Set) -> Result<(usize, Formula)>,
     ) -> Result<Self> {
         let mut regions = Vec::new();
-        let mut region = |set: &Set, cuts: bool| -> Result<usize> {
-            let (depth, points) = schedule.region(set)?;
-            regions.push(Region::new(depth, points.replace(known(fixed)), cuts)?);
+        for set in &shape.cuts {
+            let (depth, points) = region(set)?;
+            regions.push(Region::new(depth, points.replace(known(fixed)), true)?);
+        }
+        let mut selected = |set: &Set| -> Result<usize> {
+            let (depth, points) = region(set)?;
+            regions.push(Region::new(depth, points.replace(known(fixed)), false)?);
             Ok(regions.len() - 1)
         };
-        for set in &shape.cuts {
-            region(set, true)?;
-        }
         let mut forms = Vec::with_capacity(shape.forms.len());
-        for (loops, what) in &shape.forms {
-            forms.push(Request::new(loops, *what, &mut region)?);
+        for (loops, form) in &shape.forms {
+            forms.push((Selection::new(loops, &mut selected)?, *form));
         }
         let mut needs = Vec::with_capacity(shape.needs.len());
-        for (loops, what) in &shape.needs {
-            needs.push(Request::new(loops, *what, &mut region)?);
+        for (loops, need) in &shape.needs {
+            needs.push((Selection::new(loops, &mut selected)?, *need));
         }
         let mut lookups = Vec::new();
         for index in &shape.indices {
-            lookups.extend(Lookup::new(schedule, index, fixed, facts)?);
+            lookups.extend(Lookup::new(domain, index, fixed, facts)?);
         }
         Ok(Self { regions, forms, needs, lookups })
     }
 
-    /// Check the levels of the requests before any loop exists.
+    /// Check the requests before any loop exists.
     pub(super) fn check(&self, parts: &[Part]) -> Result<()> {
-        let width = parts.iter().map(|part| part.levels.len()).max().unwrap_or_default();
-        let levels = |loops: &Loops| -> Vec<usize> {
-            let fits = |&level: &usize| match loops.place {
-                Place::All => true,
-                Place::Level(at) => at == level,
-                Place::Mark(name, offset) => {
-                    let marked = |&(at, mark): &(usize, _)| mark == name && at + offset == level;
-                    parts.iter().any(|part| part.marks.iter().any(marked))
-                }
-            };
-            (0..width).filter(fits).collect()
-        };
-        let forms = self.forms.iter().map(|request| (&request.loops, Some(request.what)));
-        for (loops, form) in forms.chain(self.needs.iter().map(|request| (&request.loops, None))) {
-            let levels = levels(loops);
-            if levels.is_empty() && !parts.is_empty() {
-                return Err(invalid(format!("the schedule has no level for {loops}")));
-            }
-            let copies = matches!(form, Some(Form::Unroll { .. } | Form::Flat));
-            if copies && !levels.is_empty() && levels.iter().all(|&k| is_constant(parts, k)) {
-                return Err(invalid(format!(
-                    "nothing to copy: {loops} have one value for each statement"
-                )));
-            }
-            if let Some(Form::Unroll { by: 0, .. }) = form {
-                return Err(invalid("a block needs at least one iteration"));
-            }
+        for (selection, form) in &self.forms {
+            selection.check(Some(*form), parts)?;
         }
-        let requested = self.forms.iter().filter_map(|request| match request.what {
-            Form::Mark(name) => Some(name),
+        for (selection, _) in &self.needs {
+            selection.check(None, parts)?;
+        }
+        let requested = self.forms.iter().filter_map(|(_, form)| match form {
+            Form::Mark(name) => Some(*name),
             _ => None,
         });
         let scheduled = parts.iter().flat_map(|part| part.marks.iter().map(|mark| mark.1));
@@ -250,76 +260,96 @@ impl Plan {
         if let Some(part) = parts.iter().find(|part| marks.contains(&part.name)) {
             return Err(invalid(format!("mark {} has the name of a statement", part.name)));
         }
-        let unknown = |lookup: &&Lookup| lookup.marks && !marks.contains(&lookup.target);
-        if let Some(Lookup { target, .. }) = self.lookups.iter().find(unknown) {
+        let mut targets = self.lookups.iter().filter_map(Lookup::mark);
+        if let Some(target) = targets.find(|target| !marks.contains(target)) {
             return Err(invalid(format!("no statement or mark has the name {target}")));
         }
         Ok(())
     }
 
+    /// The regions around all loops.
+    pub(super) fn prefix(&self) -> Prefix {
+        Prefix { regions: self.regions.clone(), values: BTreeMap::new() }
+    }
+
+    /// The lookups of a statement or a mark with the name `target`.
+    pub(super) fn lookups(
+        &self,
+        target: Name,
+        marks: bool,
+    ) -> impl Iterator<Item = &Lookup> + Clone {
+        self.lookups.iter().filter(move |lookup| lookup.is_for(target, marks))
+    }
+
     /// Whether a request below `level` reads its value.
     pub(super) fn reads(&self, level: usize) -> bool {
         self.regions.iter().any(|region| region.is_open(level))
-            || self.lookups.iter().any(|lookup| lookup.marks && lookup.arity > level)
+            || self.lookups.iter().any(|lookup| lookup.mark().is_some() && lookup.arity > level)
     }
 
-    /// Whether a request can select a loop of `parts` at one of `levels`.
+    /// Whether a form of the kinds or a need can select a loop of `parts` at one of `levels`.
     pub(super) fn asks(
         &self,
         parts: &[Part],
         mut levels: impl Iterator<Item = usize>,
-        kind: impl Fn(&Form) -> bool,
+        kinds: &[Kind],
     ) -> bool {
         levels.any(|level| {
-            self.forms.iter().any(|r| kind(&r.what) && r.fits(parts, level))
-                || self.needs.iter().any(|r| r.fits(parts, level))
+            let form = |(s, form): &(Selection, Form)| {
+                kinds.contains(&form.kind()) && s.fits(parts, level)
+            };
+            self.forms.iter().any(form) || self.needs.iter().any(|(s, _)| s.fits(parts, level))
         })
     }
 
     /// The last form of one kind for the loops of `site`.
-    pub(super) fn form(
-        &mut self,
-        site: &Site,
-        kind: impl Fn(&Form) -> bool,
-    ) -> Result<Option<Form>> {
+    pub(super) fn form(&mut self, site: &Site, kind: Kind) -> Result<Option<Form>> {
         let mut last = None;
-        for request in &mut self.forms {
-            if kind(&request.what) && request.selects(site)? {
-                last = Some(request.what);
+        for (selection, form) in &mut self.forms {
+            if form.kind() == kind && selection.selects(site)? {
+                last = Some(*form);
             }
         }
         Ok(last)
     }
 
-    /// [`Error::Invalid`] for a request that selected no loop, unless its region has no instance.
+    /// What must be true of the loops of `site`.
+    pub(super) fn needs(&mut self, site: &Site) -> Result<Vec<Need>> {
+        let mut needs = Vec::new();
+        for (selection, need) in &mut self.needs {
+            if selection.selects(site)? {
+                needs.push(*need);
+            }
+        }
+        Ok(needs)
+    }
+
+    /// [`Error::Invalid`] for a request that met no loop.
     pub(super) fn finish(&self, parts: &[Part], context: &Context) -> Result<()> {
-        let all = |request: &Request<Form>| request.finish(&self.regions, parts, context);
-        self.forms.iter().try_for_each(all)?;
-        self.needs.iter().try_for_each(|r| r.finish(&self.regions, parts, context))
+        let forms = self.forms.iter().map(|(selection, _)| selection);
+        let mut all = forms.chain(self.needs.iter().map(|(selection, _)| selection));
+        all.try_for_each(|selection| selection.finish(&self.regions, parts, context))
     }
 }
 
-impl<T> Request<T> {
-    fn new(
-        loops: &Loops,
-        what: T,
-        region: &mut impl FnMut(&Set, bool) -> Result<usize>,
-    ) -> Result<Self> {
-        let index = loops.region.as_ref().map(|set| region(set, false)).transpose()?;
-        Ok(Self { loops: loops.clone(), region: index, what, met: false, outside: None })
-    }
+/// Forms of one kind replace each other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Separation,
+    Copies,
+    Mark,
+}
+
+impl Kind {
+    pub(super) const ALL: [Self; 3] = [Self::Separation, Self::Copies, Self::Mark];
 }
 
 impl Form {
-    pub(super) fn separates(&self) -> bool {
-        matches!(self, Form::Whole | Form::Separate)
-    }
-
-    pub(super) fn copies(&self) -> bool {
-        matches!(self, Form::Unroll { .. } | Form::Flat)
-    }
-
-    pub(super) fn marks(&self) -> bool {
-        matches!(self, Form::Mark(_))
+    fn kind(self) -> Kind {
+        match self {
+            Self::Whole | Self::Separate => Kind::Separation,
+            Self::Unroll { .. } | Self::Flat => Kind::Copies,
+            Self::Mark(_) => Kind::Mark,
+        }
     }
 }

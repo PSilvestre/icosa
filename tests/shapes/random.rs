@@ -3,6 +3,7 @@ use super::{Result, check, mapped, params, tile};
 use icosa::schedule::{Form, Loops, Need, Shape};
 use icosa::{Edit, Error, Point, Relation, Schedule, Set};
 use std::collections::BTreeSet;
+use std::fmt::Write;
 
 /// Numbers from zero up to a bound.
 struct Dice(u64);
@@ -18,8 +19,13 @@ impl Dice {
         from[self.roll(from.len())].clone()
     }
 
-    fn within(&mut self, low: i64, high: i64) -> i64 {
-        low + self.roll((high - low + 1) as usize) as i64
+    fn within<T: TryFrom<i64> + Into<i64>>(&mut self, low: T, high: T) -> T
+    where
+        T::Error: std::fmt::Debug,
+    {
+        let (low, high) = (low.into(), high.into());
+        let past = self.roll(usize::try_from(high - low + 1).unwrap());
+        T::try_from(low + i64::try_from(past).unwrap()).unwrap()
     }
 }
 
@@ -29,16 +35,16 @@ fn statement(dice: &mut Dice, name: &str) -> (String, String) {
     let mut domain = format!("{low}<=i<N+{high}");
     if dice.roll(3) == 0 {
         let step = dice.within(2, 4);
-        domain += &format!(" and (i-{})%{step}=0", dice.pick(&["1".to_owned(), "N".to_owned()]));
+        write!(domain, " and (i-{})%{step}=0", dice.pick(&["1", "N"])).unwrap();
     }
     if dice.roll(6) == 0 {
-        domain += &format!(" and i!={}", dice.within(0, 4));
+        write!(domain, " and i!={}", dice.within(0, 4)).unwrap();
     }
     let shift = dice.within(-2, 3);
     let (point, inner) = if flat {
         ("[i]", dice.pick(&["0".to_owned(), shift.to_string(), "-i".into()]))
     } else {
-        domain += &dice.pick(&[" and 0<=j<5", " and 0<=j<=i", " and -1<=j<N-i", " and i<=j<i+3"]);
+        domain += dice.pick(&[" and 0<=j<5", " and 0<=j<=i", " and -1<=j<N-i", " and i<=j<i+3"]);
         ("[i,j]", dice.pick(&["j".to_owned(), "i+j".into(), "j-i".into(), "-j".into()]))
     };
     let outer = match dice.roll(5) {
@@ -55,7 +61,7 @@ fn statement(dice: &mut Dice, name: &str) -> (String, String) {
 }
 
 fn schedule(dice: &mut Dice) -> icosa::Result<Schedule> {
-    let names = &["A", "B", "C"][..1 + dice.roll(3)];
+    let names = &["A", "B", "C"][..=dice.roll(3)];
     let (domains, maps): (Vec<_>, Vec<_>) = names.iter().map(|name| statement(dice, name)).unzip();
     let plain = mapped(
         &format!("domain=[N]->{{{}}}", domains.join(";")),
@@ -67,8 +73,8 @@ fn schedule(dice: &mut Dice) -> icosa::Result<Schedule> {
         edits.push(Edit::Mark { path: vec![], level, name: "mark".into() });
     }
     match dice.roll(3) {
-        0 => edits.push(tile(&[2 + dice.roll(3) as u32, 2 + dice.roll(3) as u32])),
-        1 => edits.push(tile(&[2 + dice.roll(4) as u32])),
+        0 => edits.push(tile(&[dice.within(2, 4), dice.within(2, 4)])),
+        1 => edits.push(tile(&[dice.within(2, 5)])),
         _ => {}
     }
     plain.edit(&edits)
@@ -94,7 +100,7 @@ fn form(dice: &mut Dice) -> Form {
         1 | 2 => Form::Separate,
         3 => Form::Flat,
         4 => Form::Mark("mark".into()),
-        k => Form::Unroll { by: 2 + dice.roll(3) as u32, aligned: k == 5 },
+        k => Form::Unroll { by: dice.within(2, 4), aligned: k == 5 },
     }
 }
 
@@ -157,7 +163,8 @@ fn keeps(schedule: &Schedule, asks: &[(String, Ask)]) -> Option<Result<()>> {
 fn whole_tiles_lose_no_point() -> Result<()> {
     let mut dice = Dice(5);
     for _ in 0..60 {
-        let (a, b) = (dice.within(2, 4), dice.within(2, 4));
+        let sizes: [u32; 2] = [dice.within(2, 4), dice.within(2, 4)];
+        let [a, b] = sizes.map(i64::from);
         let (skew, step) = (dice.within(-1, 2), dice.within(1, 2));
         // No equality holds in these domains, so only the step limits the points of a tile.
         let (low, slope) = (dice.within(-3, 0), dice.within(-1, 1));
@@ -170,7 +177,7 @@ fn whole_tiles_lose_no_point() -> Result<()> {
             &format!("domain=[N]->{{S[i,j]:{domain}}}"),
             &format!("{{S[i,j]->[i,{skew}i+j]}}"),
         )?;
-        let schedule = schedule.edit(&[tile(&[a as u32, b as u32])])?;
+        let schedule = schedule.edit(&[tile(&sizes)])?;
         let whole = schedule.whole(2)?;
         for n in 0..12 {
             let whole: Vec<_> = whole.points(&params(n), 1 << 10)?;
