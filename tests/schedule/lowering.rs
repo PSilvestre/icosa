@@ -6,12 +6,17 @@ mod traces;
 use icosa::algebra::Index;
 use icosa::schedule::{Clock, Entry, Step};
 use icosa::{
-    Affine, Edit, Error, Name, Problem, Relation, Schedule, Values,
-    schedule::{Level, LoopNode, Notes, Split, Times},
+    Affine, Edit, Error, Name, Problem, Relation, Schedule, Set, Values,
+    schedule::{Form, Level, LoopNode, Loops, Notes, Shape, Times},
 };
 use traces::check_traces;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// One loop for each level.
+fn whole() -> Shape {
+    Shape::default().form(Loops::all(), Form::Whole)
+}
 
 fn clock<const N: usize>(slope: i64, order: [(&str, i64); N]) -> Clock {
     let order = order.map(|(name, offset)| (name.into(), offset)).into();
@@ -29,14 +34,14 @@ fn ordered_regions_stay_linear_in_the_number_of_statements() -> Result<()> {
         let order = names.iter().zip(0..).map(|(name, k)| (name.as_str().into(), k * shift));
         let schedule =
             problem.check_clock(Clock { coefficients: vec![1], order: order.collect() })?;
-        let count = |split| Ok::<_, Error>(schedule.lower(&Values::new(), split)?.len());
-        assert_eq!(count(Split::Ordered)?, regions, "{n} statements, shift {shift}");
-        assert_eq!(count(Split::Whole)?, 1);
+        let count = |shape: Shape| Ok::<_, Error>(schedule.lower(&Set::universe(), &shape)?.len());
+        assert_eq!(count(Shape::default())?, regions, "{n} statements, shift {shift}");
+        assert_eq!(count(whole())?, 1);
         check_traces(&schedule, &format!("lowering-regions-{n}-{shift}"), &[0])?;
     }
     let problem: Problem = "domain={A[i]:0<=i<64;B[i]:0<=i<64;C[i]:i=0}".parse()?;
     let schedule = problem.check_clock(clock(1, [("A", 0), ("B", 0), ("C", 0)]))?;
-    assert_eq!(schedule.lower(&Values::new(), Split::Ordered)?.len(), 2);
+    assert_eq!(schedule.lower(&Set::universe(), &Shape::default())?.len(), 2);
     check_traces(&schedule, "lowering-shared-start", &[0])
 }
 
@@ -45,11 +50,11 @@ fn ordered_regions_share_coordinates_and_keep_guarded_statements() -> Result<()>
     let problem: Problem =
         "domain=[N]->{A[i]:0<=i<32;B[i]:0<=i<32;C[i]:48<=i<80 and N>=0}".parse()?;
     let schedule = problem.check_clock(clock(1, [("B", 0), ("A", 0), ("C", 0)]))?;
-    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     let nodes: Vec<_> = nodes.iter().map(ToString::to_string).collect();
     let shared = "for x0 in [0, 31]:\n    emit B[x0]\n    emit A[x0]";
     assert_eq!(nodes, [shared, "for x0 in [48, 79] if $N >= 0:\n    emit C[x0]"]);
-    assert_eq!(schedule.lower(&Values::new(), Split::Whole)?.len(), 1);
+    assert_eq!(schedule.lower(&Set::universe(), &whole())?.len(), 1);
     check_traces(&schedule, "lowering-guarded", &[i128::MIN, -1, 0, 1, i128::MAX])
 }
 
@@ -57,7 +62,7 @@ fn ordered_regions_share_coordinates_and_keep_guarded_statements() -> Result<()>
 fn shifted_stride_proves_both_recovered_coordinates() -> Result<()> {
     let problem: Problem = "domain=[N]->{S[i,j]: -19<=i<=21 and (i-N)%4=1 and j=2*i-N}".parse()?;
     let schedule = problem.check_clock(clock(1, [("S", -2)]))?;
-    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     let [LoopNode::Scan { ranges, body, .. }] = nodes.as_slice() else { panic!("{nodes:?}") };
     assert_eq!(ranges[0].step, 4.into());
 
@@ -113,8 +118,8 @@ fn a_prefix_with_one_statement_is_one_region_of_any_length() -> Result<()> {
         let problem: Problem =
             format!("domain=[N]->{{A[i]:{start}<=i<N; B[i]:-1<=i<N}}").parse()?;
         let schedule = problem.check_clock(clock(1, [("A", 0), ("B", 0)]))?;
-        assert_eq!(schedule.lower(&Values::new(), Split::Ordered)?.len(), 2);
-        assert_eq!(schedule.lower(&Values::new(), Split::Whole)?.len(), 1);
+        assert_eq!(schedule.lower(&Set::universe(), &Shape::default())?.len(), 2);
+        assert_eq!(schedule.lower(&Set::universe(), &whole())?.len(), 1);
         check_traces(
             &schedule,
             &format!("lowering-{tag}"),

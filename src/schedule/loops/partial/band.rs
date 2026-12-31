@@ -172,17 +172,19 @@ impl Entry {
 impl Schedule {
     /// Entries of [`Self::serial`] that have instances, with levels of one width that read no
     /// temporaries. No instance is in two of them. The levels can read quotients: input
-    /// coordinates after those of the statement, which the active points define.
-    pub(in crate::schedule) fn pieces(&self) -> Result<Vec<Entry>> {
+    /// coordinates after those of the statement, which the active points define. Each comes with
+    /// the marks around it and the level where each one starts.
+    pub(in crate::schedule) fn pieces(&self) -> Result<Vec<(Entry, Vec<(usize, Name)>)>> {
         let mut pieces = Vec::new();
-        for entry in self.serial().times.entries {
-            if entry.covered.is_some() {
-                pieces.extend(entry.cases()?);
-            } else {
-                pieces.push(entry);
-            }
+        for (entry, original) in self.serial().times.entries.into_iter().zip(self.times.entries()) {
+            let path = original.path();
+            let around = self.notes.marks.iter().filter(|mark| path.starts_with(&mark.path));
+            let marks: Vec<_> =
+                around.map(|mark| (mark.depth, Name::from(mark.name.as_str()))).collect();
+            let entries = if entry.covered.is_some() { entry.cases()? } else { vec![entry] };
+            pieces.extend(entries.into_iter().map(|entry| (entry, marks.clone())));
         }
-        pieces.retain(|entry| !entry.active.clauses().is_empty());
+        pieces.retain(|(entry, _)| !entry.active.clauses().is_empty());
         Ok(pieces)
     }
 }

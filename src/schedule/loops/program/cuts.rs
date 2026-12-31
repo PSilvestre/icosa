@@ -1,13 +1,16 @@
 //! Where a scan is cut.
-use super::{Loop, LoopRange, whole};
-use crate::algebra::Floor;
-use crate::{Affine, Int};
+use super::generate::Loop;
+use super::{LoopRange, atom, condition, whole};
+use crate::algebra::{Condition, Floor};
+use crate::name::Var;
+use crate::solver::Formula;
+use crate::{Affine, Int, Result};
 use num_integer::Integer;
 use num_traits::One;
 use std::collections::BTreeSet;
 
 /// The ranges of a scan between two cuts. The number in front of a range names its part.
-type Cell = Vec<(usize, LoopRange)>;
+pub(super) type Cell = Vec<(usize, LoopRange)>;
 
 /// The first value of a range and the first one after it, where constants give them.
 type Ends = (Option<Int>, Option<Int>);
@@ -46,6 +49,87 @@ impl LoopRange {
     }
 }
 
+/// The values from the greatest lower to the least upper bound, if `guard` holds. A side without a
+/// bound is open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Cut {
+    pub(super) lower: Vec<Floor>,
+    pub(super) upper: Vec<Floor>,
+    pub(super) guard: Vec<Condition>,
+}
+
+impl From<&LoopRange> for Cut {
+    fn from(range: &LoopRange) -> Self {
+        let LoopRange { guard, lower, upper, .. } = range.clone();
+        Self { lower, upper, guard }
+    }
+}
+
+impl Cut {
+    /// Intervals that cover the values of `x` in each clause of `points`, for all values of
+    /// `inner`.
+    pub(super) fn covers(points: &Formula, x: Var, inner: &[Var]) -> Result<Vec<Self>> {
+        let floors = |bounds: Vec<(Affine, Int)>| {
+            bounds.into_iter().map(|(numerator, divisor)| Floor { numerator, divisor }).collect()
+        };
+        let spans = points.spans(x, inner)?.into_iter().map(|span| Self {
+            lower: floors(span.lower),
+            upper: floors(span.upper),
+            guard: span.rest.into_iter().map(condition).collect(),
+        });
+        Ok(spans.collect())
+    }
+}
+
+/// The value of a bound without variables.
+fn fixed(bound: &Floor, lower: bool) -> Option<Int> {
+    let n = bound.numerator.value()?;
+    Some(if lower { n.div_ceil(&bound.divisor) } else { n.div_floor(&bound.divisor) })
+}
+
+/// Add `bound` to the bounds of one side, which keeps at most one constant.
+fn add(bounds: &mut Vec<Floor>, bound: &Floor, lower: bool) {
+    let Some(value) = fixed(bound, lower) else {
+        if !bounds.contains(bound) {
+            bounds.push(bound.clone());
+        }
+        return;
+    };
+    let old = bounds.iter().filter_map(|b| fixed(b, lower));
+    let best = old.chain([value]).reduce(|a, b| if lower { a.max(b) } else { a.min(b) });
+    bounds.retain(|b| b.numerator.value().is_none());
+    bounds.extend(best.map(|value| whole(Affine::constant(value))));
+}
+
+impl LoopRange {
+    /// The values before `cut`, in it and after it. Each side is a union.
+    pub(super) fn apart(&self, cut: &Cut) -> [Vec<Self>; 3] {
+        let before = cut.lower.iter().map(|b| {
+            let mut range = self.clone();
+            let last = Floor { numerator: b.numerator.clone() - Affine::constant(1), ..b.clone() };
+            add(&mut range.upper, &last, false);
+            range
+        });
+        let mut rest = self.clone();
+        cut.lower.iter().for_each(|b| add(&mut rest.lower, b, true));
+        let mut during = rest.clone();
+        cut.upper.iter().for_each(|b| add(&mut during.upper, b, false));
+        during.guard.extend(cut.guard.iter().cloned());
+        let past = cut.upper.iter().map(|b| {
+            let mut range = rest.clone();
+            let next = Floor { numerator: b.numerator.clone() + Affine::constant(1), ..b.clone() };
+            add(&mut range.lower, &next, true);
+            range
+        });
+        let failed = cut.guard.iter().map(|test| {
+            let mut range = rest.clone();
+            range.guard.push(condition(atom(test).negate()));
+            range
+        });
+        [before.collect(), vec![during], past.chain(failed).collect()]
+    }
+}
+
 /// The cells between `cuts`, in increasing order and without those that no range meets.
 fn cells(ranges: &[(usize, LoopRange)], ends: &[Ends], cuts: &BTreeSet<&Int>) -> Vec<Cell> {
     let cuts = [None].into_iter().chain(cuts.iter().copied().map(Some)).chain([None]);
@@ -68,7 +152,7 @@ fn cells(ranges: &[(usize, LoopRange)], ends: &[Ends], cuts: &BTreeSet<&Int>) ->
 /// Cut a scan at every constant end of a range, so that the set of active parts is the same in a
 /// whole cell. If the cells repeat the parts too often, cut only around the values that lie in
 /// every range. Without such values the scan stays whole.
-pub(super) fn cut(ranges: Cell, parts: usize) -> Vec<Cell> {
+pub(super) fn constant(ranges: Cell, parts: usize) -> Vec<Cell> {
     let ends: Vec<Ends> = ranges.iter().map(|(_, range)| (range.start(), range.end())).collect();
     let every = cells(&ranges, &ends, &ends.iter().flat_map(|(a, b)| [a, b]).flatten().collect());
     let size: usize = every.iter().map(|cell| cell.chunk_by(|a, b| a.0 == b.0).count()).sum();

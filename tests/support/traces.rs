@@ -1,7 +1,7 @@
 //! Compare compiled loops with checked schedules.
 use super::compile::{compile, run};
-use icosa::schedule::{Step, rust};
-use icosa::{Schedule, Values, schedule::Split};
+use icosa::schedule::{Form, Loops, Shape, Step, rust};
+use icosa::{Schedule, Set, Values};
 use std::error::Error;
 use std::fmt::Write;
 
@@ -23,10 +23,10 @@ pub(crate) fn check_known(
             writeln!(expected, "{n} {}{:?}", point.space.name(), point.coordinates)?;
         }
     }
-    let splits = [Split::Ordered, Split::Whole];
+    let shapes = [Shape::default(), Shape::default().form(Loops::all(), Form::Whole)];
     let mut source = String::from("fn main() {\n");
-    for split in splits {
-        let code = rust(&schedule.lower(known, split)?)?;
+    for shape in &shapes {
+        let code = rust(&schedule.lower(&Set::from(known), shape)?)?;
         writeln!(source, "{{ {code} for n in {inputs:?} {{")?;
         source.push_str(
             r#"
@@ -41,8 +41,8 @@ pub(crate) fn check_known(
     source.push_str("}\n");
     let output = run(&compile(tag, &source)?, &[])?;
     let mut traces = output.split_terminator("---\n");
-    for split in splits {
-        assert_eq!(traces.next(), Some(expected.as_str()), "{tag} with {split:?}");
+    for shape in &shapes {
+        assert_eq!(traces.next(), Some(expected.as_str()), "{tag} with {shape:?}");
     }
     assert_eq!(traces.next(), None);
     Ok(())

@@ -1,7 +1,7 @@
 use icosa::schedule::{Clock, Step};
 use icosa::{
-    Edit, Problem, Schedule, Solver, Values,
-    schedule::{LoopNode, SharedOptions, Split},
+    Edit, Problem, Schedule, Set, Solver, Values,
+    schedule::{Form, LoopNode, Loops, Shape, SharedOptions},
 };
 use icosa_c::{Options, emit};
 use std::path::{Path, PathBuf};
@@ -35,12 +35,17 @@ int main(int argc, char **argv) {
 }
 "#;
 
+/// One loop for each level.
+fn whole() -> Shape {
+    Shape::default().form(Loops::all(), Form::Whole)
+}
+
 fn shared(problem: &Problem) -> icosa::Result<Schedule> {
     problem.solve(&Solver::Shared(SharedOptions::default()))
 }
 
-fn compile(schedule: &Schedule, split: Split, tag: &str) -> Result<PathBuf> {
-    build(&schedule.lower(&Values::new(), split)?, &Options::default(), tag, &[])
+fn compile(schedule: &Schedule, shape: &Shape, tag: &str) -> Result<PathBuf> {
+    build(&schedule.lower(&Set::universe(), shape)?, &Options::default(), tag, &[])
 }
 
 fn build(nodes: &[LoopNode], options: &Options<'_>, tag: &str, flags: &[&str]) -> Result<PathBuf> {
@@ -74,8 +79,8 @@ fn run(path: &Path, n: i64) -> Result<(Option<i32>, Vec<String>)> {
 }
 
 fn compare(schedule: &Schedule, tag: &str) -> Result<()> {
-    let ordered = compile(schedule, Split::Ordered, tag)?;
-    let whole = compile(schedule, Split::Whole, &format!("{tag}-whole"))?;
+    let ordered = compile(schedule, &Shape::default(), tag)?;
+    let whole = compile(schedule, &whole(), &format!("{tag}-whole"))?;
     for n in [-7, -1, 0, 1, 5, 8] {
         let params = Values::from([("N".into(), n.into())]);
         let plan = schedule.instantiate(&params, 4096)?;
@@ -125,7 +130,7 @@ fn scans_match_checked_plans() -> Result<()> {
 #[test]
 fn missing_inputs_and_overflow_stop_before_emission() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i]:i=2*N}".parse()?;
-    let path = compile(&shared(&p)?, Split::Ordered, "errors")?;
+    let path = compile(&shared(&p)?, &Shape::default(), "errors")?;
     for (arg, code) in [(None, 1), (Some(i64::MAX), 2), (Some(i64::MIN), 2)] {
         let run = Command::new(&path).args(arg.map(|n| n.to_string())).output()?;
         assert_eq!(run.status.code(), Some(code));
@@ -139,7 +144,7 @@ fn an_overflow_in_a_later_loop_stops_before_the_first_call() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i]:0<=i<=1 and N>=0; T[j]:j=3*N and N>=0}
         d={S[i]->T[j]}"
         .parse()?;
-    let path = compile(&shared(&p)?, Split::Ordered, "late-overflow")?;
+    let path = compile(&shared(&p)?, &Shape::default(), "late-overflow")?;
     assert_eq!(run(&path, 2)?, (Some(0), vec!["S[0]".into(), "S[1]".into(), "T[6]".into()]));
     assert_eq!(run(&path, i64::MAX / 3 + 1)?, (Some(2), vec![]));
     Ok(())
@@ -153,15 +158,15 @@ fn a_scan_reaches_the_ends_of_the_integer_range() -> Result<()> {
     let plan = schedule.instantiate(&Values::from([("N".into(), max.into())]), 16)?;
     let expected: Vec<_> =
         plan.plan().0.iter().flat_map(Step::points).map(ToString::to_string).collect();
-    for (split, tag) in [(Split::Ordered, "last"), (Split::Whole, "last-whole")] {
-        assert_eq!(run(&compile(&schedule, split, tag)?, max)?, (Some(0), expected.clone()));
+    for (shape, tag) in [(Shape::default(), "last"), (whole(), "last-whole")] {
+        assert_eq!(run(&compile(&schedule, &shape, tag)?, max)?, (Some(0), expected.clone()));
     }
 
     let p: Problem =
         format!("domain={{A[i]:{}<=i<={}; B[i]:{}<=i<={max}}}", -max, 1 - max, max - 1).parse()?;
     let order = vec![("A".into(), 0), ("B".into(), 0)];
     let schedule = p.check_clock(Clock { coefficients: vec![1], order })?;
-    let path = compile(&schedule, Split::Whole, "opposite")?;
+    let path = compile(&schedule, &whole(), "opposite")?;
     let expected = [("A", -max), ("A", 1 - max), ("B", max - 1), ("B", max)];
     let expected = expected.map(|(name, i)| format!("{name}[{i}]"));
     assert_eq!(run(&path, 0)?, (Some(0), expected.to_vec()));
@@ -173,7 +178,7 @@ fn only_a_proved_level_gets_a_pragma() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<64}\nnext={S[i,j]->S[i+1,j]}".parse()?;
     let order = "[N]->{S[i,j]->[i,j]:0<=i<N and 0<=j<64}".parse()?;
     let schedule = Schedule::from_map(p, &order)?;
-    let mut nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let mut nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     let options = Options { openmp: true, ..Options::default() };
     assert!(!emit(&nodes, &options)?.contains("#pragma"));
     schedule.mark_parallel(&mut nodes)?;
@@ -201,7 +206,7 @@ fn only_a_proved_level_gets_a_pragma() -> Result<()> {
 fn the_body_of_a_loop_alone_has_no_parameter_limit() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<=i}".parse()?;
     let schedule = Schedule::from_map(p, &"[N]->{S[i,j]->[i,j]:0<=j<=i<N}".parse()?)?;
-    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     assert!(LoopNode::parameter_limit(&nodes).is_some());
     let mut part = &nodes[..];
     while let [LoopNode::If { body, .. }] = part {
@@ -215,7 +220,7 @@ fn the_body_of_a_loop_alone_has_no_parameter_limit() -> Result<()> {
 #[test]
 fn a_caller_names_the_function() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i]:0<=i<N}".parse()?;
-    let nodes = shared(&p)?.lower(&Values::new(), Split::Ordered)?;
+    let nodes = shared(&p)?.lower(&Set::universe(), &Shape::default())?;
     let named = |name| Options { name, ..Options::default() };
     assert_eq!(run(&build(&nodes, &named("scan_2"), "named", &[])?, 1)?.1, ["S[0]"]);
     for wrong in [

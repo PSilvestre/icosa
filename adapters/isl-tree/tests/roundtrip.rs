@@ -1,6 +1,6 @@
 use icosa::schedule::{Bound, Clock, Mark};
 use icosa::{
-    Accesses, Edit, Error, Problem, Relation, Schedule, Values, algebra::Flow, schedule::Split,
+    Accesses, Edit, Error, Problem, Relation, Schedule, Set, algebra::Flow, schedule::Shape,
 };
 use icosa_isl_tree::{canonical, export, import, import_checked, import_staged};
 use std::io::Write;
@@ -45,7 +45,7 @@ fn check_notes(copy: &Schedule, ordered: bool) -> icosa::Result<()> {
 
 /// The loops of a schedule reach a statement.
 fn check_loops(schedule: &Schedule) -> icosa::Result<()> {
-    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     assert!(nodes.iter().any(|node| node.to_string().contains("emit ")));
     Ok(())
 }

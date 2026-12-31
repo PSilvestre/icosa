@@ -2,8 +2,8 @@
 //! `tools/bench/{scans,lowering,footprint}.py` measure these programs.
 use icosa::schedule::{Clock, rust};
 use icosa::{
-    Edit, Problem, Schedule, Solver, Values,
-    schedule::{SharedOptions, Split},
+    Edit, Problem, Schedule, Set, Solver,
+    schedule::{Form, Loops, Shape, SharedOptions},
 };
 use std::path::Path;
 use std::{env, fs};
@@ -20,7 +20,7 @@ fn shared(problem: &str) -> icosa::Result<Schedule> {
     problem.parse::<Problem>()?.solve(&Solver::Shared(SharedOptions::default()))
 }
 
-fn schedules() -> icosa::Result<[(&'static str, Schedule, Split); 8]> {
+fn schedules() -> icosa::Result<[(&'static str, Schedule, Shape); 8]> {
     let fibers: Problem =
         "domain=[N]->{S[i,j]:0<=i<N and i%4=0 and 0<=j<2048 and j%33=10; S[i,7]:0<=i<N}".parse()?;
     let skewed: Problem = "domain=[N]->{S[i,j]:-2<=i<N and -2<=j<N}
@@ -34,7 +34,7 @@ fn schedules() -> icosa::Result<[(&'static str, Schedule, Split); 8]> {
         (
             "sparse",
             shared("domain=[N]->{S[i]:-3000009<=i<=3000009 and (i-N)%1000003=0}")?,
-            Split::Ordered,
+            Shape::default(),
         ),
         (
             "residues",
@@ -42,12 +42,12 @@ fn schedules() -> icosa::Result<[(&'static str, Schedule, Split); 8]> {
                 "domain=[N]->{S[i,j]:-21<=i<N and -12<=j<=15 and (i-N)%4=1 and (i-N)%6=3 \
                  and (2*j-i)%5=0 and (j-N)%2=1}",
             )?,
-            Split::Ordered,
+            Shape::default(),
         ),
         (
             "mixed",
             shared("domain=[N]->{A[i]:-14<=i<N and i%3=0;A[i]:-11<=i<N and i%2=0;B[i]:0<=i<N}")?,
-            Split::Ordered,
+            Shape::default(),
         ),
         (
             "fused",
@@ -55,22 +55,22 @@ fn schedules() -> icosa::Result<[(&'static str, Schedule, Split); 8]> {
                 "domain=[N]->{A[i]:-3<=i<N and i%3!=1; A[i]:0<=i<N; B[i]:-1<=i<N}
                 data={A[i]->B[i]}",
             )?,
-            Split::Ordered,
+            Shape::default(),
         ),
         (
             "fibers",
             fibers.check_clock(Clock { coefficients: vec![1], order: [("S".into(), 0)].into() })?,
-            Split::Ordered,
+            Shape::default(),
         ),
         (
             "tiles",
             skewed
                 .solve(&Solver::default())?
                 .edit(&[Edit::Tile { path: vec![], sizes: vec![3, 2] }])?,
-            Split::Ordered,
+            Shape::default(),
         ),
-        ("whole", regions.clone(), Split::Whole),
-        ("ordered", regions, Split::Ordered),
+        ("whole", regions.clone(), Shape::default().form(Loops::all(), Form::Whole)),
+        ("ordered", regions, Shape::default()),
     ])
 }
 
@@ -78,8 +78,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = env::args().nth(1).ok_or("expected an output directory")?;
     let folder = Path::new(&folder);
     fs::create_dir_all(folder)?;
-    for (name, schedule, split) in schedules()? {
-        let code = rust(&schedule.lower(&Values::new(), split)?)?;
+    for (name, schedule, shape) in schedules()? {
+        let code = rust(&schedule.lower(&Set::universe(), &shape)?)?;
         fs::write(folder.join(name).with_extension("rs"), code + MAIN)?;
         fs::write(folder.join(name).with_extension("isl"), schedule.map()?.to_string())?;
     }

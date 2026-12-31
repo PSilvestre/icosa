@@ -1,9 +1,10 @@
 //! What the enclosing nodes already prove.
 use super::{LoopIndex, LoopNode, LoopRange, atom, condition};
 use crate::algebra::{Condition, Floor, Side};
-use crate::name::Var;
+use crate::name::{Assignment, Var};
 use crate::solver::{Atom, Clause, Formula, known};
-use crate::{Affine, Cap, Error, Result};
+use crate::{Affine, Cap, Error, Int, Result};
+use num_integer::Integer;
 use std::collections::BTreeMap;
 
 /// What holds inside the enclosing nodes: all tests of `facts`, which have a common point, and
@@ -41,7 +42,114 @@ struct Open {
     floors: Vec<Floor>,
 }
 
+/// What a test means here.
+enum Verdict {
+    Never,
+    Always,
+    Open(Slots, Vec<Vec<Condition>>),
+}
+
+/// The values of `point` as text.
+fn example(point: &Assignment) -> String {
+    let named = |x: Var| match x {
+        Var::Input(k) => Some(format!("x{k}")),
+        Var::Temporary(k) => Some(format!("t{k}")),
+        Var::Parameter(name) => Some(name.to_string()),
+        Var::Output(_) | Var::Local(_) => None,
+    };
+    let values = point.iter().filter_map(|(&x, value)| Some(format!("{} = {value}", named(x)?)));
+    values.collect::<Vec<_>>().join(", ")
+}
+
 impl Context {
+    /// The context where the parameters satisfy `facts`, which has a point.
+    pub(super) fn given(facts: &Formula) -> Self {
+        let mut context = Self::default();
+        match facts.clauses() {
+            [_] => context.facts = facts.clone(),
+            _ => context.cases = facts.clone(),
+        }
+        context
+    }
+
+    /// The context where `tests` hold too.
+    pub(super) fn given_also(&self, tests: &Formula) -> Result<Self> {
+        let mut context = self.clone();
+        let tests = self.reduced(tests);
+        match tests.clauses() {
+            [_] => context.facts = self.facts.and(&tests)?,
+            _ => context.cases = tests,
+        }
+        Ok(context)
+    }
+
+    /// The context where `x` is `floor`. An older value of `x` goes.
+    pub(super) fn bound(&self, x: Var, floor: &Floor) -> Result<Self> {
+        let mut context = self.clone();
+        if context.values.remove(&x).is_none() && self.facts.names().contains(&x) {
+            context.facts = context.facts.project([x])?;
+        }
+        if let Some(value) = floor.exact() {
+            return context.within(x, &[], Some(&value));
+        }
+        let bounds = context.reduced(&Formula::all(floor.bounds(x)));
+        context.facts = context.facts.and(&bounds)?;
+        Ok(context)
+    }
+
+    /// What the context says about the variables of `tests`, together with them.
+    fn joint(&self, tests: &Formula) -> Result<Formula> {
+        let tests = self.reduced(tests);
+        let cases = self.cases.clauses().iter().flatten();
+        let several = self.cases.clauses().len() > 1;
+        let read = tests.clauses().iter().flatten().chain(cases.filter(|_| several));
+        let facts = self.facts.near(read).and(&tests)?;
+        if several { facts.and(&self.cases) } else { Ok(facts) }
+    }
+
+    /// Whether `tests` can hold here.
+    pub(super) fn allows(&self, tests: &Formula) -> Result<bool> {
+        self.joint(tests)?.feasible()
+    }
+
+    /// Values where `tests` hold.
+    pub(super) fn example(&self, tests: &Formula) -> Result<Option<String>> {
+        Ok(self.joint(tests)?.sample()?.map(|point| example(&point)))
+    }
+
+    /// Values where `tests` do not hold.
+    pub(super) fn counterexample(&self, tests: &Formula) -> Result<Option<String>> {
+        self.example(&Formula::all([]).minus(&self.reduced(tests))?)
+    }
+
+    /// The greatest value of `form` where `tests` hold, if a constant bounds it.
+    pub(super) fn greatest(&self, tests: &Formula, form: &Affine) -> Result<Option<Int>> {
+        let form = form.replace(&known(&self.values));
+        let bounds = self.joint(tests)?.image_bounds(&form)?;
+        Ok(bounds.map_or(Some(Int::ZERO), |bounds| bounds.max))
+    }
+
+    /// The iterations of `range` in some run of the loop.
+    pub(super) fn iterations(&self, x: Var, range: &LoopRange) -> Result<Option<Int>> {
+        let mut all = self.facts.clone();
+        if self.cases.clauses().len() > 1 {
+            all = all.and(&self.cases)?;
+        }
+        let point = all.sample()?.unwrap_or_default();
+        let tests = self.reduced(&range.tests(&Affine::variable(x)));
+        let at = |y: Var| {
+            if y == x || y.is_local() {
+                Affine::variable(y)
+            } else {
+                Affine::constant(point.get(&y).cloned().unwrap_or_default())
+            }
+        };
+        let bounds = tests.replace(at).image_bounds(&Affine::variable(x))?;
+        let Some(bounds) = bounds else { return Ok(Some(Int::ZERO)) };
+        let ends = bounds.max.zip(bounds.min);
+        Ok(ends.map(|(last, first)| (last - first).div_floor(&range.step) + 1))
+    }
+
     /// The context where `x` has a value of `ranges`, or the value `equal`. No range gives no test.
     pub(super) fn within(
         &self,
@@ -173,20 +281,40 @@ impl Context {
         any: impl IntoIterator<Item = (Vec<Floor>, Formula)>,
         node: LoopNode,
     ) -> Result<Vec<LoopNode>> {
+        Ok(match self.verdict(any)? {
+            Verdict::Never => vec![],
+            Verdict::Always => vec![node],
+            Verdict::Open(slots, any) => vec![slots.bind(LoopNode::If { any, body: vec![node] })],
+        })
+    }
+
+    /// `nodes`, which are only right where the parameters satisfy `facts`.
+    pub(super) fn assuming(&self, facts: &Formula, nodes: Vec<LoopNode>) -> Result<Vec<LoopNode>> {
+        let pieces = facts.explicit_pieces(&[], 0)?.into_iter();
+        let any = pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
+        Ok(match self.verdict(any)? {
+            Verdict::Open(slots, any) if !nodes.is_empty() => {
+                vec![slots.bind(LoopNode::Assume { any, body: nodes })]
+            }
+            _ => nodes,
+        })
+    }
+
+    fn verdict(&self, any: impl IntoIterator<Item = (Vec<Floor>, Formula)>) -> Result<Verdict> {
         let mut open = Vec::new();
         for (floors, tests) in any {
             let defined = self.reduced(&defined(&floors));
             match self.open(&defined, &tests)? {
                 None => {}
-                Some(row) if row.is_empty() => return Ok(vec![node]),
+                Some(row) if row.is_empty() => return Ok(Verdict::Always),
                 Some(row) => open.push(Open { defined, row, floors }),
             }
         }
         if open.is_empty() {
-            return Ok(vec![]);
+            return Ok(Verdict::Never);
         }
         if self.settles(&open)? {
-            return Ok(vec![node]);
+            return Ok(Verdict::Always);
         }
         let mut slots = Slots::default();
         let mut any = Vec::new();
@@ -196,7 +324,7 @@ impl Context {
                 any.push(row);
             }
         }
-        Ok(vec![slots.bind(LoopNode::If { any, body: vec![node] })])
+        Ok(Verdict::Open(slots, any))
     }
 
     /// Whether each case proves one of several conjunctions. Different cases can prove different

@@ -1,7 +1,7 @@
 use icosa::schedule::Bound;
 use icosa::{
-    Accesses, Edit, Problem, Relation, Result, Schedule, Values,
-    schedule::{Rewrite, Split},
+    Accesses, Edit, Problem, Relation, Result, Schedule, Set,
+    schedule::{Rewrite, Shape},
 };
 
 fn schedule(problem: &str, map: &str) -> Result<Schedule> {
@@ -110,7 +110,7 @@ fn every_replica_obeys_the_original_edges() -> Result<()> {
     let marked = expanded
         .edit(&[partition("{B[]}")?, Edit::Mark { path: vec![0], name: "after".into() }])?;
     assert!(marked.schedule().guarantees(&"{X[i]->B[]:0<=i<2}".parse()?)?);
-    marked.schedule().lower(&Values::new(), Split::Ordered)?;
+    marked.schedule().lower(&Set::universe(), &Shape::default())?;
     let extra =
         schedule("domain={X[i]:0<=i<2;B[];S[]}\ninit={B[]->S[]}", "{X[i]->[i];B[]->[2];S[]->[3]}")?;
     let effects = access.analyze(extra.problem().domain(), extra.times())?;

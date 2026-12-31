@@ -1,6 +1,11 @@
 //! How the levels of a schedule become loops.
+mod copies;
+mod cuts;
 mod finish;
-mod regions;
+mod generate;
+mod parts;
+mod proof;
+mod request;
 mod simplify;
 mod text;
 mod width;
@@ -8,23 +13,14 @@ mod width;
 pub use crate::algebra::Index as LoopIndex;
 use crate::algebra::{Condition, Floor, Side};
 use crate::name::Var;
-use crate::schedule::{Level, Schedule};
-use crate::solver::{Atom, Formula, Test};
-use crate::{Affine, Error, Int, Name, Result, Values};
-use num_integer::Integer;
+use crate::schedule::{Schedule, Shape};
+use crate::solver::{Atom, Formula, Test, known};
+use crate::{Affine, Error, Int, Name, Result, Set, invalid};
 use num_traits::One;
+use request::Plan;
 use simplify::Context;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 pub(super) use text::grouped;
-
-/// Whether the outermost varying scan may become several loops.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Split {
-    /// Cut the scan where the set of active statements changes, and share equal work.
-    Ordered,
-    /// Keep one loop per level, for a caller that can stop the loop at run time.
-    Whole,
-}
 
 /// The values `x` with `max(ceil(lower)) <= x <= min(floor(upper))` and `x = phase (mod step)`,
 /// if every condition of `guard` holds. No bound list is empty and the step is positive.
@@ -43,11 +39,11 @@ pub struct LoopRange {
 ///
 /// It prints as pseudocode:
 /// ```
-/// use icosa::{Problem, Solver, Values, schedule::Split};
+/// use icosa::{Problem, Set, Solver, schedule::Shape};
 /// let problem: Problem = "domain = [N] -> { A[i] : 0 <= i < N }
 ///     next = { A[i] -> A[i+1] }".parse()?;
 /// let schedule = problem.solve(&Solver::default())?;
-/// let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+/// let nodes = schedule.lower(&Set::universe(), &Shape::default())?;
 /// assert_eq!(nodes[0].to_string(), "for x0 in [0, $N - 1]:\n    emit A[x0]");
 /// # Ok::<(), icosa::Error>(())
 /// ```
@@ -66,9 +62,17 @@ pub enum LoopNode {
         /// No required pair runs from one value to another. Only [`Schedule::mark_parallel`]
         /// proves and sets this.
         parallel: bool,
+        /// The number of iterations of every run, where [`Need::Fixed`](super::Need::Fixed)
+        /// proved it.
+        count: Option<u64>,
         ranges: Vec<LoopRange>,
         body: Vec<LoopNode>,
     },
+    /// The parameters satisfy one of the conjunctions, or the calls in `body` can be wrong. No
+    /// call comes before it.
+    Assume { any: Vec<Vec<Condition>>, body: Vec<LoopNode> },
+    /// A name for `body`, which has an instance in every run.
+    Mark { name: Name, level: usize, body: Vec<LoopNode> },
     /// Call the statement with coordinates `0..arity`.
     Call { name: Name, arity: usize },
 }
@@ -130,213 +134,6 @@ fn point<'r>(mut ranges: impl Iterator<Item = &'r LoopRange> + Clone) -> Option<
     points.iter().find(outer).or(points.first()).copied()
 }
 
-/// The instances of one statement that run at a node.
-#[derive(Clone)]
-struct Part {
-    name: Name,
-    arity: usize,
-    /// The instances, as tests of the coordinates and the enclosing indices.
-    guard: Formula,
-    /// Every level, also those that enclosing nodes bind. Together they order all instances.
-    levels: Vec<Level>,
-    /// The coordinates that no enclosing node binds, in order. Quotients of the levels come last.
-    free: Vec<Var>,
-}
-
-impl Part {
-    /// Whether the enclosing nodes give the level one value.
-    fn is_fixed(&self, depth: usize) -> bool {
-        self.levels
-            .get(depth)
-            .is_some_and(|level| level.value.variables().all(|x| !self.free.contains(&x)))
-    }
-
-    /// The free coordinate that equals the level. After the last level, the next free one.
-    fn coordinate(&self, depth: usize) -> Option<Var> {
-        let Some(level) = self.levels.get(depth) else { return self.free.first().copied() };
-        let equal = |x: &Var| {
-            Side::Input.index(*x) < Some(self.arity)
-                && level.divisor.is_one()
-                && level.value == Affine::variable(*x)
-        };
-        self.free.iter().copied().find(equal)
-    }
-
-    /// Whether a coordinate has no binding yet.
-    fn is_open(&self) -> bool {
-        self.free.iter().any(|&x| Side::Input.index(x) < Some(self.arity))
-    }
-
-    /// Bind `x`, the value of level `depth` or a coordinate. The coordinates determine the
-    /// quotients, so after the last one only those that later levels read stay free.
-    fn bind(&mut self, x: Var, depth: usize) -> Result<()> {
-        self.free.retain(|&y| y != x);
-        if !self.is_open() {
-            let later =
-                self.levels.iter().skip(depth + 1).flat_map(|level| level.value.variables());
-            let later: BTreeSet<_> = later.collect();
-            let (read, unread): (_, Vec<_>) =
-                std::mem::take(&mut self.free).into_iter().partition(|x| later.contains(x));
-            self.free = read;
-            self.guard = std::mem::take(&mut self.guard).project(unread)?;
-        }
-        Ok(())
-    }
-
-    /// Ranges of `x` that cover its values at the enclosing indices. The call tests the rest.
-    fn ranges(&self, x: Var) -> Result<Vec<LoopRange>> {
-        let outer = |x: Var| Side::Temporary.index(x).is_some();
-        let spans = self.guard.envelope(x, &self.free, outer)?.into_iter();
-        spans.map(|s| LoopRange::new(s.lower, s.upper, s.residue, s.rest)).collect()
-    }
-
-    fn call(&self, context: &Context) -> Result<Vec<LoopNode>> {
-        let guard = self.guard.clone().project(self.free.iter().copied())?;
-        let pieces = guard.explicit_pieces(&[], self.arity)?.into_iter();
-        let any = pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
-        context.guarded(any, LoopNode::Call { name: self.name, arity: self.arity })
-    }
-}
-
-/// Join the parts of one statement whose levels are equal from `depth` on.
-fn joined(parts: Vec<Part>, depth: usize) -> Vec<Part> {
-    let mut out: Vec<Part> = Vec::with_capacity(parts.len());
-    for part in parts {
-        let key = |p: &Part| (p.name, p.arity);
-        let levels = part.levels.get(depth..);
-        let same = |p: &&mut Part| key(p) == key(&part) && p.levels.get(depth..) == levels;
-        match out.iter_mut().find(same) {
-            Some(twin) => twin.guard.append(part.guard),
-            None => out.push(part),
-        }
-    }
-    out
-}
-
-/// The groups of parts that run one after another at `depth`. `None` if a level varies, and
-/// for one part after its last level.
-fn groups(parts: &[Part], depth: usize) -> Option<Vec<Vec<Part>>> {
-    // No two instances agree on all levels, so at most one of several parts runs there.
-    if parts.len() > 1 && parts.iter().all(|part| part.levels.len() <= depth) {
-        return Some(parts.iter().map(|part| vec![part.clone()]).collect());
-    }
-    let mut groups = BTreeMap::<Int, Vec<Part>>::new();
-    for part in parts {
-        let level = part.levels.get(depth)?;
-        let value = level.value.value()?.div_floor(&level.divisor);
-        groups.entry(value).or_default().push(part.clone());
-    }
-    Some(groups.into_values().collect())
-}
-
-/// The nodes that run `parts` in the order of their levels from `depth` on.
-fn lower(parts: Vec<Part>, depth: usize, context: &Context, split: Split) -> Result<Vec<LoopNode>> {
-    let parts = joined(parts, depth);
-    if let [part] = parts.as_slice() {
-        if !part.is_open() {
-            return part.call(context);
-        }
-        if part.is_fixed(depth) {
-            return lower(parts, depth + 1, context, split);
-        }
-    }
-    let Some(groups) = groups(&parts, depth) else { return scan(parts, depth, context, split) };
-    let mut nodes = Vec::new();
-    for group in groups {
-        nodes.extend(lower(group, depth + 1, context, split)?);
-    }
-    Ok(nodes)
-}
-
-/// Bind the next index and run the later levels inside.
-fn scan(
-    mut parts: Vec<Part>,
-    depth: usize,
-    context: &Context,
-    split: Split,
-) -> Result<Vec<LoopNode>> {
-    let mut equal = parts.iter().map(|part| part.coordinate(depth));
-    let coordinate = equal.next().flatten().filter(|&x| equal.all(|y| y == Some(x)));
-    let x = coordinate.unwrap_or_else(|| Side::Temporary.var(depth));
-    let mut ranges = Vec::new();
-    for (i, part) in parts.iter_mut().enumerate() {
-        if coordinate.is_none() {
-            part.guard = part.guard.and(&part.levels[depth].constraints(x))?;
-        }
-        part.bind(x, depth)?;
-        ranges.extend(part.ranges(x)?.into_iter().map(|range| (i, range)));
-    }
-    let value = point(ranges.iter().map(|(_, range)| range)).cloned();
-    if let Some(value) = &value
-        && !parts.iter().any(Part::is_open)
-    {
-        // The call tests what the last binding leaves open.
-        let body = lower(parts, depth + 1, &context.within(x, &[], Some(value))?, split)?;
-        let (index, value) = (LoopIndex::of(x), whole(value.clone()));
-        let node = (!body.is_empty()).then(|| LoopNode::Let { index, value, body });
-        return Ok(node.into_iter().collect());
-    }
-    let (cells, split) = match split {
-        Split::Ordered if value.is_none() => (regions::cut(ranges, parts.len()), Split::Whole),
-        _ => (vec![ranges], split),
-    };
-    let mut loops: Vec<Loop> = Vec::new();
-    for cell in cells {
-        let next = inside(&parts, cell, x, depth, context, split)?;
-        let extended = loops.last_mut().is_some_and(|last| last.join(&next));
-        if !next.body.is_empty() && !extended {
-            loops.push(next);
-        }
-    }
-    let mut nodes = Vec::new();
-    for Loop { ranges, body } in loops {
-        nodes.extend(bind(x, depth, ranges, body, context)?);
-    }
-    Ok(nodes)
-}
-
-/// The nodes `body` for each value of an index in `ranges`. Without a node, nothing runs.
-#[derive(Default)]
-struct Loop {
-    ranges: Vec<LoopRange>,
-    body: Vec<LoopNode>,
-}
-
-/// Run the later levels of the parts that own a range of `cell`.
-fn inside(
-    parts: &[Part],
-    cell: Vec<(usize, LoopRange)>,
-    x: Var,
-    depth: usize,
-    context: &Context,
-    split: Split,
-) -> Result<Loop> {
-    let active = cell.chunk_by(|a, b| a.0 == b.0).map(|own| parts[own[0].0].clone()).collect();
-    let ranges = context.distinct(x, cell.into_iter().map(|(_, range)| range))?;
-    if ranges.is_empty() {
-        return Ok(Loop::default());
-    }
-    let context = context.within(x, &ranges, point(ranges.iter()))?;
-    let body = lower(active, depth + 1, &context, split)?;
-    Ok(Loop { ranges, body })
-}
-
-/// The nodes that run `body` for each value of `x` in `ranges`.
-fn bind(
-    x: Var,
-    level: usize,
-    ranges: Vec<LoopRange>,
-    body: Vec<LoopNode>,
-    context: &Context,
-) -> Result<Vec<LoopNode>> {
-    let index = LoopIndex::of(x);
-    let Some(value) = point(ranges.iter()).cloned() else {
-        return Ok(vec![LoopNode::Scan { index, level, parallel: false, ranges, body }]);
-    };
-    let any: Vec<_> = ranges.iter().map(|range| (vec![], range.tests(&value))).collect();
-    context.guarded(any, LoopNode::Let { index, value: whole(value), body })
-}
-
 impl LoopNode {
     /// Take over the body of the next node if both nodes bind or test the same.
     fn absorb(&mut self, next: &mut Self) -> bool {
@@ -367,46 +164,50 @@ fn share(nodes: &mut Vec<LoopNode>) {
         match node {
             LoopNode::Let { body, .. }
             | LoopNode::If { body, .. }
+            | LoopNode::Assume { body, .. }
+            | LoopNode::Mark { body, .. }
             | LoopNode::Scan { body, .. } => share(body),
             LoopNode::Call { .. } => {}
         }
     }
 }
 
-impl Schedule {
-    /// Nested loops that call each instance once, in the order of [`Self::map`]. A parameter in
-    /// `known` is replaced by its value.
-    ///
-    /// [`Error::Unbounded`] if a loop has no first or no last value.
-    pub fn lower(&self, known: &Values, split: Split) -> Result<Vec<LoopNode>> {
-        let bound = |x: Var| match x {
-            Var::Parameter(name) if known.contains_key(&name) => {
-                Affine::constant(known[&name].clone())
-            }
-            _ => Affine::variable(x),
-        };
-        let mut parts = Vec::new();
-        for entry in self.pieces()? {
-            let guard = entry.guard().replace(bound);
-            if !guard.feasible()? {
-                continue;
-            }
-            let level = |l: &Level| Level { value: l.value.replace(&bound), ..l.clone() };
-            let levels = entry.levels().iter().map(level).collect();
-            let (name, arity) = (entry.space().name(), entry.space().arity());
-            let quotients =
-                guard.names().into_iter().filter(|&x| Side::Input.index(x) >= Some(arity));
-            let free = Side::Input.vars(arity).chain(quotients).collect();
-            parts.push(Part { name, arity, guard, levels, free });
+/// The points of a set of parameters.
+fn facts(context: &Set) -> Result<Formula> {
+    let mut facts = Formula::default();
+    for space in context.spaces() {
+        if space.arity() > 0 {
+            return Err(invalid("a context constrains only parameters"));
         }
-        let context = Context::default();
-        let mut nodes = lower(parts, 0, &context, split)?;
+        facts.append(context.points_in(space).cloned().unwrap_or_default());
+    }
+    if !facts.feasible()? {
+        return Err(invalid("no parameters satisfy the context"));
+    }
+    Ok(facts)
+}
+
+impl Schedule {
+    /// Nested loops that call each instance once, in the order of [`Self::map`], for the
+    /// parameters in `context`. A parameter with one value there is replaced by it, and an
+    /// [`LoopNode::Assume`] states the other facts.
+    ///
+    /// [`Error::Unbounded`] if a loop has no first or no last value. [`Error::Invalid`] if a
+    /// request of `shape` selects no loop or does not hold. A request for the loops within a
+    /// region without instances in the context always holds.
+    pub fn lower(&self, context: &Set, shape: &Shape) -> Result<Vec<LoopNode>> {
+        let facts = facts(context)?;
+        let mut fixed = facts.values();
+        fixed.retain(|x, value| matches!(x, Var::Parameter(_)) && value.value().is_some());
+        let facts = facts.replace(known(&fixed));
+        let parts = self.parts(&fixed)?;
+        let context = Context::given(&facts);
+        let plan = Plan::new(self, shape, &fixed)?;
+        let mut nodes = generate::lower(parts, plan, &context)?;
         context.tighten(&mut nodes)?;
         let mut nodes = finish::substituted(nodes, &BTreeMap::new());
-        if split == Split::Ordered {
-            share(&mut nodes);
-        }
-        Ok(nodes)
+        share(&mut nodes);
+        Context::default().assuming(&facts, nodes)
     }
 
     /// Prove for each scan whether its level carries a required pair, and set `parallel` where
@@ -422,7 +223,10 @@ impl Schedule {
                         *parallel = proof(*level)?;
                         mark(body, proof)?;
                     }
-                    LoopNode::Let { body, .. } | LoopNode::If { body, .. } => mark(body, proof)?,
+                    LoopNode::Let { body, .. }
+                    | LoopNode::If { body, .. }
+                    | LoopNode::Assume { body, .. }
+                    | LoopNode::Mark { body, .. } => mark(body, proof)?,
                     LoopNode::Call { .. } => {}
                 }
             }

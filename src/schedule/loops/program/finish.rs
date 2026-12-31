@@ -5,7 +5,6 @@ use crate::name::Var;
 use crate::solver::known;
 use crate::{Affine, Name, Result};
 use num_integer::Integer;
-use num_traits::One;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The indices with a constant value.
@@ -44,10 +43,17 @@ pub(super) fn substituted(nodes: Vec<LoopNode>, constants: &Constants) -> Vec<Lo
                 let any = any.into_iter().map(|all| conditions(all, constants)).collect();
                 out.push(LoopNode::If { any, body: substituted(body, constants) });
             }
-            LoopNode::Scan { index, level, parallel, ranges, body } => {
+            LoopNode::Scan { index, level, parallel, count, ranges, body } => {
                 let ranges = ranges.into_iter().map(|r| range(r, constants)).collect();
                 let body = substituted(body, constants);
-                out.push(LoopNode::Scan { index, level, parallel, ranges, body });
+                out.push(LoopNode::Scan { index, level, parallel, count, ranges, body });
+            }
+            LoopNode::Assume { any, body } => {
+                let any = any.into_iter().map(|all| conditions(all, constants)).collect();
+                out.push(LoopNode::Assume { any, body: substituted(body, constants) });
+            }
+            LoopNode::Mark { name, level, body } => {
+                out.push(LoopNode::Mark { name, level, body: substituted(body, constants) });
             }
             LoopNode::Call { .. } => out.push(node),
         }
@@ -91,10 +97,11 @@ fn forms(nodes: &[LoopNode], visit: &mut impl FnMut(&Affine)) {
                 visit(&value.numerator);
                 forms(body, visit);
             }
-            LoopNode::If { any, body } => {
+            LoopNode::If { any, body } | LoopNode::Assume { any, body } => {
                 any.iter().flatten().for_each(|test| visit(&test.form));
                 forms(body, visit);
             }
+            LoopNode::Mark { body, .. } => forms(body, visit),
             LoopNode::Scan { ranges, body, .. } => {
                 for range in ranges {
                     range.guard.iter().for_each(|test| visit(&test.form));
@@ -126,7 +133,10 @@ impl LoopNode {
 /// Whether no range has two bounds on one side.
 fn is_tight(nodes: &[LoopNode]) -> bool {
     nodes.iter().all(|node| match node {
-        LoopNode::Let { body, .. } | LoopNode::If { body, .. } => is_tight(body),
+        LoopNode::Let { body, .. }
+        | LoopNode::If { body, .. }
+        | LoopNode::Assume { body, .. }
+        | LoopNode::Mark { body, .. } => is_tight(body),
         LoopNode::Scan { ranges, body, .. } => {
             ranges.iter().all(|r| r.lower.len() < 2 && r.upper.len() < 2) && is_tight(body)
         }
@@ -142,10 +152,12 @@ impl Context {
         }
         for node in nodes {
             match node {
-                LoopNode::Let { index, value, body } if value.divisor.is_one() => {
-                    self.within(index.var(), &[], Some(&value.numerator))?.tighten(body)?;
+                LoopNode::Let { index, value, body } => {
+                    self.bound(index.var(), value)?.tighten(body)?;
                 }
-                LoopNode::Let { body, .. } | LoopNode::If { body, .. } => self.tighten(body)?,
+                LoopNode::If { body, .. }
+                | LoopNode::Assume { body, .. }
+                | LoopNode::Mark { body, .. } => self.tighten(body)?,
                 LoopNode::Scan { index, ranges, body, .. } => {
                     for range in &mut *ranges {
                         self.shorten(index.var(), range)?;
@@ -158,7 +170,8 @@ impl Context {
         Ok(())
     }
 
-    fn shorten(&self, x: Var, range: &mut LoopRange) -> Result<()> {
+    /// Remove each bound that the other bounds of `range` prove here.
+    pub(super) fn shorten(&self, x: Var, range: &mut LoopRange) -> Result<()> {
         let sides: [fn(&mut LoopRange) -> &mut Vec<Floor>; 2] =
             [|range| &mut range.lower, |range| &mut range.upper];
         for side in sides {

@@ -1,8 +1,9 @@
 //! Prints a loop program as one Rust function.
-use super::program::{LoopIndex, LoopNode, LoopRange, Split, grouped};
+use super::program::{LoopIndex, LoopNode, LoopRange, grouped};
+use super::shape::Shape;
 use crate::algebra::{Condition, Floor};
 use crate::schedule::Schedule;
-use crate::{Affine, Cap, Error, Int, Name, Result, Test, Values};
+use crate::{Affine, Cap, Error, Int, Name, Result, Set, Test};
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
@@ -381,6 +382,17 @@ impl Emitter<'_> {
                     self.close();
                 }
                 LoopNode::Scan { index, ranges, body, .. } => self.scan(*index, ranges, body)?,
+                LoopNode::Assume { any, body } => {
+                    let any = any.iter().map(|all| self.clause(all)).collect::<Result<Vec<_>>>()?;
+                    self.open(&format!("if !({})", any.join(" || ")));
+                    self.line("return Err(\"the parameters are outside the context\");");
+                    self.close();
+                    self.render(body)?;
+                }
+                LoopNode::Mark { name, body, .. } => {
+                    self.line(&format!("// {name}"));
+                    self.render(body)?;
+                }
                 LoopNode::Call { name, arity } => {
                     let cast = if self.wide { "" } else { " as i128" };
                     let coordinates: Vec<_> = (0..*arity).map(|k| format!("x{k}{cast}")).collect();
@@ -393,8 +405,24 @@ impl Emitter<'_> {
     }
 }
 
-/// The scan of `nodes` as a function inside `run`, and whether it can fail.
+/// The outermost assumption of `nodes` without its body, and the nodes that it covers.
+fn assumed(nodes: &[LoopNode]) -> Option<(Vec<LoopNode>, &[LoopNode])> {
+    match nodes {
+        [LoopNode::Assume { any, body }] => {
+            Some((vec![LoopNode::Assume { any: any.clone(), body: vec![] }], body))
+        }
+        [LoopNode::Let { index, value, body }] => {
+            let (context, rest) = assumed(body)?;
+            let (index, value) = (*index, value.clone());
+            Some((vec![LoopNode::Let { index, value, body: context }], rest))
+        }
+        _ => None,
+    }
+}
+
+/// The scan of `nodes` as the function `name` inside `run`, and whether it can fail.
 fn function(
+    name: &str,
     nodes: &[LoopNode],
     params: &BTreeMap<Name, usize>,
     wide: bool,
@@ -403,10 +431,10 @@ fn function(
     let mut emitter = Emitter { params, wide, helpers, operations, depth: 2, body: String::new() };
     emitter.render(nodes)?;
     let integer = emitter.integer();
-    let name = if wide { "wide" } else { "narrow" };
     let mut text = format!("    fn {name}(");
     text.extend(params.values().map(|slot| format!("p{slot}: {integer}, ")));
-    text.push_str("emit: &mut impl FnMut(&str, &[i128]))");
+    let used = if name == "context" { "_emit" } else { "emit" };
+    write!(text, "{used}: &mut impl FnMut(&str, &[i128]))").unwrap();
     text.push_str(if wide { " -> Result<(), &'static str> {\n" } else { " {\n" });
     if !emitter.helpers.is_empty() {
         writeln!(text, "        type I = {integer};").unwrap();
@@ -431,7 +459,8 @@ fn function(
 ///
 /// The scan uses plain `i64` arithmetic for the parameters that [`LoopNode::parameter_limit`]
 /// proves safe. For others it uses checked `i128` arithmetic and runs once without calls first.
-/// So `run` returns an error for a missing parameter or an overflow before the first call.
+/// So `run` returns an error for a missing parameter, an overflow or parameters outside the
+/// context before the first call.
 pub fn rust(nodes: &[LoopNode]) -> Result<String> {
     let mut text = HEADER.to_owned();
     if nodes.is_empty() {
@@ -439,14 +468,18 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
         return Ok(text);
     }
     let params: BTreeMap<Name, usize> = LoopNode::parameters(nodes).into_iter().zip(0..).collect();
+    let (context, nodes) = assumed(nodes).unwrap_or((vec![], nodes));
+    if !context.is_empty() {
+        text.push_str(&function("context", &context, &params, true)?.0);
+    }
     let limit = LoopNode::parameter_limit(nodes);
     if limit.is_some() {
-        text.push_str(&function(nodes, &params, false)?.0);
+        text.push_str(&function("narrow", nodes, &params, false)?.0);
     }
     let checked = limit.is_none() || !params.is_empty();
     let mut fallible = false;
     if checked {
-        let (wide, can_fail) = function(nodes, &params, true)?;
+        let (wide, can_fail) = function("wide", nodes, &params, true)?;
         text.push_str(&wide);
         fallible = can_fail;
     }
@@ -463,6 +496,10 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
         let slots = slots.iter().map(|slot| format!("{slot}{cast}"));
         slots.chain([emit.to_owned()]).collect::<Vec<_>>().join(", ")
     };
+    if !context.is_empty() {
+        let quiet = arguments("", "&mut |_: &str, _: &[i128]| {}");
+        writeln!(text, "    context({quiet})?;").unwrap();
+    }
     if let Some(limit) = limit {
         let narrow = format!("narrow({});", arguments(" as i64", "&mut emit"));
         if !checked {
@@ -488,8 +525,8 @@ pub fn rust(nodes: &[LoopNode]) -> Result<String> {
 }
 
 impl Schedule {
-    /// [`Self::lower`] without known parameters and with [`Split::Ordered`], printed by [`rust`].
+    /// [`Self::lower`] without facts or requests, printed by [`rust`].
     pub fn rust(&self) -> Result<String> {
-        rust(&self.lower(&Values::new(), Split::Ordered)?)
+        rust(&self.lower(&Set::universe(), &Shape::default())?)
     }
 }

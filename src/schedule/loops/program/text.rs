@@ -107,6 +107,11 @@ impl LoopNode {
                 let any: Vec<_> = any.iter().map(|all| clause(all)).collect();
                 (format!("if {}:", any.join(" or ")), body.as_slice(), depth + 1)
             }
+            Self::Assume { any, body } => {
+                let any: Vec<_> = any.iter().map(|all| clause(all)).collect();
+                (format!("assume {}", any.join(" or ")), body.as_slice(), depth)
+            }
+            Self::Mark { name, body, .. } => (format!("mark {name}:"), body.as_slice(), depth + 1),
             Self::Scan { index: x, parallel, ranges, body, .. } => {
                 let x = index(*x);
                 let ranges: Vec<_> = ranges.iter().map(|range| interval(&x, range)).collect();

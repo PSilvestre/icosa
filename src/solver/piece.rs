@@ -63,6 +63,23 @@ impl Floor {
         let multiple = Affine::variable(x) * self.divisor.clone();
         Atom::remainder_bounds(self.numerator.clone() - multiple, self.divisor.clone())
     }
+
+    /// The floor as an affine form, if the divisor divides every coefficient.
+    pub(crate) fn exact(&self) -> Option<Affine> {
+        if !self.numerator.iter().all(|(_, c)| c.is_multiple_of(&self.divisor)) {
+            return None;
+        }
+        let terms = self.numerator.iter().map(|(x, c)| (x, c / &self.divisor));
+        let constant = self.numerator.intercept().div_floor(&self.divisor);
+        Some(Affine::from_coefficients(constant, terms))
+    }
+
+    /// The bound with divisor one, if it has no variable. A lower bound rounds up.
+    pub(crate) fn rounded(self, up: bool) -> Self {
+        let Some(n) = self.numerator.value() else { return self };
+        let n = if up { n.div_ceil(&self.divisor) } else { n.div_floor(&self.divisor) };
+        Self { numerator: Affine::constant(n), divisor: Int::ONE }
+    }
 }
 
 /// A test of a form against zero.

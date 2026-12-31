@@ -3,8 +3,8 @@ use super::{Side, bind_known, parameter};
 use crate::algebra::{Key, Space};
 use crate::name::Var;
 use crate::runtime::{self, Traversal};
-use crate::solver::{Clause, Formula};
-use crate::{Name, Result, Values, invalid};
+use crate::solver::{Atom, Clause, Formula};
+use crate::{Affine, Int, Name, Result, Values, invalid};
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 
 pub(crate) type Pair = (Space, Space);
@@ -399,7 +399,23 @@ impl<K: Key> Union<K> {
     }
 }
 
+impl From<&Values> for Set {
+    /// The parameters with these values.
+    fn from(values: &Values) -> Self {
+        let equal = |(&name, value): (&Name, &Int)| {
+            Atom::eq(Affine::parameter(name) - Affine::constant(value.clone()))
+        };
+        let points = Formula::all(values.iter().map(equal));
+        Self::derived(Pieces::from([(Space::PARAMETERS, points)]), &[])
+    }
+}
+
 impl Set {
+    /// Every value of the parameters, as `{ : }`.
+    pub fn universe() -> Self {
+        Self::from(&Values::new())
+    }
+
     /// Declared tuple spaces, including spaces without pieces.
     pub fn spaces(&self) -> impl ExactSizeIterator<Item = &Space> {
         self.keys()

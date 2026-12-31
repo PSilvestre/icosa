@@ -141,35 +141,41 @@ fn point<'b>(lo: &'b [Bound], hi: &[Bound], preferred: impl Fn(Var) -> bool) -> 
 
 impl Formula {
     /// Spans that cover the values of `axis` in each clause, for all values of the `inner`
-    /// variables. Without inner variables a single point has one bound, which reads a `preferred`
-    /// variable if one of its equal bounds does.
+    /// variables. A side without a bound is empty.
+    pub(crate) fn spans(&self, axis: Var, inner: &[Var]) -> Result<Vec<Span>> {
+        let mut pieces = Vec::new();
+        'piece: for clause in self.clauses() {
+            let mut row = clause.clone();
+            for x in inner.iter().copied().chain(super::locals(clause)) {
+                let Some(reduced) = project(&row, x)? else { continue 'piece };
+                row = reduced;
+            }
+            if let Some(residue) = progression(&row, axis) {
+                let (lower, upper, rest) = sides(&row, axis);
+                pieces.push(Span { lower, upper, residue, rest });
+            }
+        }
+        Ok(pieces)
+    }
+
+    /// [`Self::spans`] for a scan, whose leaf checks the exact conditions. Without inner variables
+    /// a single point has one bound, which reads a `preferred` variable if one of its equal bounds
+    /// does.
     pub(crate) fn envelope(
         &self,
         axis: Var,
         inner: &[Var],
         preferred: impl Fn(Var) -> bool,
     ) -> Result<Vec<Span>> {
-        let mut pieces = Vec::new();
-        'piece: for clause in self.clauses() {
-            let mut row = clause.clone();
-            // A scan only needs a cover. The leaf checks the exact floor conditions.
-            for x in inner.iter().copied().chain(super::locals(clause)) {
-                let Some(reduced) = project(&row, x)? else { continue 'piece };
-                row = reduced;
-            }
-            if let Some(residue) = progression(&row, axis) {
-                let (mut lower, mut upper, rest) = sides(&row, axis);
-                // A unit equality fixes the last coordinate. The exact
-                // leaf guard checks the rest without another loop.
-                if inner.is_empty()
-                    && let Some(v) = point(&lower, &upper, &preferred).cloned()
-                {
-                    lower = vec![v.clone()];
-                    upper = vec![v];
+        let mut spans = self.spans(axis, inner)?;
+        if inner.is_empty() {
+            for Span { lower, upper, .. } in &mut spans {
+                if let Some(v) = point(lower, upper, &preferred).cloned() {
+                    *lower = vec![v.clone()];
+                    *upper = vec![v];
                 }
-                pieces.push(Span { lower, upper, residue, rest });
             }
         }
-        Ok(pieces)
+        Ok(spans)
     }
 }

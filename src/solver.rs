@@ -172,7 +172,7 @@ impl Atom {
         self.clone().negate()
     }
 
-    fn negate(self) -> Self {
+    pub(crate) fn negate(self) -> Self {
         match self.1 {
             Test::Nonnegative => Self::ge(-self.0 - Affine::constant(1)),
             Test::Equal => Self::ne(self.0),

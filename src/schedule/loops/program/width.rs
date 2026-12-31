@@ -104,7 +104,7 @@ impl Proof {
                     self.indices.insert(*index, size);
                     self.nodes(body)?;
                 }
-                LoopNode::If { any, body } => {
+                LoopNode::If { any, body } | LoopNode::Assume { any, body } => {
                     any.iter().try_for_each(|all| self.conditions(all))?;
                     self.nodes(body)?;
                 }
@@ -116,6 +116,7 @@ impl Proof {
                     self.indices.insert(*index, size);
                     self.nodes(body)?;
                 }
+                LoopNode::Mark { body, .. } => self.nodes(body)?,
                 LoopNode::Call { .. } => {}
             }
         }

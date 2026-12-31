@@ -3,7 +3,7 @@ mod allocations;
 use icosa::{
     Int, Problem, Set, Solver, Values,
     optimization::Polyhedron,
-    schedule::{AffineOptions, SharedOptions, Split},
+    schedule::{AffineOptions, Shape, SharedOptions},
 };
 use std::collections::BTreeSet;
 use std::hint::black_box;
@@ -109,7 +109,7 @@ fn scheduling(op: &str, input: [&str; 3], timing: (usize, usize)) -> Result<()> 
     let schedule = match op {
         "lower" => {
             let schedule = solve()?;
-            let nodes = measure(timing, || schedule.lower(&Values::new(), Split::Ordered))?;
+            let nodes = measure(timing, || schedule.lower(&Set::universe(), &Shape::default()))?;
             assert_ne!(nodes, []);
             return Ok(());
         }

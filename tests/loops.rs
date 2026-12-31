@@ -5,14 +5,21 @@ mod traces;
 use compile::{compile, run};
 use icosa::schedule::{Clock, Step, rust};
 use icosa::{
-    Edit, Error, Name, Problem, Schedule, Solver, Values,
-    schedule::{AffineOptions, LoopNode, LoopRange, SharedOptions, Split, Times},
+    Edit, Error, Name, Problem, Schedule, Set, Solver, Values,
+    schedule::{AffineOptions, Form, LoopNode, LoopRange, Loops, Shape, SharedOptions, Times},
 };
 use traces::{check_known, check_traces};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const SPLITS: [(Split, &str); 2] = [(Split::Whole, "whole"), (Split::Ordered, "ordered")];
+/// One loop for each level.
+fn whole() -> Shape {
+    Shape::default().form(Loops::all(), Form::Whole)
+}
+
+fn shapes() -> [(Shape, &'static str); 2] {
+    [(whole(), "whole"), (Shape::default(), "ordered")]
+}
 
 fn nm(name: &str) -> Name {
     Name::from(name)
@@ -63,8 +70,8 @@ fn assert_unconditional(nodes: &[LoopNode]) {
                 assert!(ranges.iter().all(|range| range.guard.is_empty()));
                 assert_unconditional(body);
             }
-            LoopNode::Let { body, .. } => assert_unconditional(body),
-            LoopNode::If { .. } => panic!("unexpected test: {node:?}"),
+            LoopNode::Let { body, .. } | LoopNode::Mark { body, .. } => assert_unconditional(body),
+            LoopNode::If { .. } | LoopNode::Assume { .. } => panic!("unexpected test: {node:?}"),
             LoopNode::Call { .. } => {}
         }
     }
@@ -74,7 +81,10 @@ fn assert_unconditional(nodes: &[LoopNode]) {
 fn scan_depth(nodes: &[LoopNode]) -> usize {
     let depth = |node: &LoopNode| match node {
         LoopNode::Scan { body, .. } => 1 + scan_depth(body),
-        LoopNode::Let { body, .. } | LoopNode::If { body, .. } => scan_depth(body),
+        LoopNode::Let { body, .. }
+        | LoopNode::If { body, .. }
+        | LoopNode::Assume { body, .. }
+        | LoopNode::Mark { body, .. } => scan_depth(body),
         LoopNode::Call { .. } => 0,
     };
     nodes.iter().map(depth).max().unwrap_or_default()
@@ -94,7 +104,10 @@ fn calls(nodes: &[LoopNode]) -> Vec<(Name, usize)> {
     let mut found = Vec::new();
     for node in nodes {
         match node {
-            LoopNode::Let { body, .. } | LoopNode::Scan { body, .. } => found.extend(calls(body)),
+            LoopNode::Let { body, .. }
+            | LoopNode::Scan { body, .. }
+            | LoopNode::Assume { body, .. }
+            | LoopNode::Mark { body, .. } => found.extend(calls(body)),
             LoopNode::If { body, .. } => {
                 found.extend(calls(body).into_iter().map(|(name, tests)| (name, tests + 1)));
             }
@@ -112,9 +125,9 @@ fn generated_loops_merge_overlaps_and_guard_holes() -> Result<()> {
     let schedule = shared(&p)?;
     assert!(p.channel(icosa::schedule::Kind::Before).is_subset(&schedule.order(None)?)?);
     let known = Values::new();
-    let whole = schedule.lower(&known, Split::Whole)?;
+    let whole = schedule.lower(&Set::from(&known), &whole())?;
     assert_eq!(whole.len(), 1);
-    let ordered = schedule.lower(&known, Split::Ordered)?;
+    let ordered = schedule.lower(&Set::from(&known), &Shape::default())?;
     // Ticks -3 and -2 test the hole. Tick -1 has the same body as the entire tail.
     assert_eq!(ordered.len(), 2);
     assert_unconditional(&ordered[1..]);
@@ -165,8 +178,8 @@ fn main() {{
 }}
 "
         );
-        for (split, label) in SPLITS {
-            let code = rust(&schedule.lower(&Values::new(), split)?)?;
+        for (shape, label) in shapes() {
+            let code = rust(&schedule.lower(&Set::universe(), &shape)?)?;
             assert!(code.len() < 8192);
             check_main(&format!("witness-{d}-{label}"), code, &main)?;
         }
@@ -184,7 +197,7 @@ fn tile_skew_and_compile_partial_tiles() -> Result<()> {
     assert!(schedule.guarantees(&required)?);
     assert!(!schedule.guarantees(&required.reverse())?);
     // Two tile loops and two point loops. The coordinates need no search of their own.
-    assert!(scan_depth(&schedule.lower(&Values::new(), Split::Ordered)?) <= 4);
+    assert!(scan_depth(&schedule.lower(&Set::universe(), &Shape::default())?) <= 4);
     compare(&schedule, "tiles")
 }
 
@@ -205,7 +218,7 @@ fn interchange_requires_a_symbolic_legality_proof() -> Result<()> {
 fn sparse_prefix_tracks_a_parameter_over_millions_of_ticks() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i]:-3000009<=i<=3000009 and (i-N)%1000003=0}".parse()?;
     let schedule = shared(&p)?;
-    assert_unconditional(&schedule.lower(&Values::new(), Split::Ordered)?);
+    assert_unconditional(&schedule.lower(&Set::universe(), &Shape::default())?);
     compare(&schedule, "sparse")
 }
 
@@ -215,7 +228,7 @@ fn compatible_residues_can_depend_on_outer_coordinates() -> Result<()> {
         and (i-N)%4=1 and (i-N)%6=3 and (2*j-i)%5=0 and (j-N)%2=1}"
         .parse()?;
     let schedule = shared(&p)?;
-    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     assert_unconditional(&nodes);
     // The tick fixes i, so only j needs a second scan.
     let (_, body) = only_scan(&nodes);
@@ -358,7 +371,7 @@ fn merged_residue_classes_keep_one_copy_of_each_event() -> Result<()> {
         "domain=[N]->{A[i]:-14<=i<N and i%3=0;A[i]:-11<=i<N and i%2=0;B[i]:0<=i<N}".parse()?;
     let schedule = shared(&p)?;
     let known = Values::new();
-    let whole = schedule.lower(&known, Split::Whole)?;
+    let whole = schedule.lower(&Set::from(&known), &whole())?;
     assert_eq!(whole.len(), 1);
     compare(&schedule, "mixed")
 }
@@ -390,7 +403,7 @@ fn specialize_a_parameter_before_emitting_a_strided_scan() -> Result<()> {
     let p: Problem = "domain=[M,N]->{A[i]:-6<=i<N and (i-M)%5=0}".parse()?;
     let schedule = shared(&p)?;
     let known = Values::from([("M".into(), 2.into())]);
-    let nodes = schedule.lower(&known, Split::Ordered)?;
+    let nodes = schedule.lower(&Set::from(&known), &Shape::default())?;
     let (ranges, _) = only_scan(&nodes);
     assert_eq!(ranges[0].step, 5.into());
     assert!(ranges[0].phase.parameters().all(|(x, _)| x != nm("M")));
@@ -415,7 +428,7 @@ fn sparse_fibers_only_scan_active_ranges() -> Result<()> {
     let p: Problem =
         "domain=[N]->{S[i,j]:0<=i<N and i%4=0 and 0<=j<2048 and j%33=10; S[i,7]:0<=i<N}".parse()?;
     let schedule = p.check_clock(clock(&[1], [("S", 0)]))?;
-    let nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     let (_, body) = only_scan(&nodes);
     let (ranges, _) = only_scan(body);
     assert!(ranges.iter().any(|range| range.step == 33.into() && !range.guard.is_empty()));
@@ -427,7 +440,7 @@ fn both_splits_preserve_guarded_traces() -> Result<()> {
     let p:Problem="domain=[N]->{A[i]:-8<=i<12;B[i]:-8<=i<12;C[i]:3<=i<19 and i%3!=1;D[j]:25<=j<=40 and (j-N)%4=0}
         data={A[i]->B[i]}".parse()?;
     let schedule = shared(&p)?;
-    let ordered = schedule.lower(&Values::new(), Split::Ordered)?;
+    let ordered = schedule.lower(&Set::universe(), &Shape::default())?;
     // A and B cover the overlap with C, even where C has holes.
     let LoopNode::Scan { ranges, .. } = &ordered[1] else { panic!("{ordered:?}") };
     assert_eq!(ranges.len(), 1);
@@ -439,7 +452,7 @@ fn both_splits_preserve_guarded_traces() -> Result<()> {
 #[test]
 fn regions_read_parameters_before_callbacks() -> Result<()> {
     let p: Problem = "domain=[N]->{A[i]:0<=i<32;B[i]:64<=i<96 and (i-N)%4=0}".parse()?;
-    let nodes = shared(&p)?.lower(&Values::new(), Split::Ordered)?;
+    let nodes = shared(&p)?.lower(&Set::universe(), &Shape::default())?;
     assert_eq!(nodes.len(), 2);
     check_main(
         "region-parameter",
@@ -514,7 +527,7 @@ fn strip_mining_one_statement_keeps_the_order() -> Result<()> {
 #[test]
 fn a_one_point_range_becomes_an_assignment() -> Result<()> {
     let p: Problem = "domain={ A[i] : i = 3 }".parse()?;
-    let nodes = shared(&p)?.lower(&Values::new(), Split::Ordered)?;
+    let nodes = shared(&p)?.lower(&Set::universe(), &Shape::default())?;
     let [node] = nodes.as_slice() else { panic!("{nodes:?}") };
     assert_eq!(node.to_string(), "x0 = 3\nemit A[x0]");
     Ok(())
@@ -527,14 +540,14 @@ fn a_scan_drops_contained_ranges_and_each_region_drops_settled_tests() -> Result
     let order = ["A", "B", "C", "D", "E", "F"].map(|name| (name, 0));
     let schedule = p.check_clock(clock(&[1], order))?;
     let known = Values::new();
-    let whole = schedule.lower(&known, Split::Whole)?;
+    let whole = schedule.lower(&Set::from(&known), &whole())?;
     let [LoopNode::Scan { ranges, .. }] = whole.as_slice() else {
         panic!("expected one outer scan")
     };
     assert_eq!(ranges.len(), 2);
 
     // At tick 0 the guard of D is false and the guard of F is true.
-    let ordered = schedule.lower(&known, Split::Ordered)?;
+    let ordered = schedule.lower(&Set::from(&known), &Shape::default())?;
     let regions: Vec<_> = ordered.iter().map(|node| calls(std::slice::from_ref(node))).collect();
     let expected = [
         vec![("F", 0)],
@@ -583,8 +596,8 @@ fn main() {{
 }}
 "#
     );
-    for (split, label) in SPLITS {
-        let code = rust(&schedule.lower(&Values::new(), split)?)?;
+    for (shape, label) in shapes() {
+        let code = rust(&schedule.lower(&Set::universe(), &shape)?)?;
         assert!(code.contains(" in intervals("), "{code}");
         check_main(&format!("{tag}-{label}"), code, &main)?;
     }
@@ -617,8 +630,8 @@ fn a_known_parameter_settles_the_guards_that_read_it() -> Result<()> {
         "domain=[M,N]->{A[i]:0<=i<N; B[i]:0<=i<N and M<=1; C[i]:0<=i<N and M>=2}".parse()?;
     let schedule = p.check_clock(clock(&[1], [("A", 0), ("B", 0), ("C", 0)]))?;
     let known = Values::from([("M".into(), 2.into())]);
-    for (split, _) in SPLITS {
-        let nodes = schedule.lower(&known, split)?;
+    for (shape, _) in shapes() {
+        let nodes = schedule.lower(&Set::from(&known), &shape)?;
         assert_unconditional(&nodes);
         assert_eq!(calls(&nodes), [(nm("A"), 0), (nm("C"), 0)]);
     }
@@ -683,7 +696,7 @@ fn a_clock_by_cases_runs_each_instance_once() -> Result<()> {
 fn a_mark_needs_a_proof_for_each_level() -> Result<()> {
     let p: Problem = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<N}\nnext={S[i,j]->S[i+1,j]}".parse()?;
     let schedule = Schedule::from_map(p, &"[N]->{S[i,j]->[i,j]:0<=i<N and 0<=j<N}".parse()?)?;
-    let mut nodes = schedule.lower(&Values::new(), Split::Ordered)?;
+    let mut nodes = schedule.lower(&Set::universe(), &Shape::default())?;
     let text =
         |nodes: &[LoopNode]| nodes.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
     let serial = text(&nodes);
@@ -697,7 +710,7 @@ fn a_mark_needs_a_proof_for_each_level() -> Result<()> {
 fn a_loop_program_prints_unions_tests_and_strides() -> Result<()> {
     let p: Problem = "domain=[N]->{A[i]:0<=i<N; B[i]:N+2<=i<=3*N and i%4=1}".parse()?;
     let schedule = p.check_clock(clock(&[1], [("A", 0), ("B", 0)]))?;
-    let nodes = schedule.lower(&Values::new(), Split::Whole)?;
+    let nodes = schedule.lower(&Set::universe(), &whole())?;
     let [node] = nodes.as_slice() else { panic!("{nodes:?}") };
     let text = node.to_string();
     let head = "for x0 in [0, $N - 1] \u{222a} [$N + 2, 3 * $N] where x0 \u{2261} 1 (mod 4):\n";
@@ -710,7 +723,7 @@ fn a_loop_program_prints_unions_tests_and_strides() -> Result<()> {
 fn the_proved_range_of_a_parameter_excludes_every_overflow() -> Result<()> {
     let limit = |domain: &str| -> Result<Option<i64>> {
         let p: Problem = format!("domain={domain}").parse()?;
-        let nodes = shared(&p)?.lower(&Values::new(), Split::Ordered)?;
+        let nodes = shared(&p)?.lower(&Set::universe(), &Shape::default())?;
         Ok(LoopNode::parameter_limit(&nodes))
     };
     let proved = limit("[N]->{S[i]:i=4*N}")?.expect("a proof");
