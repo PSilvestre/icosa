@@ -212,7 +212,7 @@ fn whole_tiles_lose_no_point() -> Result<()> {
 #[test]
 fn whole_tiles_have_every_point_of_any_map() -> Result<()> {
     type Tile = fn(i64, i64) -> (i64, i64);
-    type Clauses = &'static [&'static str];
+    type Lattice = (&'static [&'static str], fn(i64, i64) -> bool);
     let maps: [(&str, Tile); 6] = [
         ("[floor(i/4),floor(j/4),i,j]", |i, j| (i.div_euclid(4), j.div_euclid(4))),
         ("[floor(i/4)+floor(j/4),floor(i/4),i,j]", |i, j| {
@@ -225,7 +225,7 @@ fn whole_tiles_have_every_point_of_any_map() -> Result<()> {
         ("[floor(i/8),floor(i/2)%4,i,j]", |i, _| (i.div_euclid(8), i.div_euclid(2) % 4)),
         ("[floor(i/4),0,i%4,j]", |i, _| (i.div_euclid(4), 0)),
     ];
-    let strides: [(Clauses, fn(i64, i64) -> bool); 4] = [
+    let strides: [Lattice; 4] = [
         (&["i=i"], |_, _| true),
         (&["(i+j)%2=0"], |i, j| (i + j) % 2 == 0),
         (&["i%2=0 and j%2=0", "i%2=1 and j%2=1"], |i, j| (i + j) % 2 == 0),
