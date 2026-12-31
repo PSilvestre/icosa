@@ -136,8 +136,9 @@ fn facts_that_never_hold_are_an_error() -> Result<()> {
 
 #[test]
 fn too_many_copies_stop_with_a_limit() -> Result<()> {
-    let shape = Shape::default().form(Loops::at(0), Form::Unroll { by: 5000, aligned: false });
+    let shape = Shape::default().form(Loops::at(0), Form::Unroll { by: 50_000, aligned: false });
     let error = line()?.lower(&Set::universe(), &shape).expect_err("too large");
     assert!(matches!(error, icosa::Error::Limit(_)), "{error}");
+    assert!(error.to_string().contains("copy or separate fewer loops"), "{error}");
     Ok(())
 }

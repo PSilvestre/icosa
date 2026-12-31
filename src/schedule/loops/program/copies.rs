@@ -195,7 +195,7 @@ impl Flat {
         fresh: &mut Fresh,
     ) -> Result<(Names<'c>, Self)> {
         let range = merged(x, ranges, context)?;
-        let tests = range.tests(&Affine::variable(x));
+        let tests = range.tests_of(x);
         let mut best: Option<(Int, Affine, Names)> = None;
         for bound in &range.lower {
             let mut names = Names::new(context);

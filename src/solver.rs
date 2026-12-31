@@ -17,6 +17,7 @@ pub(crate) use linear::lower;
 mod piece;
 pub use piece::{Condition, Floor, Index, Piece};
 mod reduce;
+mod spans;
 use crate::name::{Assignment, Var};
 use crate::{Cap, Error, Int, Result};
 pub use affine::Affine;

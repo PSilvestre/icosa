@@ -717,8 +717,10 @@ pub(crate) enum Cap {
     AffineRankBranches,
     #[error("schedule coefficient width")]
     ScheduleCoefficientWidth,
-    #[error("calls and cells of one loop program")]
+    #[error("calls and cells of one loop program: copy or separate fewer loops")]
     LoopCopies,
+    #[error("alternatives in the condition of a mark")]
+    MarkTests,
     #[error("generated i128 constant")]
     GeneratedI128Constant,
 }

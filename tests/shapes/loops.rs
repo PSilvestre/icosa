@@ -231,3 +231,35 @@ fn a_need_or_a_mark_leaves_the_loops_as_they_are() -> Result<()> {
     assert_eq!((blocks.len(), calls(&blocks)), (1, 4));
     Ok(())
 }
+
+#[test]
+fn a_loop_can_have_thousands_of_copies() -> Result<()> {
+    let line = mapped("domain={S[i]:0<=i<4000}", "{S[i]->[i]}")?;
+    let copies = Shape::default().form(Loops::at(0), Form::Flat);
+    assert_eq!(calls(&line.lower(&Set::universe(), &copies)?), 4000);
+    Ok(())
+}
+
+#[test]
+fn a_condition_has_no_alternative_that_another_one_covers() -> Result<()> {
+    let two = mapped("domain=[N]->{S[i]:0<=i<10 and i<N;S[i]:6<=i<20 and i<2N}", "{S[i]->[i]}")?;
+    let shape = Shape::default().form(Loops::all(), Form::Mark("mark".into()));
+    for node in LoopNode::walk(&two.lower(&Set::universe(), &shape)?) {
+        if let LoopNode::If { any, .. } = node {
+            assert_eq!(any.len(), 1, "{node}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sums_of_floors_do_not_multiply_the_bounds() -> Result<()> {
+    let domain = "domain=[N]->{A[i,j]:-3<=i and 2i<=N-2 and 0<=j<5 and floor((i+N)/3)%2=1}";
+    let map = "{A[i,j]->[floor((-i-j)/4)+floor((j%3)/2),floor((-i-j)/4),i,j]}";
+    for node in LoopNode::walk(&mapped(domain, map)?.lower(&Set::universe(), &Shape::default())?) {
+        if let LoopNode::Scan { ranges, .. } = node {
+            assert!(ranges.iter().all(|range| range.lower.len() + range.upper.len() < 12));
+        }
+    }
+    Ok(())
+}

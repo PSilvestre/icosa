@@ -197,7 +197,8 @@ impl Selection {
         Ok(())
     }
 
-    /// Whether the request is for the loops of `site`.
+    /// Whether the request is for the loops of `site`. The selection keeps that it met them, or an
+    /// example outside its region.
     fn selects(&mut self, site: &Site, context: &Context) -> Result<bool> {
         if !self.fits(site.parts, site.level) {
             return Ok(false);

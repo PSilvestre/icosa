@@ -169,6 +169,11 @@ for t1 in [0, floor(($N - 2) / 2)]:
 
 If the point loop has another loop inside, move it inward with `Edit::Interchange` first.
 
+Generation stops with a `Limit` error after 16384 calls and cells beyond one per statement. Copies
+of several nested loops multiply, and so do separate loops of many statements. A mark is
+refused if its condition has more than 32 alternatives for one statement. Sums of floors that do
+not nest can cause that.
+
 ### Require a property
 
 `need` proves a property of the finished loops. If it does not hold, `lower` fails and
@@ -203,7 +208,8 @@ fn main() -> icosa::Result<()> {
 
 A value uses the loops around the call: inside a tile of 32, `i mod 32` is `x0 - 32 * t0`.
 Several values can share one relation, `{ S[i] -> [i mod 32, floor(i / 32)] }`, or have a name
-each.
+each. With more than about eight quotients, separate names are much faster: one relation solves
+them together.
 
 A relation from the name of a mark gives values to the mark. Its coordinates are the
 levels around the mark: `{ kernel[t0] -> [32] }`.

@@ -166,12 +166,12 @@ impl Context {
         if self.repeats(x, range)? {
             return Ok(None);
         }
-        self.counterexample(&range.tests(&Affine::variable(x)).project([x])?)
+        self.counterexample(&range.tests_of(x).project([x])?)
     }
 
     /// The iterations of `range` in some run of the loop, and the values around it.
     fn iterations(&self, x: Var, range: &LoopRange) -> Result<Option<(Int, String)>> {
-        let (tests, run) = self.sampled(x, &range.tests(&Affine::variable(x)))?;
+        let (tests, run) = self.sampled(x, &range.tests_of(x))?;
         let bounds = tests.image_bounds(&Affine::variable(x))?;
         let Some(bounds) = bounds else { return Ok(Some((Int::ZERO, run))) };
         let ends = bounds.max.zip(bounds.min);

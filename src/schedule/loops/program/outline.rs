@@ -1,5 +1,6 @@
 //! Kernels from marked nodes.
-use super::{LoopIndex, LoopNode, finish};
+use super::forms::outer;
+use super::{LoopIndex, LoopNode};
 use crate::{Affine, Name};
 use std::collections::BTreeSet;
 
@@ -47,7 +48,7 @@ impl Outliner {
         for mut node in nodes {
             node = match node {
                 LoopNode::Mark { name, indices, body, .. } if name == self.name => {
-                    let arguments: Vec<_> = finish::outer(&body).into_iter().collect();
+                    let arguments: Vec<_> = outer(&body).into_iter().collect();
                     let kernel = self.kernel(&arguments, body);
                     LoopNode::Launch { kernel, arguments, indices }
                 }

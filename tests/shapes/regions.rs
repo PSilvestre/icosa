@@ -155,6 +155,12 @@ fn whole_tiles_ignore_the_pieces_of_a_schedule() -> Result<()> {
         let expected: Set = "[N]->{[a]:0<=4a<=N-4}".parse()?;
         assert!(whole.is_equal(&expected)?, "{whole}");
     }
+    // Each piece writes the tile as another floor, which only its own remainders have.
+    let domain = "domain=[N]->{S[i,j]:0<=i<N and 0<=j<=i}";
+    let tile = "[floor(i/2)+floor((j-i)/4),floor(i/2),i,j]";
+    let one = mapped(domain, &format!("{{S[i,j]->{tile}}}"))?.whole(2)?;
+    let pieces = format!("{{S[i,j]->{tile}:i%2=0;S[i,j]->{tile}:i%2=1}}");
+    assert!(mapped(domain, &pieces)?.whole(2)?.is_equal(&one)?);
     Ok(())
 }
 

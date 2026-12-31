@@ -1,5 +1,5 @@
 //! Sets of values of the first levels.
-use super::partial::Fragment;
+use super::partial::{Fragment, is_quotient};
 use super::{Entry, Level, Schedule};
 use crate::algebra::{Side, Space};
 use crate::name::Var;
@@ -43,6 +43,19 @@ pub(super) struct Points {
     /// The same values of each statement, with the equalities between its levels. Only a cut
     /// needs them.
     pub(super) related: Option<Formula>,
+}
+
+impl Fragment {
+    /// The coordinates and the quotients without the bounds of the domain. The equalities and
+    /// strides that all instances share remain.
+    fn lattice(&self) -> Result<Formula> {
+        let arity = self.entry.space.arity();
+        let guard = self.entry.guard();
+        let quotients = guard.names().into_iter().filter(|&x| is_quotient(x, arity));
+        let instances = guard.clone().project(quotients)?;
+        let instances = BTreeMap::from([(self.entry.space.clone(), instances)]);
+        points(&Set::derived(instances, &[]).lattice_hull()?).and(&self.quotients)
+    }
 }
 
 impl Entry {
@@ -169,24 +182,33 @@ impl Schedule {
         let serial = self.serial();
         serial.check_depth(depth, "a tile")?;
         let domain = self.problem().domain();
-        let lattices = domain.lattice_hull()?;
         let all = serial.prefixes(domain, depth)?;
+        // The levels of a fragment hold on its own strides, but not beyond them.
+        let fragments = self.fragments()?;
+        let lattices: Vec<_> = fragments.iter().map(Fragment::lattice).collect::<Result<_>>()?;
         let mut broken = Formula::default();
-        for Fragment { entry, quotients, .. } in self.fragments()? {
-            let points_in = |set: &Set| {
-                set.points_in(entry.space()).cloned().unwrap_or_default().and(&quotients)
+        for (Fragment { entry, .. }, lattice) in fragments.iter().zip(&lattices) {
+            // The fragment, and those of the statement that have the other remainders.
+            let same = |other: &Entry, its: &Formula| {
+                std::ptr::eq(other, entry) || (other.space == entry.space && its != lattice)
             };
-            let (lattice, instances) = (points_in(&lattices)?, points_in(domain)?);
+            let around = fragments.iter().zip(&lattices).map(|(other, its)| (&other.entry, its));
+            let around: Vec<_> = around.filter(|(other, its)| same(other, its)).collect();
+            let instances =
+                domain.points_in(&entry.space).cloned().unwrap_or_default().and(lattice)?;
             // The points of the levels from `start` to `end`, which all count, without an instance.
             let missing = |start: usize, end: usize| {
-                let before = entry.values(entry.guard(), start)?;
-                let possible = before.and(&entry.values(&lattice, end)?)?;
+                let mut before = Formula::default();
+                for (other, _) in &around {
+                    before.append(other.values(other.guard(), start)?);
+                }
+                let possible = before.and(&entry.values(lattice, end)?)?;
                 let missing = without(&possible, &entry.values(&instances, end)?)?;
                 missing.project((depth..end).map(level))
             };
             let mut start = depth;
             for k in depth..entry.levels().len() {
-                let spans = entry.values(&lattice, k + 1)?.spans(level(k), &[])?;
+                let spans = entry.values(lattice, k + 1)?.spans(level(k), &[])?;
                 if spans.iter().any(|span| span.lower.is_empty() || span.upper.is_empty()) {
                     if start < k {
                         broken.append(missing(start, k)?);

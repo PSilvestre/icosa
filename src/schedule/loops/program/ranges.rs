@@ -1,10 +1,10 @@
 //! The ranges of a scan as short as the context allows.
 use super::context::Context;
 use super::{LoopRange, all, condition, either};
+use crate::Result;
 use crate::algebra::{Condition, Floor};
 use crate::name::Var;
 use crate::solver::Formula;
-use crate::{Affine, Result};
 
 /// One range of a scan with its tests here.
 struct Member {
@@ -64,7 +64,7 @@ impl Context {
         if (&a.phase, &a.step) != (&b.phase, &b.step) {
             return Ok(None);
         }
-        let tests = |range: &LoopRange| range.tests(&Affine::variable(x));
+        let tests = |range: &LoopRange| range.tests_of(x);
         let mut wide = a.free();
         for (own, other) in [(a, tests(b)), (b, tests(a))] {
             for part in own.each() {
@@ -141,7 +141,7 @@ impl Context {
 
     /// Whether every value of `x` in `range` is in `wide`.
     fn covers(&self, x: Var, wide: &LoopRange, range: &LoopRange) -> Result<bool> {
-        let tests = |range: &LoopRange| range.tests(&Affine::variable(x));
+        let tests = |range: &LoopRange| range.tests_of(x);
         self.proves(&tests(range), &tests(wide))
     }
 
@@ -152,7 +152,7 @@ impl Context {
             let Some(open) = self.open(&Formula::all([]), &guard)? else { return Ok(None) };
             range.guard = open.into_iter().map(condition).collect();
         }
-        let tests = range.tests(&Affine::variable(x));
+        let tests = range.tests_of(x);
         Ok(self.allows(&tests)?.then_some(Member { range, tests }))
     }
 
@@ -163,7 +163,7 @@ impl Context {
         }
         let guard = all(&range.guard);
         let bounds = LoopRange { guard: vec![], ..range.clone() };
-        let bounds = bounds.tests(&Affine::variable(x));
+        let bounds = bounds.tests_of(x);
         if let Some(open) = self.open(&bounds, &guard)? {
             range.guard = open.into_iter().map(condition).collect();
         }

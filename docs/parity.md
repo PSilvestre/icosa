@@ -56,6 +56,7 @@ polynomial over a set. Icosa sums [moments and weights](algebra.md#symbolic-coun
 | Keep marks of the schedule in the loops | ✓ | ✓ |
 | Move marked loops into kernels | ✓ | With callbacks and nested generation |
 | Mark parallel loops | For each level | ✓, or for each loop in a callback |
+| Generate a loop without an end | ✗, an `Unbounded` error. Give the end a parameter. | ✓ |
 | Turn a loop of at most one iteration into a test | ✓ | ✓ |
 | Bind point loops to processor or thread numbers | With a parameter in the domain of a kernel. It also occurs in the tests around the mark, so a host that starts all threads needs its own schedule. | With filters and a context |
 | Run callbacks during generation | ✗ | ✓ |

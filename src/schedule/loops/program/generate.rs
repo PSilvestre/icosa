@@ -20,7 +20,10 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// The calls and cells of one program beyond one per statement.
-const EXTRA: usize = 1024;
+const EXTRA: usize = 16384;
+
+/// The alternatives of one statement in the condition of a mark.
+const ALTERNATIVES: usize = 32;
 
 /// What the enclosing nodes prove, and what they leave to do.
 #[derive(Clone)]
@@ -111,7 +114,7 @@ impl<'a> Axis<'a> {
         let later = |own: Vec<(&Part, LoopRange)>| {
             let mut later = BTreeSet::new();
             for (part, range) in own {
-                later.extend(part.later(&range.tests(&Affine::variable(self.x)), context)?);
+                later.extend(part.later(&range.tests_of(self.x), context)?);
             }
             let covers = |a: &Clause, b: &Clause| a != b && a.iter().all(|atom| b.contains(atom));
             let all = later.clone();
@@ -248,7 +251,6 @@ impl Generator {
                 && part.marks.iter().all(|&(at, _)| at < level)
                 && !self.plan.touches(parts, level..width);
             if is_quiet {
-                self.spend(1)?;
                 return self.call(part, &scope.context);
             }
             if level < width && (closed || part.is_fixed(level)) {
@@ -461,10 +463,7 @@ impl Generator {
     ) -> Result<Vec<LoopNode>> {
         let site = segment.site(union(&segment.ranges, segment.x), scope);
         let Some(copies) = self.plan.copies(&site, &scope.context)? else {
-            let extent = Extent::Loop(segment.x);
-            return self.settled(&site, &extent, scope, |generator, scope| {
-                generator.rolled(segment, scope)
-            });
+            return self.settled_loop(&site, segment, scope);
         };
         let mut nodes = Vec::new();
         for cell in self.even(segment.cell.clone(), segment.x, &scope.context)? {
@@ -497,27 +496,21 @@ impl Generator {
         if !context.allows(&union(blocks, q))? {
             // The loop is shorter than a block.
             let site = segment.site(union(&segment.ranges, x), scope);
-            let nodes = self.settled(&site, &Extent::Loop(x), scope, |generator, scope| {
-                generator.rolled(segment, scope)
-            })?;
-            return Ok(names.bind(nodes));
+            return Ok(names.bind(self.settled_loop(&site, segment, scope)?));
         }
         let [before, _, after] = apart(&segment.cell, all.cut(), x, context)?;
         let mut nodes = Vec::new();
         if let Some(before) = axis.segment(before, context)? {
             nodes = self.rolled(&before, scope)?;
         }
-        let site = segment.site(all.covered().tests(&Affine::variable(x)), scope);
+        let site = segment.site(all.covered().tests_of(x), scope);
         nodes.extend(self.settled(&site, &Extent::Loop(q), scope, |generator, scope| {
             let context = point(blocks.iter()).map(|value| scope.context.equals(q, value));
             let context = context.as_ref().unwrap_or(&scope.context).within(q, blocks)?;
             let around = scope.clone().under(context);
             let mut copies = Vec::new();
             for c in 0..by {
-                let value = all.value(c);
-                let inner = around.bind(level, x, all.values(), Some(&value))?;
-                let body = generator.lower(&segment.parts, level + 1, &inner)?;
-                copies.extend(let_node(x, value, body));
+                copies.extend(generator.copy(segment, all.values(), &all.value(c), &around)?);
             }
             if copies.is_empty() {
                 return Ok(copies);
@@ -532,7 +525,7 @@ impl Generator {
 
     /// A copy of the body for each value of the index.
     fn flat(&mut self, segment: &Segment, scope: &Scope) -> Result<Vec<LoopNode>> {
-        let &Segment { x, level, ref ranges, .. } = segment;
+        let &Segment { x, ref ranges, .. } = segment;
         let mut fresh = scope.fresh;
         let (names, all) = Flat::new(x, ranges, &scope.context, &mut fresh)?;
         self.afford(all.values().len())?;
@@ -552,15 +545,38 @@ impl Generator {
                     if here.is_empty() {
                         continue;
                     }
-                    let inner = scope.bind(level, x, ranges, Some(&value))?;
-                    let body = generator.lower(&segment.parts, level + 1, &inner)?;
-                    if !body.is_empty() {
-                        nodes.extend(scope.context.guarded(here, let_node(x, value, body))?);
+                    let copy = generator.copy(segment, ranges, &value, scope)?;
+                    if !copy.is_empty() {
+                        nodes.extend(scope.context.guarded(here, copy)?);
                     }
                 }
                 Ok(nodes)
             })?;
         Ok(names.bind(nodes))
+    }
+
+    /// The body of `segment` where the index, one of `values`, is `value`.
+    fn copy(
+        &mut self,
+        segment: &Segment,
+        values: &[LoopRange],
+        value: &Affine,
+        scope: &Scope,
+    ) -> Result<Vec<LoopNode>> {
+        let &Segment { x, level, .. } = segment;
+        let inner = scope.bind(level, x, values, Some(value))?;
+        Ok(let_node(x, value.clone(), self.lower(&segment.parts, level + 1, &inner)?))
+    }
+
+    /// The loop of `segment` without copies, with its needs and its mark.
+    fn settled_loop(
+        &mut self,
+        site: &Site,
+        segment: &Segment,
+        scope: &Scope,
+    ) -> Result<Vec<LoopNode>> {
+        let extent = Extent::Loop(segment.x);
+        self.settled(site, &extent, scope, |generator, scope| generator.rolled(segment, scope))
     }
 
     /// The nodes of `body`, which are the loops of `site`, with their needs proved and inside
@@ -639,7 +655,11 @@ impl Generator {
         }
         let mut any = Vec::new();
         for part in *parts {
-            any.extend(part.runs(tests, *x)?);
+            let own = part.runs(tests, *x)?;
+            if own.len() > ALTERNATIVES {
+                return Err(Error::cap(Cap::MarkTests));
+            }
+            any.extend(own);
         }
         scope.context.guarded(any, nodes)
     }

@@ -22,6 +22,7 @@ mod context;
 mod copies;
 mod cuts;
 mod finish;
+mod forms;
 mod generate;
 mod guards;
 mod index;
@@ -40,7 +41,7 @@ use crate::schedule::{Schedule, Shape};
 use crate::solver::{Atom, Formula, Test, known};
 use crate::{Affine, Error, Int, Name, Result, Set, invalid};
 use context::Context;
-pub(super) use finish::outer;
+pub(super) use forms::outer;
 use num_traits::One;
 pub use outline::{Kernel, outline};
 use request::Plan;
@@ -192,6 +193,11 @@ impl LoopRange {
             Atom(x.clone() - self.phase.clone(), Test::Divisible(self.step.clone(), true))
         });
         Formula::all(self.guard.iter().map(atom).chain(lower).chain(upper).chain(stride))
+    }
+
+    /// The same for a variable.
+    fn tests_of(&self, x: Var) -> Formula {
+        self.tests(&Affine::variable(x))
     }
 }
 
