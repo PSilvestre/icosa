@@ -48,10 +48,10 @@ fn conditions(py: Python<'_>, guards: &[Condition]) -> PyResult<Tuple> {
     )
 }
 
-fn range(
-    py: Python<'_>,
-    r: &LoopRange,
-) -> PyResult<(Tuple, Tuple, (Integer, Tuple), Integer, Tuple)> {
+/// The lower and upper bounds, the phase, the step and the guard.
+type Range = (Tuple, Tuple, (Integer, Tuple), Integer, Tuple);
+
+fn range(py: Python<'_>, r: &LoopRange) -> PyResult<Range> {
     let bounds = |terms: &[Floor]| tuple(py, terms.iter().map(|f| floor(py, f)));
     let (lower, upper) = (bounds(&r.lower)?, bounds(&r.upper)?);
     Ok((lower, upper, form(py, &r.phase)?, big(&r.step), conditions(py, &r.guard)?))
