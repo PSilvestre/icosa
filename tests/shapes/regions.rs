@@ -177,3 +177,13 @@ fn whole_tiles_of_two_levels_are_one_piece() -> Result<()> {
     assert!(whole.is_equal(&"[N]->{[a]:0<=16a<=N-16}".parse()?)?, "{whole}");
     Ok(())
 }
+
+#[test]
+fn a_cut_is_not_between_pieces_that_touch() -> Result<()> {
+    let line = mapped("domain=[N]->{S[i]:0<=i<N}", "{S[i]->[i]}")?;
+    let region = |text: &str| Ok::<_, icosa::Error>(Shape::default().cut(text.parse()?));
+    let one = line.lower(&Set::universe(), &region("{[a]:4<=a<12}")?)?;
+    let two = line.lower(&Set::universe(), &region("{[a]:4<=a<7;[a]:7<=a<12}")?)?;
+    assert_eq!(text(&two), text(&one));
+    Ok(())
+}

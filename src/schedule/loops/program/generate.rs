@@ -215,7 +215,7 @@ impl Generator {
         let axis = Axis { x, level, parts: &parts, varies: value.is_none() };
         let mut cells = vec![ranges];
         for region in &scope.prefix.regions {
-            for cut in region.cuts(x, level)? {
+            for cut in region.cuts(x, level, &scope.context)? {
                 cells = self.budget.refine(cells, &cut, x, &scope.context)?;
             }
         }

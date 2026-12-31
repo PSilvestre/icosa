@@ -19,19 +19,28 @@ use std::rc::Rc;
 pub(super) struct Region {
     depth: usize,
     inside: Formula,
-    outside: Formula,
+    /// The complement, if a request selects loops in the region. A union of many pieces has a
+    /// large one.
+    outside: Option<Formula>,
     /// The points where the scans are cut, if they are. Each clause states the values that the
     /// levels before it determine.
     cut: Option<Formula>,
 }
 
 impl Region {
-    fn new(points: Points, fixed: &BTreeMap<Var, Affine>) -> Result<Self> {
+    fn new(points: Points, fixed: &BTreeMap<Var, Affine>) -> Self {
         let Points { depth, inside, related } = points;
         let inside = inside.replace(known(fixed));
-        let outside = Formula::all([]).minus(&inside)?;
         let cut = related.map(|points| points.replace(known(fixed)));
-        Ok(Self { depth, inside, outside, cut })
+        Self { depth, inside, outside: None, cut }
+    }
+
+    /// Find the complement, so that a request can select loops in the region.
+    fn select(&mut self) -> Result<()> {
+        if self.outside.is_none() {
+            self.outside = Some(Formula::all([]).minus(&self.inside)?);
+        }
+        Ok(())
     }
 
     /// Why loops can lie partly in the region.
@@ -62,27 +71,30 @@ impl Region {
         let at = |points: &Formula| points.substitute(x, value);
         Self {
             inside: at(&self.inside),
-            outside: at(&self.outside),
+            outside: self.outside.as_ref().map(at),
             cut: self.cut.as_ref().map(at),
             ..*self
         }
     }
 
     /// Where to cut the scan of `x`, the value of `level`. A test of only parameters waits for the
-    /// last level, whose loops the bounds mostly decide.
-    pub(super) fn cuts(&self, x: Var, level: usize) -> Result<Vec<Cut>> {
+    /// last level, whose loops the bounds mostly decide. There the pieces of the region that touch
+    /// count as one.
+    pub(super) fn cuts(&self, x: Var, level: usize, context: &Context) -> Result<Vec<Cut>> {
         let Some(cut) = self.cut.as_ref().filter(|_| self.is_open(level)) else {
             return Ok(Vec::new());
         };
         let inner: Vec<_> = (level + 1..self.depth).map(|k| Side::Temporary.var(k)).collect();
         let points = cut.substitute(Side::Temporary.var(level), &Affine::variable(x));
         let mut cuts = Cut::covers(&points, x, &inner)?;
-        if !inner.is_empty() {
-            let reads_index =
-                |test: &Condition| test.form.variables().any(|x| !matches!(x, Var::Parameter(_)));
-            for cut in &mut cuts {
-                cut.guard.retain(reads_index);
-            }
+        if inner.is_empty() {
+            let ranges = context.distinct(x, cuts.into_iter().map(Cut::range))?;
+            return Ok(context.connected(x, ranges)?.iter().map(Cut::from).collect());
+        }
+        let reads_index =
+            |test: &Condition| test.form.variables().any(|x| !matches!(x, Var::Parameter(_)));
+        for cut in &mut cuts {
+            cut.guard.retain(reads_index);
         }
         Ok(cuts)
     }
@@ -95,7 +107,8 @@ impl Region {
         context: &Context,
         inside: bool,
     ) -> Result<Option<String>> {
-        let points = if inside { &self.inside } else { &self.outside };
+        let points = if inside { Some(&self.inside) } else { self.outside.as_ref() };
+        let Some(points) = points else { return Ok(None) };
         let near = points.and(tests)?;
         if context.example(&near)?.is_none() {
             return Ok(None);
@@ -260,18 +273,20 @@ impl Plan {
         let mut sets: Vec<&Set> = Vec::new();
         for set in &shape.cuts {
             if !sets.contains(&set) {
-                regions.push(Region::new(cut(set)?, fixed)?);
+                regions.push(Region::new(cut(set)?, fixed));
                 sets.push(set);
             }
         }
         // A request shares the region of a cut.
         let mut place = |set| -> Result<usize> {
-            if let Some(known) = sets.iter().position(|&old| old == set) {
-                return Ok(known);
+            let known = sets.iter().position(|&old| old == set);
+            if known.is_none() {
+                regions.push(Region::new(region(set)?, fixed));
+                sets.push(set);
             }
-            regions.push(Region::new(region(set)?, fixed)?);
-            sets.push(set);
-            Ok(sets.len() - 1)
+            let k = known.unwrap_or(sets.len() - 1);
+            regions[k].select()?;
+            Ok(k)
         };
         let mut selected = |loops: &'s Loops| -> Result<Selection> {
             let region = loops.region.as_ref().map(&mut place).transpose()?;

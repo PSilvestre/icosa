@@ -124,9 +124,10 @@ piece counts with the equalities and strides of its own instances. If such a str
 the computation can take seconds.
 
 A cut is at the bounds of the region. A remainder, as in `{ [t0] : t0 % 2 = 0 }`, does not cut
-a loop. A loop that the region does not reach stays whole. Every piece of a region adds cuts to
-all loops around it, so generation can take long for a region with many pieces, or with
-instances that a skewed level mixes. `Set::piece_count` shows the number.
+a loop. A loop that the region does not reach stays whole. Generation can take
+seconds for a region with dozens of pieces, or with instances that a skewed level mixes.
+`Set::piece_count` shows the number. Copies at many levels of a skewed nest can take longer,
+because each copy has its own proofs.
 
 ### Choose a form
 

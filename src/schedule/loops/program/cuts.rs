@@ -44,6 +44,12 @@ impl From<&LoopRange> for Cut {
 }
 
 impl Cut {
+    /// The range of every value in this cut.
+    pub(super) fn range(self) -> LoopRange {
+        let Self { lower, upper, guard } = self;
+        LoopRange { guard, lower, upper, phase: Affine::default(), step: Int::from(1) }
+    }
+
     /// Intervals that cover the values of `x` in each clause of `points`, for all values of
     /// `inner`.
     pub(super) fn covers(points: &Formula, x: Var, inner: &[Var]) -> Result<Vec<Self>> {
