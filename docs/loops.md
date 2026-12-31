@@ -73,11 +73,25 @@ for t0 in [0, floor(($N - 32) / 32)]:
 their own, where the inner loop runs 8 blocks of 4 iterations. The last, partial tile
 gets another loop. `Need::Fixed` proves the constant count.
 
+The same in Python:
+
+```python
+import icosa as ic
+
+problem = ic.Problem(ic.Set("[N] -> { S[i] : 0 <= i < N }"), [])
+tiled = problem.solve().edit([ic.Edit.tile([32])])
+full = tiled.whole(1)
+inner = ic.Loops.at(1).within(full)
+shape = ic.Shape().cut(full).form(inner, ic.Form.unroll(4)).need(inner, "fixed")
+text = tiled.loops(shape=shape)
+assert "for t4 in [0, 7]:" in text
+```
+
 ### Select loops
 
 | Selection | Loops |
 |---|---|
-| `Loops::all()` | Every loop |
+| `Loops::all()` | The loops of every level |
 | `Loops::at(level)` | The loops of one level of the schedule |
 | `Loops::marked(name, offset)` | The level `offset` places after a mark of the schedule, inside the mark |
 | `.within(region)` | Of these, only the loops that lie wholly in the region |
@@ -100,14 +114,19 @@ cut the region first, so that it has loops of its own.
   them from the others.
 
 `whole(depth)` returns the tiles, as values of the first `depth` levels, from which
-the bounds of the domain remove no point. Skewed tiles work too, and so does a wavefront,
+the bounds of the domain remove no point. With several statements this holds for each
+statement that has an instance in the tile. To keep only the tiles that all of them reach,
+intersect with the tiles of each statement. Skewed tiles work too, and so does a wavefront,
 whose first level is a sum of tile indices. A level without a constant
 extent for a fixed tile does not count. A stride that all instances share, such as
-`(i + j) % 2 = 0`, is not a bound. If such a stride relates two coordinates of a skewed tile,
+`(i + j) % 2 = 0`, is not a bound. If a map gives a statement its levels in pieces, each
+piece counts with the equalities and strides of its own instances. If such a stride relates two coordinates of a skewed tile,
 the computation can take seconds.
 
 A cut is at the bounds of the region. A remainder, as in `{ [t0] : t0 % 2 = 0 }`, does not cut
-a loop. A loop that the region does not reach stays whole.
+a loop. A loop that the region does not reach stays whole. Every piece of a region adds cuts to
+all loops around it, so generation can take long for a region with many pieces, or with
+instances that a skewed level mixes. `Set::piece_count` shows the number.
 
 ### Choose a form
 
@@ -116,9 +135,9 @@ different kinds add up.
 
 | Kind | Form | Result |
 |---|---|---|
-| Separation | `Whole` | One loop, with tests where statements need them. If no single pair of bounds describes its values, as for `i < N` or `i < M`, the loop runs over a union of ranges. `Separate` avoids that. |
+| Separation | `Whole` | One loop, with tests where statements need them. If no single pair of bounds describes its values, as for `i < N` or `i < M`, the loop runs over a union of ranges. `Separate` avoids that between statements. |
 | | `Separate` | A new loop wherever a statement starts or stops, also at a parameter |
-| Copies | `Unroll { by, aligned }` | A loop over blocks of `by` iterations with one copy for each, and loops for the rest |
+| Copies | `Unroll { by, aligned }` | A loop over blocks of `by` iterations with one copy for each, and loops for the rest. With several upper bounds the rest runs over a union: cut where one bound is the least to avoid that. |
 | | `Flat` | One copy for each iteration and no loop. The loop needs a constant bound. |
 | Mark | `Mark(name)` | A `LoopNode::Mark` around each loop |
 

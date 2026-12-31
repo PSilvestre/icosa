@@ -161,6 +161,11 @@ fn whole_tiles_ignore_the_pieces_of_a_schedule() -> Result<()> {
     let one = mapped(domain, &format!("{{S[i,j]->{tile}}}"))?.whole(2)?;
     let pieces = format!("{{S[i,j]->{tile}:i%2=0;S[i,j]->{tile}:i%2=1}}");
     assert!(mapped(domain, &pieces)?.whole(2)?.is_equal(&one)?);
+    // Two of three remainders share no stride, but their piece says nothing about the third.
+    let domain = "domain=[N]->{S[i,j]:0<i<=N and 1-i<=j<N-i and (i-j)%3=0}";
+    let map = "{S[i,j]->[floor(i/2),floor((j-i)/4),i,j]:(i+j)%3=0 or (i+j)%3=1;S[i,j]->[floor(i/2),j-i,i,j]:(i+j)%3=2}";
+    let whole = mapped(domain, map)?.whole(2)?;
+    assert!("[N]->{[3,-2]:N=8}".parse::<Set>()?.is_subset(&whole)?, "{whole}");
     Ok(())
 }
 

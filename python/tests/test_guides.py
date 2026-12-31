@@ -41,7 +41,7 @@ class GuideTests(unittest.TestCase):
                 run_example(source, str(guide), {})
 
     def test_examples_of_a_page_build_on_each_other(self):
-        for name in ("objectives", "plotting", "scheduling"):
+        for name in ("loops", "objectives", "plotting", "scheduling"):
             guide = ROOT / f"docs/{name}.md"
             sources = examples(guide)
             self.assertTrue(sources)

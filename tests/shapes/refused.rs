@@ -142,3 +142,12 @@ fn too_many_copies_stop_with_a_limit() -> Result<()> {
     assert!(error.to_string().contains("copy or separate fewer loops"), "{error}");
     Ok(())
 }
+
+#[test]
+fn a_block_of_copies_without_calls_also_counts() -> Result<()> {
+    let sparse = mapped("domain=[N]->{S[i]:0<=i<N and i%1000<2}", "{S[i]->[i]}")?;
+    let shape = Shape::default().form(Loops::at(0), Form::Unroll { by: 1 << 30, aligned: false });
+    let error = sparse.lower(&Set::universe(), &shape).expect_err("too large");
+    assert!(matches!(error, icosa::Error::Limit(_)), "{error}");
+    Ok(())
+}

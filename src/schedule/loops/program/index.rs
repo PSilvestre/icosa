@@ -21,7 +21,11 @@ pub(super) struct Lookup {
 /// A point of `space` where `points` hold.
 fn sample(space: &Space, points: Formula) -> Result<Option<String>> {
     let set = Set::derived(BTreeMap::from([(space.clone(), points)]), &[]);
-    Ok(set.sample()?.map(|(point, _)| point.to_string()))
+    Ok(set.sample()?.map(|(point, parameters)| {
+        let parameters: Vec<_> = parameters.iter().map(|(x, n)| format!("{x} = {n}")).collect();
+        let place = if parameters.is_empty() { "" } else { " for " };
+        format!("{point}{place}{}", parameters.join(", "))
+    }))
 }
 
 /// The inputs with two outputs in `pairs`, of which each has `arity` coordinates.

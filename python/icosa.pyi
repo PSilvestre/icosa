@@ -195,6 +195,7 @@ def outline(nodes: Sequence[LoopNode], name: str, /) -> tuple[tuple[LoopNode, ..
 
 @final
 class Loops:
+    """The loops that a request is for."""
     def __new__(cls, _: _Never, /) -> NoReturn: ...
     @staticmethod
     def all() -> Loops: ...
@@ -202,10 +203,12 @@ class Loops:
     def at(level: int) -> Loops: ...
     @staticmethod
     def marked(name: str, offset: int = 0) -> Loops: ...
-    def within(self, region: Set) -> Loops: ...
+    def within(self, region: Set) -> Loops:
+        """Of these loops, only those that lie wholly in `region`. Cut the region first."""
 
 @final
 class Form:
+    """The form of a loop. The last one of each kind wins: separation, copies and mark."""
     def __new__(cls, _: _Never, /) -> NoReturn: ...
     def __eq__(self, other: object, /) -> bool: ...
     @staticmethod
@@ -221,11 +224,15 @@ class Form:
 
 @final
 class Shape:
+    """Requests for the form of the loops. Each method returns a new shape."""
     def __init__(self) -> None: ...
-    def cut(self, region: Set) -> Shape: ...
+    def cut(self, region: Set) -> Shape:
+        """Give `region`, values of the first levels or instances, loops of its own."""
     def form(self, loops: Loops, form: Form) -> Shape: ...
-    def need(self, loops: Loops, need: Literal["fixed", "plain"]) -> Shape: ...
-    def index(self, name: str, relation: Relation) -> Shape: ...
+    def need(self, loops: Loops, need: Literal["fixed", "plain"]) -> Shape:
+        """Prove a constant number of iterations, or that nothing inside depends on a test."""
+    def index(self, name: str, relation: Relation) -> Shape:
+        """Give each call, or each mark, the values of `relation`."""
 
 @final
 class Set:
@@ -738,7 +745,8 @@ class Rewrite:
 
 @final
 class Schedule:
-    def whole(self, depth: int) -> Set: ...
+    def whole(self, depth: int) -> Set:
+        """The tiles, as values of the first `depth` levels, that lose no point to a bound."""
     def loop_tree(self, *, context: Set | _Params | None = None, shape: Shape | None = None) -> tuple[LoopNode, ...]: ...
     def groups(self) -> tuple[ScheduleGroup, ...]: ...
     @property

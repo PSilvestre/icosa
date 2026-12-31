@@ -143,7 +143,7 @@ impl Context {
     /// A scan that never runs twice without its loop: the only value and the tests that it is
     /// there.
     fn without_loop(&self, node: &mut LoopNode) -> Result<()> {
-        let LoopNode::Scan { index, ranges, count: None, body, .. } = node else { return Ok(()) };
+        let LoopNode::Scan { index, ranges, body, .. } = node else { return Ok(()) };
         let [range] = ranges.as_slice() else { return Ok(()) };
         let x = index.var();
         let LoopRange { lower, upper, phase, step, .. } = range;

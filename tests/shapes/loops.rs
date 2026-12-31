@@ -263,3 +263,32 @@ fn sums_of_floors_do_not_multiply_the_bounds() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_fixed_count_leaves_a_loop_that_runs_once_as_a_value() -> Result<()> {
+    let sparse = mapped("domain=[N]->{S[i,k]:0<=i<N and 4k<=i+3 and i<=4k}", "{S[i,k]->[i,k]}")?;
+    let shape = Shape::default().need(Loops::at(1), Need::Fixed);
+    let usual = sparse.lower(&Set::universe(), &Shape::default())?;
+    assert_eq!(text(&sparse.lower(&Set::universe(), &shape)?), text(&usual));
+    Ok(())
+}
+
+#[test]
+fn a_mark_is_around_levels_and_not_around_the_search_of_a_coordinate() -> Result<()> {
+    let sum = mapped("domain=[N]->{S[i,j]:0<=i<5 and 0<=j<N}", "{S[i,j]->[3i+5j]}")?;
+    let shape = Shape::default().form(Loops::all(), Form::Mark("mark".into()));
+    let nodes = sum.lower(&Set::universe(), &shape)?;
+    let marks = LoopNode::walk(&nodes).filter(|node| matches!(node, LoopNode::Mark { .. }));
+    assert_eq!(marks.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_mark_can_read_a_level_that_a_later_one_repeats() -> Result<()> {
+    let line = mapped("domain=[N]->{S[i]:0<=i<N}", "{S[i]->[i,i%4,i]}")?;
+    let shape = Shape::default()
+        .form(Loops::at(2), Form::Mark("mark".into()))
+        .index("v", "{mark[a,b]->[a+b]}".parse()?);
+    check(&line, &shape, -1..12, plain)?;
+    Ok(())
+}

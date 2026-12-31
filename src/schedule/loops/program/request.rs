@@ -163,13 +163,14 @@ struct Selection {
 
 /// Whether `loops` can be at `level` of `part`.
 fn fits(loops: &Loops, part: &Part, level: usize) -> bool {
-    match loops.place {
-        Place::All => true,
-        Place::Level(at) => at == level,
-        Place::Mark(name, offset) => {
-            part.marks.iter().any(|&(at, mark)| mark == name && at + offset == level)
+    level < part.levels.len()
+        && match loops.place {
+            Place::All => true,
+            Place::Level(at) => at == level,
+            Place::Mark(name, offset) => {
+                part.marks.iter().any(|&(at, mark)| mark == name && at + offset == level)
+            }
         }
-    }
 }
 
 impl Selection {

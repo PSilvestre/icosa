@@ -4,9 +4,10 @@ use super::{Entry, Level, Schedule};
 use crate::algebra::{Side, Space};
 use crate::name::Var;
 use crate::runtime::Limit;
-use crate::solver::Formula;
-use crate::{Error, Name, Result, Set, invalid};
+use crate::solver::{Clause, Formula};
+use crate::{Error, Name, Result, Set, Test, invalid};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 fn tuples(depth: usize, points: Formula) -> Result<Set> {
     let space = Space::tuple(Name::ANONYMOUS, depth)?;
@@ -46,15 +47,28 @@ pub(super) struct Points {
 }
 
 impl Fragment {
-    /// The coordinates and the quotients without the bounds of the domain. The equalities and
-    /// strides that all instances share remain.
+    /// The coordinates and the quotients where the levels of the fragment hold, without the bounds
+    /// of the domain: the equalities and strides that all its instances share, and the remainders
+    /// that they have.
     fn lattice(&self) -> Result<Formula> {
         let arity = self.entry.space.arity();
         let guard = self.entry.guard();
         let quotients = guard.names().into_iter().filter(|&x| is_quotient(x, arity));
         let instances = guard.clone().project(quotients)?;
+        let tests: BTreeSet<Clause> = instances
+            .clauses()
+            .iter()
+            .map(|row| {
+                row.iter().filter(|a| matches!(a.1, Test::Divisible(_, true))).cloned().collect()
+            })
+            .collect();
+        let mut remainders = Formula::default();
+        for row in tests {
+            remainders.append(Formula::all(row));
+        }
         let instances = BTreeMap::from([(self.entry.space.clone(), instances)]);
-        points(&Set::derived(instances, &[]).lattice_hull()?).and(&self.quotients)
+        let hull = points(&Set::derived(instances, &[]).lattice_hull()?);
+        hull.and(&remainders)?.and(&self.quotients)
     }
 }
 
@@ -69,6 +83,23 @@ impl Entry {
         let inputs: Vec<_> =
             values.names().into_iter().filter(|&x| Side::Input.index(x).is_some()).collect();
         values.project(inputs)
+    }
+
+    /// The runs of levels from `depth` on that have bounds at the coordinates in `lattice`, for
+    /// fixed values of the levels before them.
+    fn counted(&self, lattice: &Formula, depth: usize) -> Result<Vec<Range<usize>>> {
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        for k in depth..self.levels.len() {
+            let spans = self.values(lattice, k + 1)?.spans(level(k), &[])?;
+            if spans.iter().any(|span| span.lower.is_empty() || span.upper.is_empty()) {
+                continue;
+            }
+            match runs.last_mut() {
+                Some(run) if run.end == k => run.end += 1,
+                _ => runs.push(k..k + 1),
+            }
+        }
+        Ok(runs)
     }
 }
 
@@ -175,49 +206,36 @@ impl Schedule {
     ///
     /// A later level counts if its values are bounded for fixed values of the levels before it,
     /// also without the bounds of the domain. Then each of these values has an instance, for each
-    /// statement in the tile. A level that does not count keeps the values that occur. Equalities
-    /// and strides that all instances of a statement share are not bounds, and neither are the
-    /// tests between the pieces of its schedule.
+    /// statement that has one in the tile. A level that does not count keeps the values that occur.
+    /// Equalities and strides that all instances of a statement share are not bounds.
+    ///
+    /// A map can give a statement its levels in pieces. Then the levels of a piece hold for the
+    /// equalities, strides and remainders of its instances, such as `i % 3 = 0 or i % 3 = 1`, and
+    /// no piece tells the level of a point that has none of these. A test `i % 3 != 2` is not
+    /// such a remainder. Two pieces that differ only by a bound count alone, each in the
+    /// tiles that it reaches.
     pub fn whole(&self, depth: usize) -> Result<Set> {
         let serial = self.serial();
         serial.check_depth(depth, "a tile")?;
         let domain = self.problem().domain();
         let all = serial.prefixes(domain, depth)?;
-        // The levels of a fragment hold on its own strides, but not beyond them.
         let fragments = self.fragments()?;
         let lattices: Vec<_> = fragments.iter().map(Fragment::lattice).collect::<Result<_>>()?;
         let mut broken = Formula::default();
         for (Fragment { entry, .. }, lattice) in fragments.iter().zip(&lattices) {
-            // The fragment, and those of the statement that have the other remainders.
-            let same = |other: &Entry, its: &Formula| {
-                std::ptr::eq(other, entry) || (other.space == entry.space && its != lattice)
-            };
-            let around = fragments.iter().zip(&lattices).map(|(other, its)| (&other.entry, its));
-            let around: Vec<_> = around.filter(|(other, its)| same(other, its)).collect();
-            let instances =
-                domain.points_in(&entry.space).cloned().unwrap_or_default().and(lattice)?;
-            // The points of the levels from `start` to `end`, which all count, without an instance.
-            let missing = |start: usize, end: usize| {
+            let others = fragments.iter().zip(&lattices);
+            let others = others.filter(|(f, its)| f.entry.space == entry.space && *its != lattice);
+            let around: Vec<&Entry> = others.map(|(f, _)| &f.entry).chain([entry]).collect();
+            let instances = domain.points_in(&entry.space).cloned().unwrap_or_default();
+            let instances = instances.and(lattice)?;
+            for Range { start, end } in entry.counted(lattice, depth)? {
                 let mut before = Formula::default();
-                for (other, _) in &around {
-                    before.append(other.values(other.guard(), start)?);
+                for entry in &around {
+                    before.append(entry.values(entry.guard(), start)?);
                 }
                 let possible = before.and(&entry.values(lattice, end)?)?;
                 let missing = without(&possible, &entry.values(&instances, end)?)?;
-                missing.project((depth..end).map(level))
-            };
-            let mut start = depth;
-            for k in depth..entry.levels().len() {
-                let spans = entry.values(lattice, k + 1)?.spans(level(k), &[])?;
-                if spans.iter().any(|span| span.lower.is_empty() || span.upper.is_empty()) {
-                    if start < k {
-                        broken.append(missing(start, k)?);
-                    }
-                    start = k + 1;
-                }
-            }
-            if start < entry.levels().len() {
-                broken.append(missing(start, entry.levels().len())?);
+                broken.append(missing.project((depth..end).map(level))?);
             }
         }
         // The part of each broken tile that `all` does not imply is often one bound.

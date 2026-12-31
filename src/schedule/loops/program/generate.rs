@@ -6,21 +6,17 @@
 //! proves the needs of the finished loops and puts them inside their mark.
 use super::context::Context;
 use super::copies::{Blocks, Flat, Fresh};
-use super::cuts::{self, Cell, Cut};
+use super::cuts::{self, Axis, Budget, Cell, Segment, apart};
 use super::parts::{Part, groups, joined, present};
 use super::proof::Extent;
 use super::request::{Copies, Plan, Prefix, Separation, Site};
 use super::{Indices, LoopIndex, LoopNode, LoopRange, index, point, union};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
-use crate::solver::{Clause, Formula};
+use crate::solver::Formula;
 use crate::{Affine, Cap, Error, Name, Result, invalid};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::rc::Rc;
-
-/// The calls and cells of one program beyond one per statement.
-const EXTRA: usize = 16384;
 
 /// The alternatives of one statement in the condition of a mark.
 const ALTERNATIVES: usize = 32;
@@ -62,88 +58,6 @@ impl Scope {
     }
 }
 
-/// One index and the statements inside it.
-struct Axis<'a> {
-    x: Var,
-    level: usize,
-    parts: &'a [Part],
-    /// Whether the index can have several values.
-    varies: bool,
-}
-
-impl<'a> Axis<'a> {
-    /// The segment over the ranges of `cell`, if one of them has a value in `context`.
-    fn segment(&self, cell: Cell, context: &Context) -> Result<Option<Segment<'a>>> {
-        let ranges = context.distinct(self.x, cell.iter().map(|(_, range)| range.clone()))?;
-        let ranges = context.connected(self.x, ranges)?;
-        let own = cell.chunk_by(|a, b| a.0 == b.0).map(|own| &self.parts[own[0].0]);
-        let is_whole = own.clone().count() == self.parts.len();
-        let parts = if is_whole { self.parts.into() } else { own.cloned().collect() };
-        let &Self { x, level, .. } = self;
-        Ok((!ranges.is_empty()).then_some(Segment { x, level, cell, ranges, parts }))
-    }
-
-    /// `cells`, where neighbours are one cell if one loop can run both without a new test.
-    fn joined(&self, cells: Vec<Cell>, context: &Context) -> Result<Vec<Cell>> {
-        let mut joined: Vec<Cell> = Vec::with_capacity(cells.len());
-        for cell in cells {
-            if let Some(last) = joined.last_mut()
-                && self.agree(last, &cell, context)?
-            {
-                let mut both: Cell = last.iter().chain(&cell).cloned().collect();
-                both.sort_by_key(|(part, _)| *part);
-                let segment = self.segment(both, context)?;
-                if let Some(Segment { cell, ranges, .. }) = segment
-                    && ranges.len() == 1
-                {
-                    *last = cell;
-                    continue;
-                }
-            }
-            joined.push(cell);
-        }
-        Ok(joined)
-    }
-
-    /// Whether the same statements run in both cells, with the same tests in the body.
-    fn agree(&self, a: &Cell, b: &Cell, context: &Context) -> Result<bool> {
-        let of = |cell: &Cell, twin: &Part| -> Vec<_> {
-            let part = |(i, range): &(usize, LoopRange)| (&self.parts[*i], range.clone());
-            cell.iter().map(part).filter(|(part, _)| part.is_twin(twin, self.level + 1)).collect()
-        };
-        let later = |own: Vec<(&Part, LoopRange)>| {
-            let mut later = BTreeSet::new();
-            for (part, range) in own {
-                later.extend(part.later(&range.tests_of(self.x), context)?);
-            }
-            let covers = |a: &Clause, b: &Clause| a != b && a.iter().all(|atom| b.contains(atom));
-            let all = later.clone();
-            later.retain(|row| !all.iter().any(|other| covers(other, row)));
-            Ok::<_, Error>(later)
-        };
-        let twins: Vec<_> = a.iter().chain(b).map(|(i, _)| &self.parts[*i]).collect();
-        if twins.iter().any(|twin| of(a, twin).is_empty() || of(b, twin).is_empty()) {
-            return Ok(false);
-        }
-        for twin in twins {
-            if later(of(a, twin))? != later(of(b, twin))? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-}
-
-/// The values of an index between two cuts and the statements that run there.
-struct Segment<'a> {
-    x: Var,
-    level: usize,
-    cell: Cell,
-    /// The ranges of the cell, each value once if possible.
-    ranges: Vec<LoopRange>,
-    parts: Cow<'a, [Part]>,
-}
-
 impl Segment<'_> {
     fn site<'s>(&'s self, tests: Formula, scope: &'s Scope) -> Site<'s> {
         let &Self { x, level, ref parts, .. } = self;
@@ -154,15 +68,14 @@ impl Segment<'_> {
 
 struct Generator {
     plan: Plan,
-    spent: usize,
-    limit: usize,
+    budget: Budget,
 }
 
 /// The nodes that run `parts` in the order of their levels.
 pub(super) fn lower(parts: &[Part], plan: Plan, context: &Context) -> Result<Vec<LoopNode>> {
     plan.check(parts)?;
     let width = parts.iter().map(|part| part.levels.len()).max().unwrap_or_default();
-    let mut generator = Generator { plan, spent: 0, limit: parts.len() + EXTRA };
+    let mut generator = Generator { plan, budget: Budget::new(parts.len()) };
     let prefix = generator.plan.prefix().into();
     let fresh = Fresh(width);
     let scope = Scope { context: context.clone().into(), prefix, outermost: true, fresh };
@@ -196,39 +109,7 @@ fn looped(
     context.guarded(any, let_node(x, value, body))
 }
 
-/// The ranges of `cell` before `cut`, in it and after it, without those that hold no value.
-fn apart(cell: &Cell, cut: &Cut, x: Var, context: &Context) -> Result<[Cell; 3]> {
-    let mut sides = [Cell::new(), Cell::new(), Cell::new()];
-    for own in cell.chunk_by(|a, b| a.0 == b.0) {
-        let mut ranges = [vec![], vec![], vec![]];
-        for (_, range) in own {
-            for (all, more) in ranges.iter_mut().zip(cut.split(range)) {
-                all.extend(more);
-            }
-        }
-        for (side, ranges) in sides.iter_mut().zip(ranges) {
-            side.extend(context.distinct(x, ranges)?.into_iter().map(|range| (own[0].0, range)));
-        }
-    }
-    Ok(sides)
-}
-
 impl Generator {
-    /// Count `more` calls or ranges.
-    fn spend(&mut self, more: usize) -> Result<()> {
-        self.afford(more)?;
-        self.spent += more;
-        Ok(())
-    }
-
-    /// Check that `more` calls or ranges are within the limit.
-    fn afford(&self, more: usize) -> Result<()> {
-        if self.spent.saturating_add(more) > self.limit {
-            return Err(Error::cap(Cap::LoopCopies));
-        }
-        Ok(())
-    }
-
     fn lower(&mut self, parts: &[Part], level: usize, scope: &Scope) -> Result<Vec<LoopNode>> {
         let parts = &*joined(parts, level);
         let Some(first) = parts.first() else { return Ok(Vec::new()) };
@@ -253,7 +134,7 @@ impl Generator {
             if is_quiet {
                 return self.call(part, &scope.context);
             }
-            if level < width && (closed || part.is_fixed(level)) {
+            if level < width && (closed && !scope.prefix.reads(level) || part.is_fixed(level)) {
                 return self.once(parts, level, scope);
             }
         }
@@ -335,7 +216,7 @@ impl Generator {
         let mut cells = vec![ranges];
         for region in &scope.prefix.regions {
             for cut in region.cuts(x, level)? {
-                cells = self.refine(cells, &cut, x, &scope.context)?;
+                cells = self.budget.refine(cells, &cut, x, &scope.context)?;
             }
         }
         let mut nodes = Vec::new();
@@ -343,62 +224,6 @@ impl Generator {
             nodes.extend(self.loops(&axis, cell, scope)?);
         }
         Ok(nodes)
-    }
-
-    /// Cut each cell. A cell stays whole if `cut` holds none or all of its values.
-    fn refine(
-        &mut self,
-        cells: Vec<Cell>,
-        cut: &Cut,
-        x: Var,
-        context: &Context,
-    ) -> Result<Vec<Cell>> {
-        let mut refined = Vec::with_capacity(cells.len());
-        for cell in cells {
-            let [before, during, after] = apart(&cell, cut, x, context)?;
-            if during.is_empty() || before.is_empty() && after.is_empty() {
-                refined.push(cell);
-                continue;
-            }
-            let sides = [before, during, after];
-            let ranges: usize = sides.iter().map(Vec::len).sum();
-            self.spend(ranges.saturating_sub(cell.len()))?;
-            refined.extend(sides.into_iter().filter(|side| !side.is_empty()));
-        }
-        Ok(refined)
-    }
-
-    /// Cells where the values of all parts have the same bounds and guard, so that they only differ in
-    /// their remainders.
-    fn even(&mut self, cell: Cell, x: Var, context: &Context) -> Result<Vec<Cell>> {
-        let mut ranges = Vec::new();
-        for own in cell.chunk_by(|a, b| a.0 == b.0) {
-            let own = own.iter().map(|(_, range)| range.clone()).collect();
-            ranges.extend(context.connected(x, own)?);
-        }
-        for range in context.distinct(x, ranges)? {
-            let cells = self.refine(vec![cell.clone()], &Cut::from(&range), x, context)?;
-            if cells.len() > 1 {
-                let mut even = Vec::with_capacity(cells.len());
-                for cell in cells {
-                    even.extend(self.even(cell, x, context)?);
-                }
-                return Ok(even);
-            }
-        }
-        Ok(vec![cell])
-    }
-
-    /// Cells where each range of `cell` is either everywhere or nowhere.
-    fn separate(&mut self, cell: Cell, x: Var, context: &Context) -> Result<Vec<Cell>> {
-        let mut cuts: Vec<Cut> = Vec::new();
-        for (_, range) in &cell {
-            let cut = range.into();
-            if !cuts.contains(&cut) {
-                cuts.push(cut);
-            }
-        }
-        cuts.iter().try_fold(vec![cell], |cells, cut| self.refine(cells, cut, x, context))
     }
 
     /// The cells of `cell` that the separation of its loops asks for.
@@ -412,7 +237,7 @@ impl Generator {
             separation = self.plan.separation(&site, &scope.context)?;
         }
         match separation {
-            Separation::Full => self.separate(cell, axis.x, &scope.context),
+            Separation::Full => self.budget.separate(cell, axis.x, &scope.context),
             Separation::Constant if scope.outermost && axis.varies => {
                 axis.joined(cuts::constant(cell, axis.parts.len()), &scope.context)
             }
@@ -466,7 +291,7 @@ impl Generator {
             return self.settled_loop(&site, segment, scope);
         };
         let mut nodes = Vec::new();
-        for cell in self.even(segment.cell.clone(), segment.x, &scope.context)? {
+        for cell in self.budget.even(segment.cell.clone(), segment.x, &scope.context)? {
             let Some(segment) = axis.segment(cell, &scope.context)? else { continue };
             nodes.extend(match copies {
                 Copies::Blocks { by, aligned } => {
@@ -503,6 +328,7 @@ impl Generator {
         if let Some(before) = axis.segment(before, context)? {
             nodes = self.rolled(&before, scope)?;
         }
+        self.budget.afford(usize::try_from(by).unwrap_or(usize::MAX))?;
         let site = segment.site(all.covered().tests_of(x), scope);
         nodes.extend(self.settled(&site, &Extent::Loop(q), scope, |generator, scope| {
             let context = point(blocks.iter()).map(|value| scope.context.equals(q, value));
@@ -528,7 +354,7 @@ impl Generator {
         let &Segment { x, ref ranges, .. } = segment;
         let mut fresh = scope.fresh;
         let (names, all) = Flat::new(x, ranges, &scope.context, &mut fresh)?;
-        self.afford(all.values().len())?;
+        self.budget.afford(all.values().len())?;
         let scope = &Scope { fresh, ..scope.clone() }.under(names.define()?);
         let site = segment.site(union(ranges, x), scope);
         let nodes =
@@ -609,7 +435,7 @@ impl Generator {
         let Some((indices, slots)) = index::indices(own, present, None, context)? else {
             return Ok(vec![]);
         };
-        self.spend(1 + further(&indices))?;
+        self.budget.spend(1 + further(&indices))?;
         context.guarded(
             part.runs(&tests, None)?,
             vec![slots.bind(LoopNode::Call { name, arity, indices })],
@@ -650,7 +476,7 @@ impl Generator {
             else {
                 return Ok(vec![]);
             };
-            self.spend(further(&indices))?;
+            self.budget.spend(further(&indices))?;
             nodes = vec![slots.bind(LoopNode::Mark { name, level: *level, indices, body: nodes })];
         }
         let mut any = Vec::new();
