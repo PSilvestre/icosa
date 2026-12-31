@@ -6,6 +6,7 @@ use super::parts::Part;
 use crate::algebra::{Condition, Side};
 use crate::name::Var;
 use crate::schedule::loops::shape::{Form, Loops, Need, Place, Shape};
+use crate::schedule::loops::tiles::Points;
 use crate::solver::{Formula, known};
 use crate::{Affine, Name, Result, Set, invalid};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,15 +24,13 @@ pub(super) struct Region {
     cut: Option<Formula>,
 }
 
-/// The first levels that a region reads and its points there. The second formula has the same
-/// points of the schedule, and each clause states the values that earlier levels determine.
-pub(super) type Points = (usize, Formula, Formula);
-
 impl Region {
-    fn new((depth, inside, _): Points, fixed: &BTreeMap<Var, Affine>) -> Result<Self> {
+    fn new(points: Points, fixed: &BTreeMap<Var, Affine>) -> Result<Self> {
+        let Points { depth, inside, related } = points;
         let inside = inside.replace(known(fixed));
         let outside = Formula::all([]).minus(&inside)?;
-        Ok(Self { depth, inside, outside, cut: None })
+        let cut = related.map(|points| points.replace(known(fixed)));
+        Ok(Self { depth, inside, outside, cut })
     }
 
     fn is_cut(&self) -> bool {
@@ -165,9 +164,8 @@ fn fits(loops: &Loops, part: &Part, level: usize) -> bool {
 }
 
 impl Selection {
-    fn new(loops: &Loops, mut region: impl FnMut(&Set) -> Result<usize>) -> Result<Self> {
-        let index = loops.region.as_ref().map(&mut region).transpose()?;
-        Ok(Self { loops: loops.clone(), region: index, met: false, outside: None })
+    fn new(loops: &Loops, region: Option<usize>) -> Self {
+        Self { loops: loops.clone(), region, met: false, outside: None }
     }
 
     fn fits(&self, parts: &[Part], level: usize) -> bool {
@@ -243,41 +241,39 @@ fn is_constant(parts: &[Part], level: usize) -> bool {
 
 impl Plan {
     /// The requests of `shape` for the statements in `domain`, where the parameters in `fixed`
-    /// have these values and `facts` hold. `region` gives the depth and the points of a
-    /// [`Region`].
-    pub(super) fn new(
-        shape: &Shape,
+    /// have these values and `facts` hold. `points` gives the values of a region, also for a cut.
+    pub(super) fn new<'s>(
+        shape: &'s Shape,
         domain: &Set,
         fixed: &BTreeMap<Var, Affine>,
         facts: &Formula,
-        points: impl Fn(&Set) -> Result<Points>,
+        points: impl Fn(&Set, bool) -> Result<Points>,
     ) -> Result<Self> {
         let mut regions = Vec::new();
         let mut sets: Vec<&Set> = Vec::new();
+        // The position of a region. The cuts come first, so a request can share them.
+        let mut place = |set, is_cut| -> Result<usize> {
+            if let Some(known) = sets.iter().position(|&old| old == set) {
+                return Ok(known);
+            }
+            regions.push(Region::new(points(set, is_cut)?, fixed)?);
+            sets.push(set);
+            Ok(sets.len() - 1)
+        };
         for set in &shape.cuts {
-            if !sets.contains(&set) {
-                let points = points(set)?;
-                let cut = Some(points.2.replace(known(fixed)));
-                regions.push(Region { cut, ..Region::new(points, fixed)? });
-                sets.push(set);
-            }
+            place(set, true)?;
         }
-        for set in shape.regions() {
-            if !sets.contains(&set) {
-                regions.push(Region::new(points(set)?, fixed)?);
-                sets.push(set);
-            }
-        }
-        let selected = |set: &Set| {
-            sets.iter().position(|&old| old == set).ok_or(invalid("a region without points"))
+        let mut selected = |loops: &'s Loops| -> Result<Selection> {
+            let region = loops.region.as_ref().map(|set| place(set, false)).transpose()?;
+            Ok(Selection::new(loops, region))
         };
         let mut forms = Vec::with_capacity(shape.forms.len());
         for (loops, form) in &shape.forms {
-            forms.push((Selection::new(loops, selected)?, *form));
+            forms.push((selected(loops)?, *form));
         }
         let mut needs = Vec::with_capacity(shape.needs.len());
         for (loops, need) in &shape.needs {
-            needs.push((Selection::new(loops, selected)?, *need));
+            needs.push((selected(loops)?, *need));
         }
         let mut lookups: Vec<Lookup> = Vec::new();
         for index in &shape.indices {

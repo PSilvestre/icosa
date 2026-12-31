@@ -68,7 +68,15 @@ fn fixed(nodes: &mut [LoopNode], x: Var, context: &Context) -> Result<()> {
 
 /// The iterations of every run of a loop over `x`, or two runs with different numbers.
 fn count(x: Var, ranges: &[LoopRange], context: &Context) -> Result<Option<u64>> {
-    let failed = |what: &str| varies(&text::scan(LoopIndex::of(x), ranges), what);
+    let failed = |what: &str| {
+        let mut ranges = ranges.to_vec();
+        for range in &mut ranges {
+            if let Err(error) = context.drop_bounds(x, range) {
+                return error;
+            }
+        }
+        varies(&text::scan(LoopIndex::of(x), &ranges), what)
+    };
     let [range] = ranges else { return Err(failed("it runs over a union")) };
     // The values with `more` later ones, over the enclosing indices.
     let least = |more: &Int| -> Result<Formula> {
@@ -149,12 +157,9 @@ impl Context {
     /// Enclosing values where a scan that never runs twice is empty.
     fn optional(&self, x: Var, ranges: &[LoopRange]) -> Result<Option<String>> {
         let [range] = ranges else { return Ok(None) };
-        let first = Affine::variable(x);
-        let next = first.clone() + Affine::constant(range.step.clone());
-        let twice = range.tests(&first).and(&range.tests(&next))?;
-        if self.allows(&twice)? {
+        if self.repeats(x, range)? {
             return Ok(None);
         }
-        self.counterexample(&range.tests(&first).project([x])?)
+        self.counterexample(&range.tests(&Affine::variable(x)).project([x])?)
     }
 }

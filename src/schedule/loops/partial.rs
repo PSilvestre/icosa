@@ -5,7 +5,7 @@ mod band;
 mod edit;
 mod transform;
 
-pub(in crate::schedule) use band::functions;
+pub(in crate::schedule) use band::{Fragment, functions};
 pub use edit::{Edit, Rewrite};
 
 use super::{Entry, Level, Times, check_levels};

@@ -531,7 +531,10 @@ impl Generator {
         let tests = Formula::all([]);
         let &Part { name, arity, .. } = part;
         let own = self.plan.lookups(name, false).filter(|lookup| lookup.arity == arity);
-        let (indices, slots) = index::indices(own, || part.present(&tests, None), None, context)?;
+        let present = || part.present(&tests, None);
+        let Some((indices, slots)) = index::indices(own, present, None, context)? else {
+            return Ok(vec![]);
+        };
         self.spend(1 + further(&indices))?;
         context
             .guarded(part.runs(&tests, None)?, slots.bind(LoopNode::Call { name, arity, indices }))
@@ -553,8 +556,10 @@ impl Generator {
             let arity = lookup.arity;
             return Err(invalid(format!("mark {name} has {level} levels around it, not {arity}")));
         }
-        let (indices, slots) =
-            index::indices(own, || present(parts, tests, *x), Some(&prefix.values), context)?;
+        let (values, present) = (Some(&prefix.values), || present(parts, tests, *x));
+        let Some((indices, slots)) = index::indices(own, present, values, context)? else {
+            return Ok(vec![]);
+        };
         self.spend(further(&indices))?;
         let node = LoopNode::Mark { name, level: *level, indices, body: nodes };
         context.guarded(any, slots.bind(node))

@@ -1,10 +1,12 @@
 //! What the enclosing nodes already prove.
+use super::copies::ceiling;
 use super::{LoopIndex, LoopNode, LoopRange, all, condition, either, union};
 use crate::algebra::{Condition, Floor, Side};
 use crate::name::{Assignment, Var};
 use crate::solver::{Atom, Clause, Formula, known};
 use crate::{Affine, Cap, Error, Int, Result, Test};
 use num_integer::Integer;
+use num_traits::One;
 use std::collections::BTreeMap;
 
 /// What holds inside the enclosing nodes: all tests of `facts`, which have a common point, and
@@ -14,12 +16,14 @@ pub(super) struct Context {
     values: BTreeMap<Var, Affine>,
     facts: Formula,
     cases: Formula,
+    /// The cases of the parameters. Those of a scan join them until the next scan has its own.
+    given: Formula,
 }
 
 impl Default for Context {
     fn default() -> Self {
         let all = Formula::all([]);
-        Self { values: BTreeMap::new(), facts: all.clone(), cases: all }
+        Self { values: BTreeMap::new(), facts: all.clone(), cases: all.clone(), given: all }
     }
 }
 
@@ -73,7 +77,7 @@ impl Context {
         let mut context = Self::default();
         match facts.clauses() {
             [_] => context.facts = facts.clone(),
-            _ => context.cases = facts.clone(),
+            _ => (context.cases, context.given) = (facts.clone(), facts.clone()),
         }
         context
     }
@@ -84,10 +88,9 @@ impl Context {
         let tests = self.reduced(tests);
         match tests.clauses() {
             [_] => context.facts = self.facts.and(&tests)?,
-            _ if self.has_cases() => context.cases = self.cases.and(&tests)?,
-            _ => context.cases = tests,
+            _ => context.cases = self.cases.and(&tests)?,
         }
-        Ok(context)
+        context.settled()
     }
 
     /// The context inside `node`.
@@ -106,6 +109,17 @@ impl Context {
     /// Whether the clauses of `cases` differ from the facts.
     fn has_cases(&self) -> bool {
         self.cases.clauses().len() > 1
+    }
+
+    /// The same context, where a single case is a fact.
+    fn settled(mut self) -> Result<Self> {
+        if let [case] = self.cases.clauses()
+            && !case.is_empty()
+        {
+            self.facts = self.facts.and(&self.cases)?;
+            self.cases = Formula::all([]);
+        }
+        Ok(self)
     }
 
     /// The context without what it says about `x`.
@@ -221,17 +235,21 @@ impl Context {
         let mut values = self.values.clone();
         values.extend(equal.map(|value| (x, self.replaced(value))));
         let facts = self.facts.and(&reduced(&Formula::all(common), &values))?;
-        let cases = if ranges.len() > 1 { reduced(&cases, &values) } else { self.cases.clone() };
-        let found = facts.values();
-        if found.is_empty() {
-            return Ok(Self { values, facts, cases });
+        let several = ranges.len() > 1;
+        let cases =
+            if several { self.given.and(&reduced(&cases, &values))? } else { self.cases.clone() };
+        let mut context = Self { values, facts, cases, given: self.given.clone() }.settled()?;
+        let found = context.facts.values();
+        if !found.is_empty() {
+            for value in context.values.values_mut() {
+                *value = value.replace(&known(&found));
+            }
+            for tests in [&mut context.facts, &mut context.cases, &mut context.given] {
+                *tests = tests.replace(known(&found));
+            }
+            context.values.extend(found);
         }
-        for value in values.values_mut() {
-            *value = value.replace(&known(&found));
-        }
-        let (facts, cases) = (facts.replace(known(&found)), cases.replace(known(&found)));
-        values.extend(found);
-        Ok(Self { values, facts, cases })
+        Ok(context)
     }
 
     /// The same tests here, without the variables that have a value.
@@ -280,7 +298,81 @@ impl Context {
                 kept = self.insert(kept, member)?;
             }
         }
-        Ok(kept.into_iter().map(|member| member.range).collect())
+        self.joined(kept.into_iter().map(|member| member.range).collect())
+    }
+
+    /// `ranges`, where those that differ only in their guards are one if some guard always holds.
+    fn joined(&self, ranges: Vec<LoopRange>) -> Result<Vec<LoopRange>> {
+        if ranges.len() < 2 || ranges.iter().all(|range| range.guard.is_empty()) {
+            return Ok(ranges);
+        }
+        let mut groups: Vec<(LoopRange, Vec<Vec<Condition>>)> = Vec::new();
+        for mut range in ranges {
+            let guard = std::mem::take(&mut range.guard);
+            match groups.iter_mut().find(|(old, _)| *old == range) {
+                Some((_, guards)) => guards.push(guard),
+                None => groups.push((range, vec![guard])),
+            }
+        }
+        let mut joined = Vec::new();
+        for (range, guards) in groups {
+            if guards.len() > 1 && self.counterexample(&either(&guards))?.is_none() {
+                joined.push(range);
+                continue;
+            }
+            joined.extend(guards.into_iter().map(|guard| LoopRange { guard, ..range.clone() }));
+        }
+        Ok(joined)
+    }
+
+    /// Whether `range` can hold two values here.
+    pub(super) fn repeats(&self, x: Var, range: &LoopRange) -> Result<bool> {
+        let first = Affine::variable(x);
+        let next = first.clone() + Affine::constant(range.step.clone());
+        self.allows(&range.tests(&first).and(&range.tests(&next))?)
+    }
+
+    /// Whether the bounds and one fact show that `range` holds at most one value here.
+    fn is_single(&self, range: &LoopRange) -> bool {
+        let limit = |low: &Floor, high: &Floor| {
+            let gap = high.numerator.clone() * low.divisor.clone()
+                - low.numerator.clone() * high.divisor.clone();
+            let gap = self.replaced(&gap);
+            let below = |width: &Affine| {
+                width.value().is_some_and(|width| *width < &low.divisor * &high.divisor)
+            };
+            let facts = self.facts.clauses().iter().flatten();
+            let facts = facts.filter(|fact| fact.1 == Test::Nonnegative);
+            below(&gap) || facts.map(|fact| fact.0.clone() + gap.clone()).any(|sum| below(&sum))
+        };
+        range.lower.iter().any(|low| range.upper.iter().any(|high| limit(low, high)))
+    }
+
+    /// A scan that never runs twice without its loop: the only value and the tests that it is
+    /// there.
+    pub(super) fn unrolled(&self, node: &mut LoopNode) -> Result<()> {
+        let LoopNode::Scan { index, ranges, count: None, body, .. } = node else { return Ok(()) };
+        let [range] = ranges.as_slice() else { return Ok(()) };
+        let x = index.var();
+        let value = match (range.lower.as_slice(), range.upper.as_slice()) {
+            (_, [last]) => last.clone(),
+            ([first], _) => ceiling(first.numerator.clone(), first.divisor.clone()),
+            _ => return Ok(()),
+        };
+        if !range.step.is_one() || !self.is_single(range) {
+            return Ok(());
+        }
+        let tests = range.tests(&Affine::variable(x));
+        let Some(open) = self.bound(x, &value)?.open(&Formula::all([]), &tests)? else {
+            return Ok(());
+        };
+        let mut body = std::mem::take(body);
+        if !open.is_empty() {
+            let any = vec![open.into_iter().map(condition).collect()];
+            body = vec![LoopNode::If { any, body }];
+        }
+        *node = LoopNode::Let { index: *index, value, body };
+        Ok(())
     }
 
     /// Whether every value of `other` is in the range `wide`. Disjoint ranges do not contain each

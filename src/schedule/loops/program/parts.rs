@@ -2,6 +2,7 @@
 use super::{LoopRange, all};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
+use crate::schedule::loops::partial::Fragment;
 use crate::schedule::{Level, Schedule};
 use crate::solver::{Formula, known};
 use crate::{Affine, Int, Name, Result};
@@ -142,7 +143,7 @@ impl Schedule {
     /// One part for each entry with instances, where the parameters in `fixed` have these values.
     pub(super) fn parts(&self, fixed: &BTreeMap<Var, Affine>) -> Result<Vec<Part>> {
         let mut parts = Vec::new();
-        for (entry, marks) in self.pieces()? {
+        for Fragment { entry, marks, .. } in self.fragments()? {
             let guard = entry.guard().replace(known(fixed));
             if !guard.feasible()? {
                 continue;

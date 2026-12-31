@@ -64,7 +64,7 @@ impl Names {
 }
 
 /// `ceil(numerator / divisor)` as a floor.
-fn ceiling(numerator: Affine, divisor: Int) -> Floor {
+pub(super) fn ceiling(numerator: Affine, divisor: Int) -> Floor {
     Floor { numerator: numerator + Affine::constant(divisor.clone() - 1), divisor }
 }
 

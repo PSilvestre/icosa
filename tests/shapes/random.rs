@@ -3,7 +3,7 @@ use super::{Result, checked, mapped, params, tile};
 use crate::nodes::Machine;
 use icosa::schedule::{Form, LoopNode, Loops, Need, Shape};
 use icosa::{Edit, Error, Point, Relation, Schedule, Set};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 /// Numbers from zero up to a bound.
@@ -202,6 +202,64 @@ fn whole_tiles_lose_no_point() -> Result<()> {
                 let expected = lattice.all(|(i, j)| inside(n, i, j));
                 let found = whole.contains(&vec![u.into(), v.into()]);
                 assert_eq!(found, expected, "[{u},{v}] of {a}x{b}, skew {skew}, N={n}, {domain}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Tiles whose indices are sums or remainders of floors, and strides that no clause states alone.
+#[test]
+fn whole_tiles_have_every_point_of_any_map() -> Result<()> {
+    type Tile = fn(i64, i64) -> (i64, i64);
+    let maps: [(&str, Tile); 6] = [
+        ("[floor(i/4),floor(j/4),i,j]", |i, j| (i.div_euclid(4), j.div_euclid(4))),
+        ("[floor(i/4)+floor(j/4),floor(i/4),i,j]", |i, j| {
+            (i.div_euclid(4) + j.div_euclid(4), i.div_euclid(4))
+        }),
+        ("[floor(i/4)+floor((i+j)/4),floor(i/4),i,j]", |i, j| {
+            (i.div_euclid(4) + (i + j).div_euclid(4), i.div_euclid(4))
+        }),
+        ("[floor(i/4),floor(j/8),i%4,j]", |i, j| (i.div_euclid(4), j.div_euclid(8))),
+        ("[floor(i/8),floor(i/2)%4,i,j]", |i, _| (i.div_euclid(8), i.div_euclid(2) % 4)),
+        ("[floor(i/4),0,i%4,j]", |i, _| (i.div_euclid(4), 0)),
+    ];
+    let strides: [(&[&str], fn(i64, i64) -> bool); 4] = [
+        (&["i=i"], |_, _| true),
+        (&["(i+j)%2=0"], |i, j| (i + j) % 2 == 0),
+        (&["i%2=0 and j%2=0", "i%2=1 and j%2=1"], |i, j| (i + j) % 2 == 0),
+        (&["i%4=0", "i%4=2"], |i, _| i % 2 == 0),
+    ];
+    for (map, tile) in maps {
+        for (clauses, lattice) in strides {
+            let pieces: Vec<_> =
+                clauses.iter().map(|c| format!("S[i,j]:0<=i<N and 0<=j<11 and {c}")).collect();
+            let domain = format!("domain=[N]->{{{}}}", pieces.join(";"));
+            let whole = mapped(&domain, &format!("{{S[i,j]->{map}}}"))?.whole(2)?;
+            // Without a bound on j, a tile of the last two maps has every j of the domain.
+            let rows = if map.contains("floor(j") || map.contains("+j") { -24..36 } else { 0..11 };
+            for n in [0, 3, 8, 13, 24] {
+                let mut expected = BTreeMap::new();
+                for (i, j) in (-32..64).flat_map(|i| rows.clone().map(move |j| (i, j))) {
+                    if lattice(i, j) {
+                        let inside = (0..n).contains(&i) && (0..11).contains(&j);
+                        *expected.entry(tile(i, j)).or_insert(true) &= inside;
+                    }
+                }
+                let expected: BTreeSet<_> = expected
+                    .into_iter()
+                    .filter(|&(_, whole)| whole)
+                    .map(|(tile, _)| tile)
+                    .collect();
+                let found: BTreeSet<(i64, i64)> = whole
+                    .points(&params(n), 1 << 10)?
+                    .iter()
+                    .map(|p| {
+                        let x = |k: usize| (&p.coordinates[k]).try_into().unwrap();
+                        (x(0), x(1))
+                    })
+                    .collect();
+                assert_eq!(found, expected, "{map} of {domain}, N={n}: {whole}");
             }
         }
     }

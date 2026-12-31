@@ -143,13 +143,16 @@ impl LoopNode {
     }
 }
 
-/// Whether no range has a guard or two bounds on one side.
-fn is_tight(nodes: &[LoopNode]) -> bool {
-    nodes.iter().all(|node| {
-        let tight = |r: &LoopRange| r.guard.is_empty() && r.lower.len() < 2 && r.upper.len() < 2;
-        is_tight(node.body())
-            && !matches!(node, LoopNode::Scan { ranges, .. } if !ranges.iter().all(tight))
-    })
+/// Whether a scan in `nodes` can have a bound, a guard or a loop too many.
+fn is_loose(nodes: &[LoopNode]) -> bool {
+    let varies = |bounds: &[Floor]| bounds.iter().any(|bound| bound.numerator.value().is_none());
+    let loose = |range: &LoopRange| {
+        let LoopRange { guard, lower, upper, .. } = range;
+        let several = !guard.is_empty() || lower.len() > 1 || upper.len() > 1;
+        several || varies(lower) && varies(upper)
+    };
+    LoopNode::walk(nodes)
+        .any(|node| matches!(node, LoopNode::Scan { ranges, .. } if ranges.iter().any(loose)))
 }
 
 impl Context {
@@ -160,8 +163,9 @@ impl Context {
                 for range in ranges {
                     self.drop_bounds(index.var(), range)?;
                 }
+                self.unrolled(node)?;
             }
-            if node.body_mut().is_some_and(|body| !is_tight(body)) {
+            if is_loose(node.body()) {
                 let inner = self.enter(node)?;
                 node.body_mut().map_or(Ok(()), |body| inner.tighten(body))?;
             }

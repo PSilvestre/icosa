@@ -1,23 +1,26 @@
 //! Loops of regions.
 use super::{Result, check, checked, mapped, plain, text, tile};
-use icosa::schedule::{Form, LoopNode, Loops, Shape};
+use icosa::schedule::{Form, LoopNode, Loops, Need, Shape};
 use icosa::{Edit, Schedule, Set};
 
 /// The number of calls in the text of the loops with whole tiles of the first `depth` levels.
-fn calls(schedule: &Schedule, depth: usize) -> Result<usize> {
+fn calls_of_whole(schedule: &Schedule, depth: usize) -> Result<usize> {
     let shape = Shape::default().cut(schedule.whole(depth)?);
-    let nodes = schedule.lower(&Set::universe(), &shape)?;
-    Ok(LoopNode::walk(&nodes).filter(|node| matches!(node, LoopNode::Call { .. })).count())
+    Ok(calls(&schedule.lower(&Set::universe(), &shape)?))
+}
+
+fn calls(nodes: &[LoopNode]) -> usize {
+    LoopNode::walk(nodes).filter(|node| matches!(node, LoopNode::Call { .. })).count()
 }
 
 #[test]
 fn a_cut_stays_within_its_region() -> Result<()> {
     let map = "{A[i,j,k]->[i,i+j,i+k]}";
     let cube = mapped("domain=[N]->{A[i,j,k]:0<=i,j,k<N}", map)?;
-    assert!(calls(&cube.edit(&[tile(&[32, 32, 32])])?, 3)? <= 7);
+    assert!(calls_of_whole(&cube.edit(&[tile(&[32, 32, 32])])?, 3)? <= 7);
     let hyper = "domain=[N]->{A[i,j,k,l]:0<=i,j,k,l<N}";
     let hyper = mapped(hyper, "{A[i,j,k,l]->[i,i+j,i+k,i+l]}")?;
-    assert!(calls(&hyper.edit(&[tile(&[32, 32, 32, 32])])?, 4)? <= 9);
+    assert!(calls_of_whole(&hyper.edit(&[tile(&[32, 32, 32, 32])])?, 4)? <= 9);
     Ok(())
 }
 
@@ -105,5 +108,43 @@ fn a_mark_with_two_lines_stays_a_comment() -> Result<()> {
     let nodes = line.edit(&[mark])?.lower(&Set::universe(), &Shape::default())?;
     let program = icosa::schedule::rust(&nodes)?;
     assert!(program.contains(r#"// "a\nb""#), "{program}");
+    Ok(())
+}
+
+#[test]
+fn a_wavefront_of_tiles_has_no_test_inside() -> Result<()> {
+    let map = "{S[i,j]->[floor(i/8)+floor(j/8),floor(i/8),i,j]}";
+    let wave = mapped("domain=[N]->{S[i,j]:0<=i,j<N}", map)?;
+    let full = wave.whole(2)?;
+    let mut shape = Shape::default().cut(full.clone());
+    for level in [2, 3] {
+        let inner = Loops::at(level).within(full.clone());
+        shape = shape.need(inner.clone(), Need::Fixed).need(inner, Need::Plain);
+    }
+    let nodes = check(&wave, &shape, [0, 1, 7, 8, 9, 17, 24].into_iter(), plain)?;
+    let is_test = |node: &LoopNode| matches!(node, LoopNode::If { .. });
+    let blocks = LoopNode::walk(&nodes).filter(|n| matches!(n, LoopNode::Scan { level: 2, .. }));
+    assert!(!blocks.flat_map(LoopNode::body).any(is_test), "{}", text(&nodes));
+    Ok(())
+}
+
+#[test]
+fn a_union_of_ranges_keeps_the_cases_of_the_context() -> Result<()> {
+    let domain = "domain=[N]->{S[i,j]:0<=i<N and N<=2j<=N+4;S[i,j]:N+2<=i<=N+3 and N<=2j<=N+4}";
+    let schedule = mapped(domain, "{S[i,j]->[i,j]}")?;
+    let context: Set = "[N]->{:N=4 or N=8}".parse()?;
+    let shape = Shape::default().cut("{[a,b]:b<2}".parse()?).index("v", "{S[i,j]->[j]}".parse()?);
+    let nodes = checked(&schedule, &context, &shape, [4, 8].into_iter(), |point, _| {
+        format!("{point} {}", point.coordinates[1])
+    })?;
+    assert_eq!(calls(&nodes), 1, "{}", text(&nodes));
+    Ok(())
+}
+
+#[test]
+fn ranges_with_one_length_have_a_fixed_count() -> Result<()> {
+    let domain = "domain=[N]->{A[i,j]:0<=i<N and 0<=j<=2;A[i,j]:N+3<=i<=N+5 and 0<=j<=2}";
+    let shape = Shape::default().need(Loops::at(1), Need::Fixed);
+    check(&mapped(domain, "{A[i,j]->[i,j]}")?, &shape, -1..9, plain)?;
     Ok(())
 }

@@ -4,7 +4,7 @@ use crate::algebra::{Floor, Piece, Side, Space};
 use crate::name::Var;
 use crate::schedule::loops::{Entry, Level};
 use crate::solver::{Atom, Formula, locals, witnesses};
-use crate::{Affine, Name, Relation, Result, invalid};
+use crate::{Affine, Int, Name, Relation, Result, invalid};
 use num_traits::{One, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -58,8 +58,9 @@ fn single(level: &Level, piece: &Piece) -> Option<Level> {
 }
 
 /// The levels of one statement on `piece`, where each variable of `pinned` has the value at its
-/// position in the piece, and the tests that define the quotients they read. Quotient `k` is
-/// input coordinate `arity + k`.
+/// position in the piece, and the tests that define the quotients they read. If each level is one
+/// floor of an affine form, they read none. Otherwise they share them: quotient `k` is input
+/// coordinate `arity + k`.
 fn resolve(
     levels: &[Level],
     pinned: &BTreeMap<Var, usize>,
@@ -69,15 +70,22 @@ fn resolve(
     let value =
         |x| pinned.get(&x).map_or_else(|| Affine::variable(x), |&k| piece.values()[k].clone());
     let quotient = |x| Side::Output.index(x).map_or(x, |k| Side::Input.var(arity + k));
-    let mut read = BTreeSet::new();
-    let mut resolved = Vec::with_capacity(levels.len());
-    for level in levels {
-        let level = Level { value: level.value.replace(&value), ..level.clone() };
-        resolved.push(single(&level, piece).unwrap_or_else(|| {
-            read.extend(level.value.variables().filter_map(|x| Side::Output.index(x)));
-            Level { value: level.value.rename(quotient), ..level }
-        }));
+    let valued = |level: &Level| Level { value: level.value.replace(&value), ..level.clone() };
+    let levels: Vec<_> = levels.iter().map(valued).collect();
+    if let Some(single) = levels.iter().map(|level| single(level, piece)).collect() {
+        return (single, Formula::all([]));
     }
+    let shared = |level: Level| {
+        let floor = Floor { numerator: level.value.clone(), divisor: level.divisor.clone() };
+        match piece.stated(&floor) {
+            Some(value) => Level { value, divisor: Int::one(), ..level },
+            None => level,
+        }
+    };
+    let levels: Vec<_> = levels.into_iter().map(shared).collect();
+    let read = levels.iter().flat_map(|level| level.value.variables());
+    let mut read: BTreeSet<_> = read.filter_map(|x| Side::Output.index(x)).collect();
+    let renamed = |level: Level| Level { value: level.value.rename(quotient), ..level };
     let mut tests = Vec::new();
     // A floor reads only earlier ones.
     for (k, floor) in piece.floors().iter().enumerate().rev() {
@@ -87,7 +95,7 @@ fn resolve(
             tests.extend(bounds.map(|Atom(form, test)| Atom(form.rename(quotient), test)));
         }
     }
-    (resolved, Formula::all(tests))
+    (levels.into_iter().map(renamed).collect(), Formula::all(tests))
 }
 
 impl Entry {
@@ -135,10 +143,9 @@ impl Entry {
         Self { branches, tail, ..entry }.positioned()
     }
 
-    /// Disjoint entries for the same instances, without temporaries. Clauses with equal levels
-    /// share one entry. A level that is not one floor of an affine form reads quotients, which are
-    /// more input coordinates.
-    fn cases(&self) -> Result<Vec<Self>> {
+    /// Disjoint entries for the same instances, without temporaries, each with the tests that
+    /// define its quotients. Clauses with equal levels and quotients share one entry.
+    fn cases(&self) -> Result<Vec<(Self, Formula)>> {
         let read = self.levels.iter().flat_map(|level| level.value.variables());
         let read: BTreeSet<_> = read.filter(|x| matches!(x, Var::Temporary(_))).collect();
         let pinned: BTreeMap<_, _> = read.into_iter().zip(0..).collect();
@@ -148,46 +155,59 @@ impl Entry {
         let graph = graph.rename(|x| pinned.get(&x).map_or(x, |&k| Side::Output.var(k)));
         let outputs: Vec<_> = Side::Output.vars(pinned.len()).collect();
         let arity = self.space.arity();
-        let mut groups = BTreeMap::<Vec<Level>, (Formula, Formula)>::new();
+        let mut groups = Vec::<((Vec<Level>, Formula), Formula)>::new();
         for piece in graph.explicit_pieces(&outputs, arity)? {
-            let (levels, quotients) = resolve(&self.levels, &pinned, &piece, arity);
-            let (points, active) = groups.entry(levels).or_default();
-            let domain = piece.domain();
-            active.append(domain.and(&quotients)?);
-            points.append(domain);
+            let key = resolve(&self.levels, &pinned, &piece, arity);
+            match groups.iter_mut().find(|(old, _)| *old == key) {
+                Some((_, points)) => points.append(piece.domain()),
+                None => groups.push((key, piece.domain())),
+            }
         }
+        groups.sort_by(|((a, _), _), ((b, _), _)| a.cmp(b));
         let mut cases = Vec::with_capacity(groups.len());
         let mut earlier = Formula::default();
-        for (levels, (points, active)) in groups {
+        for ((levels, quotients), points) in groups {
             let overlaps = points.intersects(&earlier)?;
-            let active = if overlaps { active.minus(&earlier)? } else { active };
+            let active = if overlaps { points.minus(&earlier)? } else { points.clone() };
+            let active = active.and(&quotients)?;
             earlier.append(points);
             let (space, branches) = (self.space.clone(), self.branches.clone());
-            cases.push(Self { space, active, covered: None, levels, branches, tail: self.tail });
+            let case = Self { space, active, covered: None, levels, branches, tail: self.tail };
+            cases.push((case, quotients));
         }
         Ok(cases)
     }
 }
 
-/// The marks around a statement, each with the level where it starts.
-type Marks = Vec<(usize, Name)>;
+/// Instances of one statement whose levels read no temporaries. The levels can read quotients:
+/// input coordinates after those of the statement, which the active points define.
+pub(in crate::schedule) struct Fragment {
+    pub(in crate::schedule) entry: Entry,
+    /// The tests that define the quotients.
+    pub(in crate::schedule) quotients: Formula,
+    /// The marks around it, each with the level where it starts.
+    pub(in crate::schedule) marks: Vec<(usize, Name)>,
+}
 
 impl Schedule {
-    /// Entries of [`Self::serial`] that have instances, with levels of one width that read no
-    /// temporaries. No instance is in two of them. The levels can read quotients: input
-    /// coordinates after those of the statement, which the active points define. Each comes with
-    /// the marks around it and the level where each one starts.
-    pub(in crate::schedule) fn pieces(&self) -> Result<Vec<(Entry, Marks)>> {
-        let mut pieces = Vec::new();
+    /// The fragments of [`Self::serial`] that have instances, with levels of one width. No instance is
+    /// in two of them.
+    pub(in crate::schedule) fn fragments(&self) -> Result<Vec<Fragment>> {
+        let mut fragments = Vec::new();
         for (entry, original) in self.serial().times.entries.into_iter().zip(self.times.entries()) {
             let path = original.path();
             let around = self.notes.marks.iter().filter(|mark| path.starts_with(&mark.path));
             let marks: Vec<_> =
                 around.map(|mark| (mark.depth, Name::from(mark.name.as_str()))).collect();
-            let entries = if entry.covered.is_some() { entry.cases()? } else { vec![entry] };
-            pieces.extend(entries.into_iter().map(|entry| (entry, marks.clone())));
+            let entries = if entry.covered.is_some() {
+                entry.cases()?
+            } else {
+                vec![(entry, Formula::all([]))]
+            };
+            let fragment = |(entry, quotients)| Fragment { entry, quotients, marks: marks.clone() };
+            fragments.extend(entries.into_iter().map(fragment));
         }
-        pieces.retain(|(entry, _)| !entry.active.clauses().is_empty());
-        Ok(pieces)
+        fragments.retain(|fragment| !fragment.entry.active.clauses().is_empty());
+        Ok(fragments)
     }
 }

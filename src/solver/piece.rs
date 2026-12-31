@@ -107,6 +107,17 @@ impl Piece {
         &self.floors
     }
 
+    /// `floor` as an affine form that reads the floors of the piece, if one of them gives it.
+    pub(crate) fn stated(&self, floor: &Floor) -> Option<Affine> {
+        let key = (floor.numerator.clone(), floor.divisor.clone());
+        let (whole, rest) = super::definitions::reduced_floor(&key);
+        let Some((sign, (numerator, divisor))) = rest else { return Some(whole) };
+        let k = self.floors.iter().position(|old| {
+            *old == Floor { numerator: numerator.clone(), divisor: divisor.clone() }
+        })?;
+        Some(whole + Affine::variable(Var::Output(u16::try_from(k).ok()?)) * sign)
+    }
+
     /// The conditions, which all hold on the piece.
     pub fn guards(&self) -> &[Condition] {
         &self.guards

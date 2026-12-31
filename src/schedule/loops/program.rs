@@ -284,7 +284,8 @@ impl Schedule {
         let parts = self.parts(&fixed)?;
         let context = Context::given(&facts);
         let domain = self.problem().domain();
-        let plan = Plan::new(shape, domain, &fixed, &facts, |set| self.region(set))?;
+        let plan =
+            Plan::new(shape, domain, &fixed, &facts, |set, is_cut| self.region(set, is_cut))?;
         let mut nodes = generate::lower(&parts, plan, &context)?;
         context.tighten(&mut nodes)?;
         let mut nodes = finish::substituted(nodes, &BTreeMap::new());

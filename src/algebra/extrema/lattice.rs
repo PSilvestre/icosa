@@ -46,7 +46,8 @@ fn outside(f: &Formula, residual: &Affine, modulus: &Int) -> Result<Option<Assig
 }
 
 struct Span {
-    equations: Vec<Atom>,
+    /// The points of the span. Over the rationals these are equations.
+    tests: Vec<Atom>,
     offset: Affine,
     scale: Int,
     step: Int,
@@ -69,7 +70,7 @@ fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
             .map(|(&x, a)| Affine::variable(x) - Affine::constant(a.clone()))
             .collect();
         let mut result = Span {
-            equations: Vec::new(),
+            tests: Vec::new(),
             offset: Affine::default(),
             scale: Int::one(),
             step: Int::ZERO,
@@ -78,8 +79,8 @@ fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
             runtime::check()?;
             let pivot = rows.next_if(|row| !row[j].is_zero());
             let step = pivot.map_or(Int::ZERO, |row| row[j].clone());
+            let modulus = &result.scale * &step;
             if integral || pivot.is_none() {
-                let modulus = &result.scale * &step;
                 if let Some(point) = outside(f, &residual[j], &modulus)? {
                     let difference = vars
                         .iter()
@@ -91,6 +92,11 @@ fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
                     basis.retain_rows(|row| row.iter().any(|x| !x.is_zero()));
                     continue 'enlarge;
                 }
+            }
+            if pivot.is_none() {
+                result.tests.push(Atom::eq(residual[j].clone()));
+            } else if integral && !modulus.is_one() {
+                result.tests.push(Atom(residual[j].clone(), Test::Divisible(modulus, true)));
             }
             if j + 1 == n && integral {
                 result.offset =
@@ -109,8 +115,6 @@ fn span(f: &Formula, vars: &[Var], integral: bool) -> Result<Option<Span>> {
                     *r = std::mem::take(r) * step.clone() - head[j].clone() * c.clone();
                 }
                 result.scale *= step;
-            } else {
-                result.equations.push(Atom::eq(std::mem::take(&mut residual[j])));
             }
         }
         return Ok(Some(result));
@@ -121,9 +125,20 @@ impl<K: Key> Union<K> {
     /// Integer points of the rational affine hull in each space. Parameters
     /// participate as joint coordinates. Bind them first for a single fiber.
     pub fn affine_hull(&self) -> Result<Self> {
+        self.spanned(false)
+    }
+
+    /// The smallest affine lattice around the points in each space: equations and strides.
+    /// Parameters participate as joint coordinates.
+    pub(crate) fn lattice_hull(&self) -> Result<Self> {
+        self.spanned(true)
+    }
+
+    fn spanned(&self, integral: bool) -> Result<Self> {
         self.refine(|_, f| {
             let vars: Vec<_> = f.names().into_iter().filter(|v| !v.is_local()).collect();
-            Ok(span(f, &vars, false)?.map_or_else(Formula::default, |s| Formula::all(s.equations)))
+            let span = span(f, &vars, integral)?;
+            Ok(span.map_or_else(Formula::default, |span| Formula::all(span.tests)))
         })
     }
 }

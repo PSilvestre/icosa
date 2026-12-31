@@ -1,11 +1,11 @@
 //! Sets of values of the first levels.
+use super::partial::Fragment;
 use super::{Entry, Level, Schedule};
-use crate::algebra::{Side, Space, Stride};
+use crate::algebra::{Side, Space};
 use crate::name::Var;
 use crate::runtime::Limit;
-use crate::solver::{Atom, Formula, Test, locals};
-use crate::{Affine, Error, Name, Result, Set, invalid};
-use num_traits::One;
+use crate::solver::Formula;
+use crate::{Error, Name, Result, Set, invalid};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn tuples(depth: usize, points: Formula) -> Result<Set> {
@@ -31,56 +31,29 @@ fn coordinate(x: Var) -> Var {
     Side::Temporary.index(x).map_or(x, |k| Side::Input.var(k))
 }
 
-/// The equalities and strides that every clause proves.
-fn shared(points: &Formula) -> Result<Formula> {
-    let is_stride = |atom: &&Atom| {
-        let test = matches!(atom.1, Test::Equal | Test::Divisible(_, true));
-        test && locals(std::slice::from_ref(*atom)).is_empty()
-    };
-    let mut shared: Vec<Atom> = Vec::new();
-    for atom in points.clauses().iter().flatten().filter(is_stride) {
-        let fails = Formula::all([atom.clone().negate()]);
-        if !shared.contains(atom) && !points.intersects(&fails)? {
-            shared.push(atom.clone());
-        }
+/// Values of the first `depth` levels, where level `k` is temporary `k`.
+pub(super) struct Points {
+    pub(super) depth: usize,
+    pub(super) inside: Formula,
+    /// The same values of each statement, with the equalities between its levels. Only a cut
+    /// needs them.
+    pub(super) related: Option<Formula>,
+}
+
+impl Fragment {
+    /// The coordinates and the quotients without the bounds of the domain. The equalities and
+    /// strides that all instances share remain.
+    fn lattice(&self) -> Result<Formula> {
+        let arity = self.entry.space.arity();
+        let guard = self.entry.guard();
+        let is_quotient = |x: &Var| Side::Input.index(*x) >= Some(arity);
+        let instances = guard.clone().project(guard.names().into_iter().filter(is_quotient))?;
+        let instances = BTreeMap::from([(self.entry.space.clone(), instances)]);
+        points(&Set::derived(instances, &[]).lattice_hull()?).and(&self.quotients)
     }
-    Ok(Formula::all(shared))
 }
 
 impl Entry {
-    /// The coordinates without the bounds of the domain. The equalities and strides that all
-    /// instances share remain.
-    fn lattice(&self) -> Result<Formula> {
-        let mut lattice = shared(self.guard())?;
-        if self.has_quotients() {
-            // These tests read coordinates that the instances do not have.
-            return Ok(lattice);
-        }
-        let instances = self.active();
-        lattice = lattice.and(&points(&instances.affine_hull()?))?;
-        if self.guard().clauses().iter().all(|row| locals(row).is_empty()) {
-            return Ok(lattice);
-        }
-        // A local variable can hide a stride.
-        for axis in 0..self.space.arity() {
-            for stride in instances.stride(axis)?.into_values() {
-                if let Stride::Periodic { step, offset } = stride
-                    && !step.is_one()
-                {
-                    let shift = Affine::variable(Side::Input.var(axis)) - Affine::constant(offset);
-                    lattice =
-                        lattice.and(&Formula::all([Atom(shift, Test::Divisible(step, true))]))?;
-                }
-            }
-        }
-        Ok(lattice)
-    }
-
-    fn has_quotients(&self) -> bool {
-        let last = self.guard().names().into_iter().filter_map(|x| Side::Input.index(x)).max();
-        last.is_some_and(|last| last >= self.space.arity())
-    }
-
     /// The values of the first `depth` levels at the coordinates in `guard`. Level `k` is
     /// temporary `k`.
     fn values(&self, guard: &Formula, depth: usize) -> Result<Formula> {
@@ -101,15 +74,17 @@ impl Schedule {
         tuples(depth, points(&image))
     }
 
-    /// The number of levels that a region of [`Shape`](super::Shape) reads, and its values there
-    /// with temporary `k` for level `k`. The second formula has the same values of each statement,
-    /// with the equalities between its levels.
-    pub(super) fn region(&self, region: &Set) -> Result<(usize, Formula, Formula)> {
+    /// The values that a region of [`Shape`](super::Shape) selects.
+    pub(super) fn region(&self, region: &Set, is_cut: bool) -> Result<Points> {
         let serial = self.serial();
         let (depth, inside) = serial.resolved(region)?;
-        let inside = points(&inside).rename(|x| Side::Input.index(x).map_or(x, level));
+        let level_of = |x| Side::Input.index(x).map_or(x, level);
+        let inside = points(&inside).rename(level_of);
+        if !is_cut {
+            return Ok(Points { depth, inside, related: None });
+        }
         let mut hulls: Vec<Formula> = Vec::new();
-        for (entry, _) in serial.pieces()? {
+        for Fragment { entry, .. } in serial.fragments()? {
             let values = entry.values(entry.guard(), depth)?;
             let hull = points(&tuples(depth, values.rename(coordinate))?.affine_hull()?);
             if !hulls.contains(&hull) {
@@ -118,10 +93,20 @@ impl Schedule {
         }
         let mut related = Formula::default();
         for hull in hulls {
-            let hull = hull.rename(|x| Side::Input.index(x).map_or(x, level));
-            related.append(inside.and(&hull)?);
+            related.append(inside.and(&hull.rename(level_of))?);
         }
-        Ok((depth, inside, related.canonical()))
+        Ok(Points { depth, inside, related: Some(related.canonical()) })
+    }
+
+    /// Check that `what` can have values of `depth` levels.
+    fn check_depth(&self, depth: usize, what: &str) -> Result<()> {
+        let width = self.times().width();
+        if (1..=width).contains(&depth) {
+            return Ok(());
+        }
+        Err(invalid(format!(
+            "the schedule has {width} levels, so {what} has 1 to {width} of them, not {depth}"
+        )))
     }
 
     /// The first levels of the statements in `instances` that leave one level open, or all.
@@ -131,7 +116,7 @@ impl Schedule {
         let varies = |level: &Level| level.value.value().is_none();
         let first = entries.map(|entry| {
             let open = entry.levels().iter().position(varies);
-            open.map_or(entry.tail(), |k| k + 1)
+            open.map_or(entry.levels().len(), |k| k + 1)
         });
         first.max().unwrap_or_default()
     }
@@ -147,13 +132,7 @@ impl Schedule {
             if domain.spaces().any(|space| space.name() == Name::ANONYMOUS) {
                 return Err(invalid("a statement has no name, so a region needs instances"));
             }
-            let width = self.times().width();
-            if depth == 0 || depth > width {
-                return Err(invalid(format!(
-                    "the schedule has {width} levels, so a region has 1 to {width} of them, \
-                     not {depth}"
-                )));
-            }
+            self.check_depth(depth, "a region")?;
             let all = self.prefixes(domain, depth)?;
             if !is_empty && all.intersection(region)?.is_empty()? {
                 return Err(invalid(format!("no instance has levels in the region {region}")));
@@ -173,8 +152,7 @@ impl Schedule {
             return Err(invalid(format!("no instance is in the region {region}")));
         }
         let outside = domain.difference(region)?;
-        let last = self.times().entries().map(Entry::tail).max().unwrap_or_default();
-        for depth in self.first_open(&inside)..=last {
+        for depth in self.first_open(&inside)..=self.times().width() {
             let values = self.prefixes(&inside, depth)?;
             if values.intersection(&self.prefixes(&outside, depth)?)?.is_empty()? {
                 let all = self.prefixes(domain, depth)?;
@@ -194,17 +172,12 @@ impl Schedule {
     /// strides that all instances of a statement share are not bounds.
     pub fn whole(&self, depth: usize) -> Result<Set> {
         let serial = self.serial();
-        let last = serial.times().entries().map(Entry::tail).max().unwrap_or_default();
-        if depth == 0 || depth > last {
-            return Err(invalid(format!(
-                "the schedule has {last} levels, so a tile has 1 to {last} of them, not {depth}"
-            )));
-        }
+        serial.check_depth(depth, "a tile")?;
         let all = serial.prefixes(self.problem().domain(), depth)?;
         let mut broken = Formula::default();
-        for (entry, _) in self.pieces()? {
-            let lattice = entry.lattice()?;
-            for k in depth..entry.tail() {
+        for fragment in self.fragments()? {
+            let (lattice, entry) = (fragment.lattice()?, &fragment.entry);
+            for k in depth..entry.levels().len() {
                 let possible = entry.values(&lattice, k + 1)?;
                 let spans = possible.spans(level(k), &[])?;
                 if spans.iter().any(|span| span.lower.is_empty() || span.upper.is_empty()) {

@@ -50,10 +50,11 @@ impl Lookup {
         for (source, target) in relation.keys() {
             let points = relation.points_in(&(source.clone(), target.clone())).cloned();
             let mut pairs = points.unwrap_or_default().replace(known(fixed));
+            pairs = pairs.and(facts)?;
             let instances = domain.points_in(source);
             if let Some(instances) = instances {
                 let instances = instances.replace(known(fixed));
-                pairs = pairs.and(&instances)?.and(facts)?;
+                pairs = pairs.and(&instances)?;
                 let some = pairs.clone().project(Side::Output.vars(target.arity()))?;
                 let missing = instances.and(facts)?.minus(&some)?;
                 if let Some(point) = sample(source, missing)? {
@@ -156,21 +157,25 @@ impl Lookup {
     }
 }
 
-/// The values of `lookups` where `present` holds.
+/// The values of `lookups` where `present` holds. `None` if it never does.
 pub(super) fn indices<'l>(
     lookups: impl Iterator<Item = &'l Lookup>,
     present: impl FnOnce() -> Result<Formula>,
     inputs: Option<&BTreeMap<usize, Affine>>,
     context: &Context,
-) -> Result<(Vec<Indices>, Slots)> {
+) -> Result<Option<(Vec<Indices>, Slots)>> {
     let mut slots = Slots::default();
     let mut lookups = lookups.peekable();
     if lookups.peek().is_none() {
-        return Ok((vec![], slots));
+        return Ok(Some((vec![], slots)));
     }
-    let context = context.given_also(&present()?)?;
+    let present = present()?;
+    if !context.allows(&present)? {
+        return Ok(None);
+    }
+    let context = context.given_also(&present)?;
     let indices = lookups.map(|lookup| lookup.at(inputs, &context, &mut slots));
-    Ok((indices.collect::<Result<_>>()?, slots))
+    Ok(Some((indices.collect::<Result<_>>()?, slots)))
 }
 
 impl Context {
