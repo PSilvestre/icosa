@@ -23,6 +23,11 @@ impl Default for Context {
     }
 }
 
+/// `tests` with `values` in place of their variables.
+fn reduced(tests: &Formula, values: &BTreeMap<Var, Affine>) -> Formula {
+    if values.is_empty() { tests.clone() } else { tests.replace(known(values)) }
+}
+
 /// The bounds that give each floor its value.
 pub(super) fn defined(floors: &[Floor]) -> Formula {
     let bounds = floors.iter().zip(0..).flat_map(|(floor, k)| floor.bounds(Side::Output.var(k)));
@@ -88,8 +93,12 @@ impl Context {
     /// The context where `x` is `floor`. An older value of `x` goes.
     pub(super) fn bound(&self, x: Var, floor: &Floor) -> Result<Self> {
         let mut context = self.clone();
-        if context.values.remove(&x).is_none() && self.facts.names().contains(&x) {
-            context.facts = context.facts.project([x])?;
+        if context.values.remove(&x).is_none() {
+            for tests in [&mut context.facts, &mut context.cases] {
+                if tests.names().contains(&x) {
+                    *tests = std::mem::take(tests).project([x])?;
+                }
+            }
         }
         if let Some(value) = floor.exact() {
             return context.within(x, &[], Some(&value));
@@ -176,12 +185,9 @@ impl Context {
         let stated = |atom: &&Atom| cases.clauses().iter().all(|row| row.contains(atom));
         let common = cases.clauses().iter().take(1).flatten().filter(stated).cloned();
         let mut values = self.values.clone();
-        let facts = self.facts.and(&self.reduced(&Formula::all(common)))?;
-        let cases = if ranges.len() > 1 { self.reduced(&cases) } else { self.cases.clone() };
-        let equal = equal.map(|value| (x, self.replaced(value)));
-        let equal = BTreeMap::from_iter(equal);
-        let (facts, cases) = (facts.replace(known(&equal)), cases.replace(known(&equal)));
-        values.extend(equal);
+        values.extend(equal.map(|value| (x, self.replaced(value))));
+        let facts = self.facts.and(&reduced(&Formula::all(common), &values))?;
+        let cases = if ranges.len() > 1 { reduced(&cases, &values) } else { self.cases.clone() };
         let found = facts.values();
         if found.is_empty() {
             return Ok(Self { values, facts, cases });
@@ -196,7 +202,7 @@ impl Context {
 
     /// The same tests here, without the variables that have a value.
     fn reduced(&self, tests: &Formula) -> Formula {
-        if self.values.is_empty() { tests.clone() } else { tests.replace(known(&self.values)) }
+        reduced(tests, &self.values)
     }
 
     /// Whether the tests of `row` hold wherever `tests` do. Both are reduced.
@@ -275,18 +281,30 @@ impl Context {
         self.proves(&tests(range), row)
     }
 
-    /// `range` without the conditions that hold here or wherever its bounds leave a value. `None`
-    /// if it is empty here.
+    /// `range` without the conditions that hold here. `None` if it is empty here.
     fn member(&self, x: Var, mut range: LoopRange) -> Result<Option<Member>> {
         if !range.guard.is_empty() {
-            let guard = Formula::all(std::mem::take(&mut range.guard).iter().map(atom));
-            let bounds = self.reduced(&range.tests(&Affine::variable(x)));
-            let Some(open) = self.open(&bounds, &guard)? else { return Ok(None) };
+            let guard = Formula::all(range.guard.iter().map(atom));
+            let Some(open) = self.open(&Formula::all([]), &guard)? else { return Ok(None) };
             range.guard = open.into_iter().map(condition).collect();
         }
         let tests = self.reduced(&range.tests(&Affine::variable(x)));
         let facts = self.facts.near(tests.clauses().iter().flatten());
         Ok(facts.intersects(&tests)?.then_some(Member { range, tests }))
+    }
+
+    /// Remove each condition of `range` that holds wherever its bounds leave a value of `x`.
+    pub(super) fn loosen(&self, x: Var, range: &mut LoopRange) -> Result<()> {
+        if range.guard.is_empty() {
+            return Ok(());
+        }
+        let guard = Formula::all(range.guard.iter().map(atom));
+        let bounds = LoopRange { guard: vec![], ..range.clone() };
+        let bounds = self.reduced(&bounds.tests(&Affine::variable(x)));
+        if let Some(open) = self.open(&bounds, &guard)? {
+            range.guard = open.into_iter().map(condition).collect();
+        }
+        Ok(())
     }
 
     /// `node`, if one of the conjunctions `any` holds. Each one reads its own floors. Nothing if
@@ -305,6 +323,9 @@ impl Context {
 
     /// `nodes`, which are only right where the parameters satisfy `facts`.
     pub(super) fn assuming(&self, facts: &Formula, nodes: Vec<LoopNode>) -> Result<Vec<LoopNode>> {
+        if facts.clauses() == [Clause::new()] {
+            return Ok(nodes);
+        }
         let pieces = facts.explicit_pieces(&[], 0)?.into_iter();
         let any = pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
         Ok(match self.verdict(any)? {

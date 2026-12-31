@@ -261,7 +261,7 @@ for t0 in [0, floor(($N - 10) / 10)]:
         emit A[x0]
     for x0 in [10 * t0 + 8, 10 * t0 + 9]:
         emit A[x0]
-for t0 in [max(ceil(($N - 9) / 10), 0), floor(($N - 1) / 10)]:
+for t0 in [ceil(($N - 9) / 10), floor(($N - 1) / 10)] if $N >= 1:
     for x0 in [10 * t0, $N - 1]:
         emit A[x0]"
     );
@@ -290,7 +290,7 @@ for t0 in [0, floor(($N - 2) / 2)]:
         emit A[x0, x1]
         x0 = 2 * t0 + 1
         emit A[x0, x1]
-for t0 in [max(ceil(($N - 1) / 2), 0), floor(($N - 1) / 2)]:
+for t0 in [ceil(($N - 1) / 2), floor(($N - 1) / 2)] if $N >= 1:
     for x1 in [0, $N - 1]:
         for x0 in [2 * t0, $N - 1]:
             emit A[x0, x1]"
@@ -365,7 +365,7 @@ for t0 in [0, floor(($N - 4) / 4)]:
             for x1 in [4 * t1, $N - 1]:
                 for x2 in [0, x0]:
                     emit A[x0, x1, x2]
-for t0 in [max(ceil(($N - 3) / 4), 0), floor(($N - 1) / 4)]:
+for t0 in [ceil(($N - 3) / 4), floor(($N - 1) / 4)] if $N >= 1:
     for t1 in [0, floor(($N - 1) / 4)]:
         for x0 in [4 * t0, $N - 1]:
             for x1 in [4 * t1, min(4 * t1 + 3, $N - 1)]:
@@ -472,7 +472,7 @@ for t0 in [0, floor(($N - 8) / 8)]:
     mark simd:
         for x0 in [8 * t0, 8 * t0 + 7]:
             emit A[x0]
-for t0 in [max(ceil(($N - 7) / 8), 0), floor(($N - 1) / 8)]:
+for t0 in [ceil(($N - 7) / 8), floor(($N - 1) / 8)] if $N >= 1:
     for x0 in [8 * t0, $N - 1]:
         emit A[x0]"
     );

@@ -7,6 +7,7 @@ use crate::solver::{Formula, known};
 use crate::{Affine, Int, Name, Result};
 use num_integer::Integer;
 use num_traits::One;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The instances of one statement that run at a node.
@@ -59,7 +60,9 @@ impl Part {
             let (read, unread): (_, Vec<_>) =
                 std::mem::take(&mut self.free).into_iter().partition(|x| later.contains(x));
             self.free = read;
-            self.guard = std::mem::take(&mut self.guard).project(unread)?;
+            if !unread.is_empty() {
+                self.guard = std::mem::take(&mut self.guard).project(unread)?;
+            }
         }
         Ok(())
     }
@@ -78,7 +81,11 @@ impl Part {
         tests: &Formula,
         inner: impl IntoIterator<Item = Var>,
     ) -> Result<Vec<(Vec<Floor>, Formula)>> {
-        let guard = self.guard.and(tests)?.project(self.free.iter().copied().chain(inner))?;
+        let mut guard = self.guard.and(tests)?;
+        let mut hidden = self.free.iter().copied().chain(inner).peekable();
+        if hidden.peek().is_some() {
+            guard = guard.project(hidden)?;
+        }
         let pieces = guard.explicit_pieces(&[], self.arity)?.into_iter();
         let tests =
             pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
@@ -87,20 +94,24 @@ impl Part {
 }
 
 /// Join the parts of one statement whose levels are equal from `depth` on.
-pub(super) fn joined(parts: Vec<Part>, depth: usize) -> Vec<Part> {
+pub(super) fn joined(parts: &[Part], depth: usize) -> Cow<'_, [Part]> {
+    let same = |a: &Part, b: &Part| {
+        (a.name, a.arity) == (b.name, b.arity)
+            && a.levels.get(depth..) == b.levels.get(depth..)
+            && a.marks == b.marks
+    };
+    let twins = |(i, part)| parts[..i].iter().any(|old| same(old, part));
+    if !parts.iter().enumerate().any(twins) {
+        return parts.into();
+    }
     let mut out: Vec<Part> = Vec::with_capacity(parts.len());
     for part in parts {
-        let key = |p: &Part| (p.name, p.arity);
-        let levels = part.levels.get(depth..);
-        let same = |p: &&mut Part| {
-            key(p) == key(&part) && p.levels.get(depth..) == levels && p.marks == part.marks
-        };
-        match out.iter_mut().find(same) {
-            Some(twin) => twin.guard.append(part.guard),
-            None => out.push(part),
+        match out.iter_mut().find(|old| same(old, part)) {
+            Some(twin) => twin.guard.append(part.guard.clone()),
+            None => out.push(part.clone()),
         }
     }
-    out
+    out.into()
 }
 
 /// The groups of parts that run one after another at `depth`. `None` if a level varies, and
@@ -131,8 +142,8 @@ impl Schedule {
             let level = |l: &Level| Level { value: l.value.replace(&known(fixed)), ..l.clone() };
             let levels = entry.levels().iter().map(level).collect();
             let (name, arity) = (entry.space().name(), entry.space().arity());
-            let quotients =
-                guard.names().into_iter().filter(|&x| Side::Input.index(x) >= Some(arity));
+            let quotients = guard.variables().filter(|&x| Side::Input.index(x) >= Some(arity));
+            let quotients: BTreeSet<_> = quotients.collect();
             let free = Side::Input.vars(arity).chain(quotients).collect();
             parts.push(Part { name, arity, guard, levels, free, marks });
         }

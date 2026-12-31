@@ -164,17 +164,17 @@ impl LoopNode {
     }
 }
 
-/// Whether no range has two bounds on one side.
+/// Whether no range has a guard or two bounds on one side.
 fn is_tight(nodes: &[LoopNode]) -> bool {
     nodes.iter().all(|node| {
-        let tight = |r: &LoopRange| r.lower.len() < 2 && r.upper.len() < 2;
+        let tight = |r: &LoopRange| r.guard.is_empty() && r.lower.len() < 2 && r.upper.len() < 2;
         is_tight(node.body())
             && !matches!(node, LoopNode::Scan { ranges, .. } if !ranges.iter().all(tight))
     })
 }
 
 impl Context {
-    /// Remove each bound that the other bounds of its range and the enclosing nodes prove.
+    /// Remove each bound and guard that the other bounds of its range and the enclosing nodes prove.
     pub(super) fn tighten(&self, nodes: &mut [LoopNode]) -> Result<()> {
         if is_tight(nodes) {
             return Ok(());
@@ -188,7 +188,11 @@ impl Context {
                     for range in &mut *ranges {
                         self.shorten(index.var(), range)?;
                     }
+                    // A guard makes the proofs inside shorter.
                     self.within(index.var(), ranges, None)?.tighten(body)?;
+                    for range in ranges {
+                        self.loosen(index.var(), range)?;
+                    }
                 }
                 _ => node.body_mut().map_or(Ok(()), |body| self.tighten(body))?,
             }

@@ -336,7 +336,7 @@ impl Formula {
 
     pub(crate) fn and(&self, other: &Self) -> Result<Self> {
         // Identical subtrees need one witness, even when they retain floors.
-        if self.0 == other.0 {
+        if self.0 == other.0 || other.0 == [Clause::new()] {
             return Ok(self.clone());
         }
         check_size(self.0.len(), other.0.len())?;

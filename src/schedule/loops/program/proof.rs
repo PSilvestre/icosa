@@ -94,6 +94,7 @@ pub(super) fn plain(nodes: &mut Vec<LoopNode>, context: &Context, inside: bool) 
                 let x = index.var();
                 if inside {
                     for range in &mut *ranges {
+                        context.loosen(x, range)?;
                         let guard = Formula::all(range.guard.iter().map(atom));
                         if let Some(example) = context.counterexample(&guard)? {
                             return failed("has a range that does not run", example);

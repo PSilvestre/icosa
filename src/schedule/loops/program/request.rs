@@ -80,6 +80,8 @@ impl Region {
 /// What a node knows about the levels around it.
 #[derive(Clone)]
 pub(super) struct Prefix {
+    /// The number of levels whose value a request reads.
+    depth: usize,
     /// The regions where the levels have their values.
     pub(super) regions: Vec<Region>,
     /// The levels with an affine form in the indices around the node.
@@ -87,12 +89,17 @@ pub(super) struct Prefix {
 }
 
 impl Prefix {
+    /// Whether a request below `level` reads its value.
+    pub(super) fn reads(&self, level: usize) -> bool {
+        level < self.depth
+    }
+
     /// The prefix where `level` has the value `value`.
     pub(super) fn at(&self, level: usize, value: &Affine) -> Self {
         let regions = self.regions.iter().map(|region| region.at(level, value)).collect();
         let mut values = self.values.clone();
         values.insert(level, value.clone());
-        Self { regions, values }
+        Self { regions, values, ..*self }
     }
 }
 
@@ -269,7 +276,10 @@ impl Plan {
 
     /// The regions around all loops.
     pub(super) fn prefix(&self) -> Prefix {
-        Prefix { regions: self.regions.clone(), values: BTreeMap::new() }
+        let marks = self.lookups.iter().filter(|lookup| lookup.mark().is_some());
+        let regions = self.regions.iter().map(|region| region.depth);
+        let depth = marks.map(|lookup| lookup.arity).chain(regions).max().unwrap_or_default();
+        Prefix { depth, regions: self.regions.clone(), values: BTreeMap::new() }
     }
 
     /// The lookups of a statement or a mark with the name `target`.
@@ -279,12 +289,6 @@ impl Plan {
         marks: bool,
     ) -> impl Iterator<Item = &Lookup> + Clone {
         self.lookups.iter().filter(move |lookup| lookup.is_for(target, marks))
-    }
-
-    /// Whether a request below `level` reads its value.
-    pub(super) fn reads(&self, level: usize) -> bool {
-        self.regions.iter().any(|region| region.is_open(level))
-            || self.lookups.iter().any(|lookup| lookup.mark().is_some() && lookup.arity > level)
     }
 
     /// Whether a form of the kinds or a need can select a loop of `parts` at one of `levels`.
