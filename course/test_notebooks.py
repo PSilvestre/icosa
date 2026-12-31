@@ -68,7 +68,7 @@ def runs(order):
     def check(shown):
         shown = re.sub(r"(\[[^]]*\]) if ([^:∪]+)", r"*[\1] * (\2)", shown)
         source = re.sub(
-            r"in (.*\]):",
+            r"in (.*):(?=\n)",
             lambda m: f"in span({m[1].replace(' ∪ ', ', ')}):",
             re.sub(r"emit (\w+)\[(.*)\]", r'emit("\1", \2)', shown),
         )
