@@ -1,4 +1,5 @@
 //! How the levels of a schedule become loops.
+mod context;
 mod copies;
 mod cuts;
 mod finish;
@@ -8,7 +9,6 @@ mod outline;
 mod parts;
 mod proof;
 mod request;
-mod simplify;
 mod text;
 mod width;
 
@@ -18,11 +18,11 @@ use crate::name::Var;
 use crate::schedule::{Schedule, Shape};
 use crate::solver::{Atom, Formula, Test, known};
 use crate::{Affine, Error, Int, Name, Result, Set, invalid};
+use context::Context;
 pub(super) use finish::outer;
 use num_traits::One;
 pub use outline::{Kernel, outline};
 use request::Plan;
-use simplify::Context;
 use std::collections::BTreeMap;
 pub(super) use text::grouped;
 
@@ -93,6 +93,20 @@ pub struct Indices {
 
 fn atom(condition: &Condition) -> Atom {
     Atom(condition.form.clone(), condition.test.clone())
+}
+
+/// All conditions together.
+fn all(tests: &[Condition]) -> Formula {
+    Formula::all(tests.iter().map(atom))
+}
+
+/// The tests that `x` is in one of the ranges.
+fn union(ranges: &[LoopRange], x: Var) -> Formula {
+    let mut union = Formula::default();
+    for range in ranges {
+        union.append(range.tests(&Affine::variable(x)));
+    }
+    union
 }
 
 fn condition(Atom(form, test): Atom) -> Condition {

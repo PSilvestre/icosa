@@ -1,13 +1,18 @@
 //! The nodes that run parts in the order of their levels.
-use super::copies::{Blocks, Flat};
+//!
+//! `lower` runs one level and calls itself for the next one. A level with one value is `once`. A
+//! level that varies is a `scan`: regions and separation cut the values of its index into cells,
+//! and each cell becomes a [`Run`]. `unroll` and `flat` replace a run by copies. `settle` then
+//! proves the needs of the finished loops and adds their mark.
+use super::context::Context;
+use super::copies::{Blocks, Flat, Fresh};
 use super::cuts::{self, Cell, Cut};
-use super::parts::{Part, groups, joined};
-use super::request::{Kind, Plan, Prefix, Site};
-use super::simplify::Context;
-use super::{Indices, LoopIndex, LoopNode, LoopRange, index, point, proof, whole};
+use super::parts::{Part, groups, joined, present};
+use super::proof::Extent;
+use super::request::{Copies, Kind, Plan, Prefix, Site};
+use super::{Indices, LoopIndex, LoopNode, LoopRange, index, point, union, whole};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
-use crate::schedule::loops::shape::{Form, Need};
 use crate::solver::Formula;
 use crate::{Affine, Cap, Error, Int, Name, Result, invalid};
 use std::rc::Rc;
@@ -76,29 +81,30 @@ struct Scan<'a> {
 }
 
 impl Scan<'_> {
-    /// The parts that own a range of `cell`.
-    fn active(&self, cell: &Cell) -> Vec<Part> {
-        cell.chunk_by(|a, b| a.0 == b.0).map(|own| self.parts[own[0].0].clone()).collect()
-    }
-
-    /// The tests that the index passes in `ranges`.
-    fn tests(&self, ranges: &[LoopRange]) -> Formula {
-        let mut tests = Formula::default();
-        for range in ranges {
-            tests.append(range.tests(&Affine::variable(self.x)));
-        }
-        tests
+    /// The run over the ranges of `cell`, if one of them has a value in `context`.
+    fn run(&self, cell: Cell, context: &Context) -> Result<Option<Run>> {
+        let ranges = context.distinct(self.x, cell.iter().map(|(_, range)| range.clone()))?;
+        let own = cell.chunk_by(|a, b| a.0 == b.0).map(|own| self.parts[own[0].0].clone());
+        let (x, level, parts) = (self.x, self.level, own.collect());
+        Ok((!ranges.is_empty()).then_some(Run { x, level, cell, ranges, parts }))
     }
 }
 
-/// Indices that no level has. Nodes side by side share them.
-#[derive(Clone, Copy)]
-struct Fresh(usize);
+/// The values of an index between two cuts and the statements that run there.
+struct Run {
+    x: Var,
+    level: usize,
+    cell: Cell,
+    /// The ranges of the cell, each value once if possible.
+    ranges: Vec<LoopRange>,
+    parts: Vec<Part>,
+}
 
-impl Fresh {
-    fn next(&mut self) -> Var {
-        self.0 += 1;
-        Side::Temporary.var(self.0 - 1)
+impl Run {
+    fn site<'a>(&'a self, tests: Formula, scope: &'a Scope) -> Site<'a> {
+        let &Self { x, level, ref parts, .. } = self;
+        let prefix = scope.at(level, &Affine::variable(x)).prefix;
+        Site { parts, level, x: Some(x), tests, context: &scope.context, prefix }
     }
 }
 
@@ -157,8 +163,17 @@ fn apart(cell: &Cell, cut: &Cut, x: Var, context: &Context) -> Result<[Cell; 3]>
 impl Generator {
     /// Count `more` calls or cells.
     fn spend(&mut self, more: usize) -> Result<()> {
+        self.afford(more)?;
         self.spent += more;
-        if self.spent > self.limit { Err(Error::cap(Cap::LoopCopies)) } else { Ok(()) }
+        Ok(())
+    }
+
+    /// Check that `more` calls or cells are within the limit.
+    fn afford(&self, more: usize) -> Result<()> {
+        if self.spent.saturating_add(more) > self.limit {
+            return Err(Error::cap(Cap::LoopCopies));
+        }
+        Ok(())
     }
 
     fn lower(&mut self, parts: &[Part], level: usize, scope: &Scope) -> Result<Vec<LoopNode>> {
@@ -170,9 +185,9 @@ impl Generator {
         let names: Vec<Name> = first.marks.iter().filter(starts).map(|mark| mark.1).collect();
         let mut nodes = self.nodes(parts, level, scope)?;
         for name in names.into_iter().rev() {
-            let (tests, context, prefix) = (Formula::all([]), &scope.context, &scope.prefix);
-            let site = Site { parts, level, tests, context, prefix };
-            nodes = self.marked(name, nodes, &site, None)?;
+            let (context, prefix) = (&scope.context, scope.prefix.clone());
+            let site = Site { parts, level, x: None, tests: Formula::all([]), context, prefix };
+            nodes = self.marked(name, nodes, &site)?;
         }
         Ok(nodes)
     }
@@ -222,9 +237,24 @@ impl Generator {
         {
             body = vec![LoopNode::Let { index, value, body }];
         }
-        let tests = Formula::all([]);
-        let site = Site { parts, level, tests, context: &scope.context, prefix: &inner.prefix };
-        self.settle(body, &site, None, true)
+        self.single(body, parts, level, None, &Scope { prefix: inner.prefix, ..scope.clone() })
+    }
+
+    /// Finish `body` for the only value of a level, where `scope` is around it.
+    fn single(
+        &mut self,
+        body: Vec<LoopNode>,
+        parts: &[Part],
+        level: usize,
+        x: Option<Var>,
+        scope: &Scope,
+    ) -> Result<Vec<LoopNode>> {
+        let (context, prefix) = (&scope.context, scope.prefix.clone());
+        let site = Site { parts, level, x, tests: Formula::all([]), context, prefix };
+        if !body.is_empty() && self.plan.asks(parts, level..=level, &Kind::ALL) {
+            self.plan.meet(&site)?;
+        }
+        self.settle(body, &site, &Extent::Single)
     }
 
     /// Bind the next index and run the later levels inside.
@@ -250,10 +280,8 @@ impl Generator {
             let body = self.lower(&parts, level + 1, &inner)?;
             let (index, value) = (LoopIndex::of(x), whole(value.clone()));
             let node = (!body.is_empty()).then(|| LoopNode::Let { index, value, body });
-            let (tests, parts) = (Formula::all([]), parts.as_slice());
-            let (context, prefix) = (&scope.context, &inner.prefix);
-            let site = Site { parts, level, tests, context, prefix };
-            return self.settle(node.into_iter().collect(), &site, Some(x), true);
+            let around = Scope { prefix: inner.prefix, ..scope.clone() };
+            return self.single(node.into_iter().collect(), &parts, level, Some(x), &around);
         }
         let scan = Scan { x, level, parts: &parts, varies: value.is_none() };
         let mut cells = vec![ranges];
@@ -269,7 +297,7 @@ impl Generator {
         Ok(nodes)
     }
 
-    /// Cut each cell. A cell that lies on one side stays as it is.
+    /// Cut each cell. A cell stays whole if `cut` holds none or all of its values.
     fn refine(
         &mut self,
         cells: Vec<Cell>,
@@ -279,14 +307,15 @@ impl Generator {
     ) -> Result<Vec<Cell>> {
         let mut refined = Vec::with_capacity(cells.len());
         for cell in cells {
-            let sides = apart(&cell, cut, x, context)?.into_iter();
-            let mut sides: Vec<_> = sides.filter(|side| !side.is_empty()).collect();
-            if sides.len() > 1 {
-                self.spend(sides.len() - 1)?;
-                refined.append(&mut sides);
-            } else if !sides.is_empty() {
+            let [before, during, after] = apart(&cell, cut, x, context)?;
+            if during.is_empty() || before.is_empty() && after.is_empty() {
                 refined.push(cell);
+                continue;
             }
+            let sides = [before, during, after].into_iter().filter(|side| !side.is_empty());
+            let start = refined.len();
+            refined.extend(sides);
+            self.spend(refined.len() - start - 1)?;
         }
         Ok(refined)
     }
@@ -321,18 +350,15 @@ impl Generator {
 
     /// The cells of `cell` that the separation of its loops asks for.
     fn separated(&mut self, scan: &Scan, cell: Cell, scope: &Scope) -> Result<Vec<Cell>> {
-        let &Scan { x, level, parts, varies } = scan;
-        let mut form = None;
-        if self.plan.asks(parts, level..=level, &[Kind::Separation]) {
-            let ranges: Vec<_> = cell.iter().map(|(_, range)| range.clone()).collect();
-            let (active, inner) = (scan.active(&cell), scope.at(level, &Affine::variable(x)));
-            let (tests, context) = (scan.tests(&ranges), &scope.context);
-            let site = Site { parts: &active, level, tests, context, prefix: &inner.prefix };
-            form = self.plan.form(&site, Kind::Separation)?;
+        let mut separate = None;
+        if self.plan.asks(scan.parts, scan.level..=scan.level, &[Kind::Separation]) {
+            let Some(run) = scan.run(cell.clone(), &scope.context)? else { return Ok(vec![]) };
+            let site = run.site(union(&run.ranges, run.x), scope);
+            separate = self.plan.separation(&site)?;
         }
-        match form {
-            Some(Form::Separate) => self.separate(cell, x, &scope.context),
-            None if scope.outermost && varies => Ok(cuts::constant(cell, parts.len())),
+        match separate {
+            Some(true) => self.separate(cell, scan.x, &scope.context),
+            None if scope.outermost && scan.varies => Ok(cuts::constant(cell, scan.parts.len())),
             _ => Ok(vec![cell]),
         }
     }
@@ -346,11 +372,13 @@ impl Generator {
         let mut nodes = Vec::new();
         let mut loops: Vec<Loop> = Vec::new();
         for cell in cells {
+            let Some(run) = scan.run(cell, &scope.context)? else { continue };
             if requested {
-                nodes.extend(self.requested(scan, &cell, scope)?);
+                nodes.extend(self.requested(scan, &run, scope)?);
                 continue;
             }
-            let next = self.inside(scan, &cell, scope)?;
+            let body = self.inside(&run, scope)?;
+            let next = Loop { ranges: run.ranges, body };
             let extended = loops.last_mut().is_some_and(|last| last.join(&next));
             if !next.body.is_empty() && !extended {
                 loops.push(next);
@@ -362,113 +390,91 @@ impl Generator {
         Ok(nodes)
     }
 
-    /// Run the later levels of the parts in `cell`.
-    fn inside(&mut self, scan: &Scan, cell: &Cell, scope: &Scope) -> Result<Loop> {
-        let ranges = scope.context.distinct(scan.x, cell.iter().map(|(_, range)| range.clone()))?;
-        if ranges.is_empty() {
-            return Ok(Loop::default());
-        }
-        let inner = scope.bind(scan.level, scan.x, &ranges, point(ranges.iter()))?;
-        let body = self.lower(&scan.active(cell), scan.level + 1, &inner)?;
-        Ok(Loop { ranges, body })
+    /// The later levels of the parts in `run`.
+    fn inside(&mut self, run: &Run, scope: &Scope) -> Result<Vec<LoopNode>> {
+        let inner = scope.bind(run.level, run.x, &run.ranges, point(run.ranges.iter()))?;
+        self.lower(&run.parts, run.level + 1, &inner)
     }
 
-    /// The loops of one cell where a request can ask for copies, a mark or a proof.
-    fn requested(&mut self, scan: &Scan, cell: &Cell, scope: &Scope) -> Result<Vec<LoopNode>> {
-        let &Scan { x, level, .. } = scan;
-        let ranges = scope.context.distinct(x, cell.iter().map(|(_, range)| range.clone()))?;
-        if ranges.is_empty() {
-            return Ok(Vec::new());
+    /// The loop of `run` without copies.
+    fn plain(&mut self, run: &Run, scope: &Scope) -> Result<Vec<LoopNode>> {
+        let body = self.inside(run, scope)?;
+        if body.is_empty() {
+            return Ok(body);
         }
-        let active = scan.active(cell);
-        let prefix = scope.prefix.at(level, &Affine::variable(x));
-        let tests = scan.tests(&ranges);
-        let context = &scope.context;
-        let site = Site { parts: &active, level, tests, context, prefix: &prefix };
-        let copies = self.plan.form(&site, Kind::Copies)?;
-        let copies = copies.filter(|form| !matches!(form, Form::Unroll { by: 1, .. }));
-        if copies.is_some() {
-            let cells = self.even(cell.clone(), x, context)?;
-            if cells.len() > 1 {
-                let mut nodes = Vec::new();
-                for cell in cells {
-                    nodes.extend(self.requested(scan, &cell, scope)?);
-                }
-                return Ok(nodes);
-            }
-        }
-        let names = self.names;
-        let nodes = match copies {
-            Some(Form::Unroll { by, aligned }) => {
-                self.unroll(scan, cell, &site, &ranges, (by, aligned), scope)
-            }
-            Some(_) => self.flat(scan, cell, &site, &ranges, scope),
-            None => {
-                let nodes = self.plain(scan, cell, scope)?;
-                self.settle(nodes, &site, Some(x), false)
-            }
+        bind(run.x, run.level, run.ranges.clone(), body, &scope.context)
+    }
+
+    /// The loops of `run` where a request can ask for copies, a mark or a proof.
+    fn requested(&mut self, scan: &Scan, run: &Run, scope: &Scope) -> Result<Vec<LoopNode>> {
+        let site = run.site(union(&run.ranges, run.x), scope);
+        let Some(copies) = self.plan.copies(&site)? else {
+            let nodes = self.plain(run, scope)?;
+            return self.settle(nodes, &site, &Extent::Loop(run.x));
         };
-        self.names = names;
-        nodes
+        let names = self.names;
+        let mut nodes = Vec::new();
+        for cell in self.even(run.cell.clone(), run.x, &scope.context)? {
+            let Some(run) = scan.run(cell, &scope.context)? else { continue };
+            nodes.extend(match copies {
+                Copies::Blocks { by, aligned } => self.unroll(scan, &run, (by, aligned), scope)?,
+                Copies::All => self.flat(&run, scope)?,
+            });
+            self.names = names;
+        }
+        Ok(nodes)
     }
 
     /// A loop over blocks of iterations, with a copy of the body for each iteration of a block.
     fn unroll(
         &mut self,
         scan: &Scan,
-        cell: &Cell,
-        site: &Site,
-        ranges: &[LoopRange],
+        run: &Run,
         (by, aligned): (u32, bool),
         scope: &Scope,
     ) -> Result<Vec<LoopNode>> {
-        let &Scan { x, level, .. } = scan;
-        let names = &mut self.names;
-        let all = Blocks::new(x, ranges, (by, aligned), &scope.context, &mut || names.next())?;
+        let &Run { x, level, .. } = run;
+        let all = Blocks::new(x, &run.ranges, (by, aligned), &scope.context, &mut self.names)?;
         let scope = scope.clone().inside(all.names.define(&scope.context)?);
         let context = &scope.context;
         let (q, numbers) = &all.number;
         let (q, blocks) = (*q, std::slice::from_ref(numbers));
-        if !context.allows(&numbers.tests(&Affine::variable(q)))? {
+        if !context.allows(&union(blocks, q))? {
             // The loop is shorter than a block.
-            let nodes = self.plain(scan, cell, &scope)?;
-            let nodes = self.settle(nodes, &Site { context, ..site.clone() }, Some(x), false)?;
-            return Ok(all.names.bind(nodes));
+            let nodes = self.plain(run, &scope)?;
+            let site = run.site(union(&run.ranges, x), &scope);
+            return Ok(all.names.bind(self.settle(nodes, &site, &Extent::Loop(x))?));
         }
-        let [before, _, after] = apart(cell, &all.cut, x, context)?;
-        let mut nodes = self.plain(scan, &before, &scope)?;
+        let [before, _, after] = apart(&run.cell, &all.cut, x, context)?;
+        let mut nodes = Vec::new();
+        if let Some(before) = scan.run(before, context)? {
+            nodes = self.plain(&before, &scope)?;
+        }
         let around = scope.clone().inside(context.within(q, blocks, point(blocks.iter()))?);
         let mut copies = Vec::new();
         for c in 0..by {
             let value = all.first.clone() + Affine::constant(&all.range.step * Int::from(c));
             let inner = around.bind(level, x, std::slice::from_ref(&all.range), Some(&value))?;
-            copies.extend(self.copy(scan, cell, value, &inner)?);
+            copies.extend(self.copy(run, value, &inner)?);
         }
         if !copies.is_empty() {
             let loops = bind(q, level, blocks.to_vec(), copies, context)?;
             let Cut { lower, upper, .. } = all.cut;
             let inside = LoopRange { lower, upper, ..all.range };
-            let tests = inside.tests(&Affine::variable(x));
-            let site = Site { tests, context, ..site.clone() };
-            nodes.extend(self.settle(loops, &site, Some(x), false)?);
+            let site = run.site(inside.tests(&Affine::variable(x)), &scope);
+            nodes.extend(self.settle(loops, &site, &Extent::Loop(q))?);
         }
-        nodes.extend(self.plain(scan, &after, &scope)?);
+        if let Some(after) = scan.run(after, context)? {
+            nodes.extend(self.plain(&after, &scope)?);
+        }
         Ok(all.names.bind(nodes))
     }
 
     /// A copy of the body for each value of the index.
-    fn flat(
-        &mut self,
-        scan: &Scan,
-        cell: &Cell,
-        site: &Site,
-        ranges: &[LoopRange],
-        scope: &Scope,
-    ) -> Result<Vec<LoopNode>> {
-        let &Scan { x, level, .. } = scan;
-        let names = &mut self.names;
-        let all = Flat::new(x, ranges, level, &scope.context, &mut || names.next())?;
-        self.spend(all.count)?;
+    fn flat(&mut self, run: &Run, scope: &Scope) -> Result<Vec<LoopNode>> {
+        let &Run { x, level, ref ranges, .. } = run;
+        let all = Flat::new(x, ranges, &scope.context, &mut self.names)?;
+        self.afford(all.count)?;
         let scope = scope.clone().inside(all.names.define(&scope.context)?);
         let context = &scope.context;
         let mut nodes = Vec::new();
@@ -485,93 +491,62 @@ impl Generator {
                 continue;
             }
             let inner = scope.bind(level, x, ranges, Some(&value))?;
-            if let Some(copy) = self.copy(scan, cell, value, &inner)? {
+            if let Some(copy) = self.copy(run, value, &inner)? {
                 nodes.extend(context.guarded(here, copy)?);
             }
         }
-        let tests = all.range.tests(&Affine::variable(x));
-        let nodes = self.settle(nodes, &Site { tests, context, ..site.clone() }, Some(x), true)?;
+        let site = run.site(union(ranges, x), &scope);
+        let nodes = self.settle(nodes, &site, &Extent::Copies(ranges))?;
         Ok(all.names.bind(nodes))
     }
 
     /// The body where the index has the value `value`, if something runs there.
-    fn copy(
-        &mut self,
-        scan: &Scan,
-        cell: &Cell,
-        value: Affine,
-        scope: &Scope,
-    ) -> Result<Option<LoopNode>> {
-        let body = self.lower(&scan.active(cell), scan.level + 1, scope)?;
-        let (index, value) = (LoopIndex::of(scan.x), whole(value));
+    fn copy(&mut self, run: &Run, value: Affine, scope: &Scope) -> Result<Option<LoopNode>> {
+        let body = self.lower(&run.parts, run.level + 1, scope)?;
+        let (index, value) = (LoopIndex::of(run.x), whole(value));
         Ok((!body.is_empty()).then(|| LoopNode::Let { index, value, body }))
     }
 
-    /// The loop of one cell without copies.
-    fn plain(&mut self, scan: &Scan, cell: &Cell, scope: &Scope) -> Result<Vec<LoopNode>> {
-        let Loop { ranges, body } = self.inside(scan, cell, scope)?;
-        if body.is_empty() {
-            return Ok(body);
-        }
-        bind(scan.x, scan.level, ranges, body, &scope.context)
-    }
-
-    /// Prove the needs of finished loops and add their mark. `copies` says that all `nodes` are
-    /// inside the loop, which has none of its own.
+    /// Prove the needs of finished loops and add their mark.
     fn settle(
         &mut self,
         mut nodes: Vec<LoopNode>,
         site: &Site,
-        x: Option<Var>,
-        copies: bool,
+        extent: &Extent,
     ) -> Result<Vec<LoopNode>> {
-        if nodes.is_empty() || !self.plan.asks(site.parts, site.level..=site.level, &Kind::ALL) {
+        if nodes.is_empty() || !self.plan.asks(site.parts, site.level..=site.level, &[Kind::Mark]) {
             return Ok(nodes);
         }
         for need in self.plan.needs(site)? {
-            match need {
-                Need::Fixed if copies => {}
-                Need::Fixed => proof::fixed(&mut nodes, site.context)?,
-                Need::Plain => proof::plain(&mut nodes, site.context, copies)?,
-            }
+            need.prove(&mut nodes, site, extent)?;
         }
-        if copies {
-            // A loop with one iteration has these forms already.
-            self.plan.form(site, Kind::Separation)?;
-            self.plan.form(site, Kind::Copies)?;
+        match self.plan.mark(site)? {
+            Some(name) => self.marked(name, nodes, site),
+            None => Ok(nodes),
         }
-        if let Some(Form::Mark(name)) = self.plan.form(site, Kind::Mark)? {
-            return self.marked(name, nodes, site, x);
-        }
-        Ok(nodes)
     }
 
     /// The call of a statement whose coordinates all have a value.
     fn call(&mut self, part: &Part, context: &Context) -> Result<Vec<LoopNode>> {
-        let (tests, parts) = (Formula::all([]), std::slice::from_ref(part));
+        let tests = Formula::all([]);
         let &Part { name, arity, .. } = part;
         let own = self.plan.lookups(name, false).filter(|lookup| lookup.arity == arity);
-        let (indices, slots) = index::indices(own, parts, (&tests, None), None, context)?;
+        let (indices, slots) = index::indices(own, || part.present(&tests, None), None, context)?;
         self.spend(1 + further(&indices))?;
-        context.guarded(part.runs(&tests, [])?, slots.bind(LoopNode::Call { name, arity, indices }))
+        context
+            .guarded(part.runs(&tests, None)?, slots.bind(LoopNode::Call { name, arity, indices }))
     }
 
     /// `nodes` inside a mark, which runs only if one of the parts has an instance where the index
     /// passes the tests of `site`.
-    fn marked(
-        &mut self,
-        name: Name,
-        nodes: Vec<LoopNode>,
-        site: &Site,
-        x: Option<Var>,
-    ) -> Result<Vec<LoopNode>> {
+    fn marked(&mut self, name: Name, nodes: Vec<LoopNode>, site: &Site) -> Result<Vec<LoopNode>> {
         if nodes.is_empty() {
             return Ok(nodes);
         }
-        let Site { parts, level, tests, context, prefix } = site;
+        let Site { parts, level, x, tests, context, prefix } = site;
         let mut any = Vec::new();
         for part in *parts {
-            any.extend(part.runs(tests, x)?);
+            any.extend(part.runs(tests, *x)?);
         }
         let own = self.plan.lookups(name, true);
         if let Some(lookup) = own.clone().find(|lookup| lookup.arity != *level) {
@@ -579,7 +554,7 @@ impl Generator {
             return Err(invalid(format!("mark {name} has {level} levels around it, not {arity}")));
         }
         let (indices, slots) =
-            index::indices(own, parts, (tests, x), Some(&prefix.values), context)?;
+            index::indices(own, || present(parts, tests, *x), Some(&prefix.values), context)?;
         self.spend(further(&indices))?;
         let node = LoopNode::Mark { name, level: *level, indices, body: nodes };
         context.guarded(any, slots.bind(node))

@@ -1,9 +1,9 @@
 //! What the enclosing nodes already prove.
-use super::{LoopIndex, LoopNode, LoopRange, atom, condition};
+use super::{LoopIndex, LoopNode, LoopRange, all, condition, proof, union};
 use crate::algebra::{Condition, Floor, Side};
 use crate::name::{Assignment, Var};
 use crate::solver::{Atom, Clause, Formula, known};
-use crate::{Affine, Cap, Error, Int, Result};
+use crate::{Affine, Cap, Error, Int, Result, Test};
 use num_integer::Integer;
 use std::collections::BTreeMap;
 
@@ -84,22 +84,54 @@ impl Context {
         let tests = self.reduced(tests);
         match tests.clauses() {
             [_] => context.facts = self.facts.and(&tests)?,
-            _ if self.cases.clauses().len() > 1 => context.cases = self.cases.and(&tests)?,
+            _ if self.has_cases() => context.cases = self.cases.and(&tests)?,
             _ => context.cases = tests,
+        }
+        Ok(context)
+    }
+
+    /// The context inside `node`.
+    pub(super) fn enter(&self, node: &LoopNode) -> Result<Self> {
+        match node {
+            LoopNode::Let { index, value, .. } => self.bound(index.var(), value),
+            LoopNode::Scan { index, ranges, .. } => self.within(index.var(), ranges, None),
+            // Two disjunctions would multiply.
+            LoopNode::If { any, .. } if any.len() == 1 || !self.has_cases() => {
+                self.given_also(&proof::either(any))
+            }
+            _ => Ok(self.clone()),
+        }
+    }
+
+    /// Whether the clauses of `cases` differ from the facts.
+    fn has_cases(&self) -> bool {
+        self.cases.clauses().len() > 1
+    }
+
+    /// The context without what it says about `x`.
+    fn without(&self, x: Var) -> Result<Self> {
+        let mut context = self.clone();
+        if context.values.remove(&x).is_some() {
+            return Ok(context);
+        }
+        // A value that reads `x` becomes a test, which outlives it.
+        let stale: Vec<_> = context.values.extract_if(.., |_, value| value.contains(x)).collect();
+        let equal = stale.into_iter().map(|(y, value)| Atom::eq(Affine::variable(y) - value));
+        let equal: Clause = equal.collect();
+        if !equal.is_empty() {
+            context.facts = context.facts.and(&Formula::all(equal))?;
+        }
+        for tests in [&mut context.facts, &mut context.cases] {
+            if tests.names().contains(&x) {
+                *tests = std::mem::take(tests).project([x])?;
+            }
         }
         Ok(context)
     }
 
     /// The context where `x` is `floor`. An older value of `x` goes.
     pub(super) fn bound(&self, x: Var, floor: &Floor) -> Result<Self> {
-        let mut context = self.clone();
-        if context.values.remove(&x).is_none() {
-            for tests in [&mut context.facts, &mut context.cases] {
-                if tests.names().contains(&x) {
-                    *tests = std::mem::take(tests).project([x])?;
-                }
-            }
-        }
+        let mut context = self.without(x)?;
         if let Some(value) = floor.exact() {
             return context.within(x, &[], Some(&value));
         }
@@ -117,7 +149,7 @@ impl Context {
     fn joint(&self, tests: &Formula) -> Result<Formula> {
         let tests = self.reduced(tests);
         let cases = self.cases.clauses().iter().flatten();
-        let several = self.cases.clauses().len() > 1;
+        let several = self.has_cases();
         let read = tests.clauses().iter().flatten().chain(cases.filter(|_| several));
         let facts = self.facts.near(read).and(&tests)?;
         if several { facts.and(&self.cases) } else { Ok(facts) }
@@ -125,7 +157,11 @@ impl Context {
 
     /// Whether `tests` can hold here.
     pub(super) fn allows(&self, tests: &Formula) -> Result<bool> {
-        self.joint(tests)?.feasible()
+        if self.has_cases() {
+            return self.joint(tests)?.feasible();
+        }
+        let tests = self.reduced(tests);
+        self.facts.near(tests.clauses().iter().flatten()).intersects(&tests)
     }
 
     /// Values where `tests` hold.
@@ -138,7 +174,8 @@ impl Context {
         self.example(&Formula::all([]).minus(&self.reduced(tests))?)
     }
 
-    /// The greatest value of `form` where `tests` hold, if a constant bounds it.
+    /// The greatest value of `form` where `tests` hold, if a constant bounds it. Zero if they
+    /// never hold.
     pub(super) fn greatest(&self, tests: &Formula, form: &Affine) -> Result<Option<Int>> {
         let form = self.replaced(form);
         let bounds = self.joint(tests)?.image_bounds(&form)?;
@@ -147,11 +184,11 @@ impl Context {
 
     /// The iterations of `range` in some run of the loop, and the values around it.
     pub(super) fn iterations(&self, x: Var, range: &LoopRange) -> Result<Option<(Int, String)>> {
-        let mut all = self.facts.clone();
-        if self.cases.clauses().len() > 1 {
-            all = all.and(&self.cases)?;
+        let mut points = self.facts.clone();
+        if self.has_cases() {
+            points = points.and(&self.cases)?;
         }
-        let mut point = all.sample()?.unwrap_or_default();
+        let mut point = points.sample()?.unwrap_or_default();
         let tests = self.reduced(&range.tests(&Affine::variable(x)));
         for y in tests.names().into_iter().filter(|&y| y != x) {
             point.entry(y).or_default();
@@ -177,10 +214,7 @@ impl Context {
         ranges: &[LoopRange],
         equal: Option<&Affine>,
     ) -> Result<Self> {
-        let mut cases = Formula::default();
-        for range in ranges {
-            cases.append(range.tests(&Affine::variable(x)));
-        }
+        let cases = union(ranges, x);
         // Only a test that every range states holds in the whole body.
         let stated = |atom: &&Atom| cases.clauses().iter().all(|row| row.contains(atom));
         let common = cases.clauses().iter().take(1).flatten().filter(stated).cloned();
@@ -219,7 +253,7 @@ impl Context {
         let read = more.clauses().iter().chain(reduced.clauses()).flatten();
         let facts = self.facts.near(read.clone()).and(more)?;
         match facts.prune(row, &self.values)? {
-            Some(row) if !row.is_empty() && self.cases.clauses().len() > 1 => {
+            Some(row) if !row.is_empty() && self.has_cases() => {
                 let facts = self.facts.near(read.chain(self.cases.clauses().iter().flatten()));
                 facts.and(more)?.and(&self.cases)?.prune(&row, &self.values)
             }
@@ -284,27 +318,52 @@ impl Context {
     /// `range` without the conditions that hold here. `None` if it is empty here.
     fn member(&self, x: Var, mut range: LoopRange) -> Result<Option<Member>> {
         if !range.guard.is_empty() {
-            let guard = Formula::all(range.guard.iter().map(atom));
+            let guard = all(&range.guard);
             let Some(open) = self.open(&Formula::all([]), &guard)? else { return Ok(None) };
             range.guard = open.into_iter().map(condition).collect();
         }
         let tests = self.reduced(&range.tests(&Affine::variable(x)));
-        let facts = self.facts.near(tests.clauses().iter().flatten());
-        Ok(facts.intersects(&tests)?.then_some(Member { range, tests }))
+        Ok(self.allows(&tests)?.then_some(Member { range, tests }))
     }
 
     /// Remove each condition of `range` that holds wherever its bounds leave a value of `x`.
-    pub(super) fn loosen(&self, x: Var, range: &mut LoopRange) -> Result<()> {
+    pub(super) fn drop_guards(&self, x: Var, range: &mut LoopRange) -> Result<()> {
         if range.guard.is_empty() {
             return Ok(());
         }
-        let guard = Formula::all(range.guard.iter().map(atom));
+        let guard = all(&range.guard);
         let bounds = LoopRange { guard: vec![], ..range.clone() };
         let bounds = self.reduced(&bounds.tests(&Affine::variable(x)));
         if let Some(open) = self.open(&bounds, &guard)? {
             range.guard = open.into_iter().map(condition).collect();
         }
         Ok(())
+    }
+
+    /// An affine form that equals `floor` here: a tile index around a loop over its tile.
+    pub(super) fn quotient(&self, floor: &Floor) -> Result<Option<Affine>> {
+        let Floor { numerator, divisor } = floor;
+        let is_index = |x: Var| matches!(x, Var::Input(_) | Var::Temporary(_) | Var::Parameter(_));
+        for Atom(form, test) in self.facts.clauses().iter().flatten() {
+            // From `numerator - divisor*index + offset >= 0`.
+            let (offset, multiple) = (numerator.clone() - form.clone()).into_linear();
+            let is_multiple =
+                multiple.iter().all(|(x, c)| is_index(x) && c.is_multiple_of(divisor));
+            if *test != Test::Nonnegative || multiple.value().is_some() || !is_multiple {
+                continue;
+            }
+            let candidate =
+                Floor { numerator: multiple + Affine::constant(offset), divisor: divisor.clone() };
+            let Some(value) = candidate.exact() else { continue };
+            let rest = numerator.clone() - value.clone() * divisor.clone();
+            let bounds = Atom::remainder_bounds(rest, divisor.clone());
+            if let [row] = self.reduced(&Formula::all(bounds)).clauses()
+                && self.proves(&Formula::all([]), row)?
+            {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
     }
 
     /// `node`, if one of the conjunctions `any` holds. Each one reads its own floors. Nothing if
@@ -327,7 +386,7 @@ impl Context {
             return Ok(nodes);
         }
         let pieces = facts.explicit_pieces(&[], 0)?.into_iter();
-        let any = pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
+        let any = pieces.map(|p| (p.floors().to_vec(), all(p.guards())));
         Ok(match self.verdict(any)? {
             Verdict::Open(slots, any) if !nodes.is_empty() => {
                 vec![slots.bind(LoopNode::Assume { any, body: nodes })]

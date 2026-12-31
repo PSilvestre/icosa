@@ -1,5 +1,5 @@
 //! The statements inside a node.
-use super::{LoopRange, atom};
+use super::{LoopRange, all};
 use crate::algebra::{Floor, Side};
 use crate::name::Var;
 use crate::schedule::{Level, Schedule};
@@ -74,23 +74,31 @@ impl Part {
         spans.map(|s| LoopRange::new(s.lower, s.upper, s.residue, s.rest)).collect()
     }
 
-    /// The conditions on the enclosing indices under which one of the coordinates `inner` and the
-    /// free ones exists where `tests` hold: any of these conjunctions, each with its floors.
+    /// The enclosing indices where an instance exists whose index `x` passes `tests`.
+    pub(super) fn present(&self, tests: &Formula, x: Option<Var>) -> Result<Formula> {
+        let guard = self.guard.and(tests)?;
+        let mut hidden = self.free.iter().copied().chain(x).peekable();
+        if hidden.peek().is_some() { guard.project(hidden) } else { Ok(guard) }
+    }
+
+    /// The same as conjunctions, each with its floors.
     pub(super) fn runs(
         &self,
         tests: &Formula,
-        inner: impl IntoIterator<Item = Var>,
+        x: Option<Var>,
     ) -> Result<Vec<(Vec<Floor>, Formula)>> {
-        let mut guard = self.guard.and(tests)?;
-        let mut hidden = self.free.iter().copied().chain(inner).peekable();
-        if hidden.peek().is_some() {
-            guard = guard.project(hidden)?;
-        }
-        let pieces = guard.explicit_pieces(&[], self.arity)?.into_iter();
-        let tests =
-            pieces.map(|p| (p.floors().to_vec(), Formula::all(p.guards().iter().map(atom))));
-        Ok(tests.collect())
+        let pieces = self.present(tests, x)?.explicit_pieces(&[], self.arity)?.into_iter();
+        Ok(pieces.map(|p| (p.floors().to_vec(), all(p.guards()))).collect())
     }
+}
+
+/// The enclosing indices where one of `parts` has an instance whose index `x` passes `tests`.
+pub(super) fn present(parts: &[Part], tests: &Formula, x: Option<Var>) -> Result<Formula> {
+    let mut present = Formula::default();
+    for part in parts {
+        present.append(part.present(tests, x)?);
+    }
+    Ok(present)
 }
 
 /// Join the parts of one statement whose levels are equal from `depth` on.

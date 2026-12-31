@@ -14,6 +14,10 @@ pub(crate) struct Machine<'a> {
     pub(crate) calls: Vec<String>,
     /// The values of each mark and launch.
     pub(crate) sizes: Vec<String>,
+    /// The level inside whose loops no test may fail.
+    pub(crate) plain: Option<usize>,
+    /// Whether the run is inside such a loop.
+    inside: bool,
     /// The first node that broke a promise.
     pub(crate) broken: Option<String>,
 }
@@ -26,6 +30,8 @@ impl<'a> Machine<'a> {
             values: BTreeMap::new(),
             calls: Vec::new(),
             sizes: Vec::new(),
+            plain: None,
+            inside: false,
             broken: None,
         }
     }
@@ -68,7 +74,7 @@ impl<'a> Machine<'a> {
         values
     }
 
-    fn inside(&mut self, x: LoopIndex, value: Int, body: &[LoopNode]) {
+    fn bind(&mut self, x: LoopIndex, value: Int, body: &[LoopNode]) {
         let outer = self.values.insert(x, value);
         self.run(body);
         match outer {
@@ -101,10 +107,12 @@ impl<'a> Machine<'a> {
             match node {
                 LoopNode::Let { index, value, body } => {
                     let value = self.form(&value.numerator).div_floor(&value.divisor);
-                    self.inside(*index, value, body);
+                    self.bind(*index, value, body);
                 }
                 LoopNode::If { any, body } => {
-                    if any.iter().any(|tests| self.holds(tests)) {
+                    let holds = any.iter().any(|tests| self.holds(tests));
+                    self.promise(holds || !self.inside, node);
+                    if holds {
                         self.run(body);
                     }
                 }
@@ -112,13 +120,18 @@ impl<'a> Machine<'a> {
                     assert!(any.iter().any(|tests| self.holds(tests)), "outside the context");
                     self.run(body);
                 }
-                LoopNode::Scan { index, ranges, count, body, .. } => {
+                LoopNode::Scan { index, level, ranges, count, body, .. } => {
+                    let runs = ranges.iter().all(|range| self.holds(&range.guard));
+                    self.promise(runs || !self.inside, node);
                     let values: BTreeSet<_> =
                         ranges.iter().flat_map(|range| self.values_of(range)).collect();
                     self.promise(count.is_none_or(|count| count == values.len() as u64), node);
+                    let around = self.inside;
+                    self.inside |= self.plain == Some(*level);
                     for value in values {
-                        self.inside(*index, value, body);
+                        self.bind(*index, value, body);
                     }
+                    self.inside = around;
                 }
                 LoopNode::Mark { indices, body, .. } => {
                     self.sizes.push(self.indices(indices));

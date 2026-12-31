@@ -1,14 +1,15 @@
 //! The requests of a shape on the levels of one schedule.
+use super::context::Context;
 use super::cuts::Cut;
 use super::index::Lookup;
 use super::parts::Part;
-use super::simplify::Context;
 use crate::algebra::Side;
 use crate::name::Var;
 use crate::schedule::loops::shape::{Form, Loops, Need, Place, Shape};
 use crate::solver::{Formula, known};
 use crate::{Affine, Name, Result, Set, invalid};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// Values of the first `depth` levels, and the complement. Level `k` is temporary `k` until it
 /// has a binding.
@@ -17,14 +18,20 @@ pub(super) struct Region {
     depth: usize,
     inside: Formula,
     outside: Formula,
-    /// Whether the scans are cut around it.
-    cuts: bool,
+    /// The points where the scans are cut, if they are. Each clause states the values that the
+    /// levels before it determine.
+    cut: Option<Formula>,
 }
 
+/// The first levels that a region reads and its points there. The second formula has the same
+/// points of the schedule, and each clause states the values that earlier levels determine.
+pub(super) type Points = (usize, Formula, Formula);
+
 impl Region {
-    fn new(depth: usize, inside: Formula, cuts: bool) -> Result<Self> {
+    fn new((depth, inside, _): Points, fixed: &BTreeMap<Var, Affine>) -> Result<Self> {
+        let inside = inside.replace(known(fixed));
         let outside = Formula::all([]).minus(&inside)?;
-        Ok(Self { depth, inside, outside, cuts })
+        Ok(Self { depth, inside, outside, cut: None })
     }
 
     /// Whether a level from `level` on decides membership.
@@ -39,16 +46,22 @@ impl Region {
             return self.clone();
         }
         let at = |points: &Formula| points.substitute(x, value);
-        Self { inside: at(&self.inside), outside: at(&self.outside), ..*self }
+        Self {
+            inside: at(&self.inside),
+            outside: at(&self.outside),
+            cut: self.cut.as_ref().map(at),
+            ..*self
+        }
     }
 
     /// Where to cut the scan of `x`, the value of `level`.
     pub(super) fn cuts(&self, x: Var, level: usize) -> Result<Vec<Cut>> {
-        if !self.cuts || !self.is_open(level) {
+        let Some(cut) = self.cut.as_ref().filter(|_| self.is_open(level)) else {
             return Ok(Vec::new());
-        }
+        };
         let inner: Vec<_> = (level + 1..self.depth).map(|k| Side::Temporary.var(k)).collect();
-        Cut::covers(&self.at(level, &Affine::variable(x)).inside, x, &inner)
+        let points = cut.substitute(Side::Temporary.var(level), &Affine::variable(x));
+        Cut::covers(&points, x, &inner)
     }
 
     /// The points of `region` that `parts` reach where `tests` hold, or those outside it.
@@ -108,12 +121,14 @@ impl Prefix {
 pub(super) struct Site<'a> {
     pub(super) parts: &'a [Part],
     pub(super) level: usize,
+    /// The index, if it has a name.
+    pub(super) x: Option<Var>,
     /// The tests that the index passes in these loops.
     pub(super) tests: Formula,
     /// What holds around the loops.
     pub(super) context: &'a Context,
     /// The levels up to this one.
-    pub(super) prefix: &'a Prefix,
+    pub(super) prefix: Rc<Prefix>,
 }
 
 /// The loops of one request, and whether it met one.
@@ -137,8 +152,8 @@ fn fits(loops: &Loops, part: &Part, level: usize) -> bool {
 }
 
 impl Selection {
-    fn new(loops: &Loops, region: &mut impl FnMut(&Set) -> Result<usize>) -> Result<Self> {
-        let index = loops.region.as_ref().map(region).transpose()?;
+    fn new(loops: &Loops, mut region: impl FnMut(&Set) -> Result<usize>) -> Result<Self> {
+        let index = loops.region.as_ref().map(&mut region).transpose()?;
         Ok(Self { loops: loops.clone(), region: index, met: false, outside: None })
     }
 
@@ -192,12 +207,11 @@ impl Selection {
         {
             return Ok(());
         }
-        Err(invalid(match &self.outside {
-            Some(example) => {
-                format!("a request selects none of {loops}. One is outside at {example}")
-            }
-            None => format!("a request selects none of {loops}"),
-        }))
+        let outside = self.outside.as_ref();
+        let outside = outside.map_or_default(|at| format!(". One is outside at {at}"));
+        let is_cut = self.region.is_none_or(|k| regions[k].cut.is_some());
+        let hint = if is_cut { "" } else { ". Cut the region, so that it has loops of its own" };
+        Err(invalid(format!("a request selects none of {loops}{outside}{hint}")))
     }
 }
 
@@ -223,29 +237,43 @@ impl Plan {
         domain: &Set,
         fixed: &BTreeMap<Var, Affine>,
         facts: &Formula,
-        mut region: impl FnMut(&Set) -> Result<(usize, Formula)>,
+        points: impl Fn(&Set) -> Result<Points>,
     ) -> Result<Self> {
         let mut regions = Vec::new();
+        let mut sets: Vec<&Set> = Vec::new();
         for set in &shape.cuts {
-            let (depth, points) = region(set)?;
-            regions.push(Region::new(depth, points.replace(known(fixed)), true)?);
+            if !sets.contains(&set) {
+                let points = points(set)?;
+                let cut = Some(points.2.replace(known(fixed)));
+                regions.push(Region { cut, ..Region::new(points, fixed)? });
+                sets.push(set);
+            }
         }
-        let mut selected = |set: &Set| -> Result<usize> {
-            let (depth, points) = region(set)?;
-            regions.push(Region::new(depth, points.replace(known(fixed)), false)?);
-            Ok(regions.len() - 1)
+        for set in shape.regions() {
+            if !sets.contains(&set) {
+                regions.push(Region::new(points(set)?, fixed)?);
+                sets.push(set);
+            }
+        }
+        let selected = |set: &Set| {
+            sets.iter().position(|&old| old == set).ok_or(invalid("a region without points"))
         };
         let mut forms = Vec::with_capacity(shape.forms.len());
         for (loops, form) in &shape.forms {
-            forms.push((Selection::new(loops, &mut selected)?, *form));
+            forms.push((Selection::new(loops, selected)?, *form));
         }
         let mut needs = Vec::with_capacity(shape.needs.len());
         for (loops, need) in &shape.needs {
-            needs.push((Selection::new(loops, &mut selected)?, *need));
+            needs.push((Selection::new(loops, selected)?, *need));
         }
-        let mut lookups = Vec::new();
+        let mut lookups: Vec<Lookup> = Vec::new();
         for index in &shape.indices {
-            lookups.extend(Lookup::new(domain, index, fixed, facts)?);
+            for lookup in Lookup::new(domain, index, fixed, facts)? {
+                if lookups.iter().any(|old| old.is_twin(&lookup)) {
+                    return Err(invalid(format!("two relations give the index {}", index.0)));
+                }
+                lookups.push(lookup);
+            }
         }
         Ok(Self { regions, forms, needs, lookups })
     }
@@ -306,8 +334,30 @@ impl Plan {
         })
     }
 
+    /// Whether to separate the loops of `site`, if a request says so.
+    pub(super) fn separation(&mut self, site: &Site) -> Result<Option<bool>> {
+        Ok(self.form(site, Kind::Separation)?.map(|form| form == Form::Separate))
+    }
+
+    /// The copies for the loops of `site`.
+    pub(super) fn copies(&mut self, site: &Site) -> Result<Option<Copies>> {
+        Ok(match self.form(site, Kind::Copies)? {
+            Some(Form::Unroll { by, aligned }) if by > 1 => Some(Copies::Blocks { by, aligned }),
+            Some(Form::Flat) => Some(Copies::All),
+            _ => None,
+        })
+    }
+
+    /// The mark around the loops of `site`.
+    pub(super) fn mark(&mut self, site: &Site) -> Result<Option<Name>> {
+        Ok(match self.form(site, Kind::Mark)? {
+            Some(Form::Mark(name)) => Some(name),
+            _ => None,
+        })
+    }
+
     /// The last form of one kind for the loops of `site`.
-    pub(super) fn form(&mut self, site: &Site, kind: Kind) -> Result<Option<Form>> {
+    fn form(&mut self, site: &Site, kind: Kind) -> Result<Option<Form>> {
         let mut last = None;
         for (selection, form) in &mut self.forms {
             if form.kind() == kind && selection.selects(site)? {
@@ -315,6 +365,13 @@ impl Plan {
             }
         }
         Ok(last)
+    }
+
+    /// Note that `site` has the forms that its requests ask for: a loop with one iteration is
+    /// separate and its body is its only copy.
+    pub(super) fn meet(&mut self, site: &Site) -> Result<()> {
+        self.form(site, Kind::Separation)?;
+        self.form(site, Kind::Copies).map(drop)
     }
 
     /// What must be true of the loops of `site`.
@@ -334,6 +391,13 @@ impl Plan {
         let mut all = forms.chain(self.needs.iter().map(|(selection, _)| selection));
         all.try_for_each(|selection| selection.finish(&self.regions, parts, context))
     }
+}
+
+/// The copies that replace a loop.
+#[derive(Clone, Copy)]
+pub(super) enum Copies {
+    Blocks { by: u32, aligned: bool },
+    All,
 }
 
 /// Forms of one kind replace each other.

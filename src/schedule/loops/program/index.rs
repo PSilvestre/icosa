@@ -1,7 +1,6 @@
 //! The values of relations at calls and marks.
-use super::parts::Part;
-use super::simplify::{Context, Slots, defined};
-use super::{Indices, atom};
+use super::context::{Context, Slots, defined};
+use super::{Indices, all};
 use crate::algebra::{Floor, Side, Space};
 use crate::name::Var;
 use crate::solver::{Atom, Formula, Piece, known};
@@ -84,6 +83,12 @@ impl Lookup {
         Ok(lookups)
     }
 
+    /// Whether `other` gives the same index to the same statement or mark.
+    pub(super) fn is_twin(&self, other: &Self) -> bool {
+        let key = |lookup: &Self| (lookup.name, lookup.target, lookup.arity, lookup.marks);
+        key(self) == key(other)
+    }
+
     /// Whether it gives values to `name`, a mark or a statement.
     pub(super) fn is_for(&self, name: Name, marks: bool) -> bool {
         self.marks == marks && self.target == name
@@ -102,22 +107,22 @@ impl Lookup {
         context: &Context,
         slots: &mut Slots,
     ) -> Result<Indices> {
-        let mut all = BTreeMap::new();
+        let mut coordinates = BTreeMap::new();
         if let Some(inputs) = inputs {
             for k in 0..self.arity {
                 let level = inputs.get(&k).ok_or(Error::Unsupported(
                     "a mark with values below a level that no enclosing node gives",
                 ))?;
-                all.insert(Side::Input.var(k), level.clone());
+                coordinates.insert(Side::Input.var(k), level.clone());
             }
             // A mark has a value wherever it runs.
             let mut some = Formula::default();
             for piece in &self.pieces {
-                let guards = Formula::all(piece.guards().iter().map(atom));
+                let guards = all(piece.guards());
                 let floors = Side::Output.vars(piece.floors().len());
                 some.append(defined(piece.floors()).and(&guards)?.project(floors)?);
             }
-            if let Some(example) = context.counterexample(&some.replace(known(&all)))? {
+            if let Some(example) = context.counterexample(&some.replace(known(&coordinates)))? {
                 let Self { name, target, .. } = self;
                 return Err(invalid(format!(
                     "index {name} has no value for {target} at {example}"
@@ -126,8 +131,8 @@ impl Lookup {
         }
         let mut cases = Vec::new();
         for piece in &self.pieces {
-            let (floors, names) = context.evaluated(piece.floors(), &all);
-            let guards = Formula::all(piece.guards().iter().map(atom)).replace(known(&names));
+            let (floors, names) = context.evaluated(piece.floors(), &coordinates)?;
+            let guards = all(piece.guards()).replace(known(&names));
             let Some(row) = context.open(&defined(&floors), &guards)? else { continue };
             let is_last = row.is_empty();
             let values = piece.values().iter().map(|value| {
@@ -151,11 +156,10 @@ impl Lookup {
     }
 }
 
-/// The values of `lookups` where one of `parts` has an instance with these `tests` of `x`.
+/// The values of `lookups` where `present` holds.
 pub(super) fn indices<'l>(
     lookups: impl Iterator<Item = &'l Lookup>,
-    parts: &[Part],
-    (tests, x): (&Formula, Option<Var>),
+    present: impl FnOnce() -> Result<Formula>,
     inputs: Option<&BTreeMap<usize, Affine>>,
     context: &Context,
 ) -> Result<(Vec<Indices>, Slots)> {
@@ -164,33 +168,31 @@ pub(super) fn indices<'l>(
     if lookups.peek().is_none() {
         return Ok((vec![], slots));
     }
-    let mut present = Formula::default();
-    for part in parts {
-        present.append(part.guard.and(tests)?.project(part.free.iter().copied().chain(x))?);
-    }
-    let context = context.given_also(&present)?;
+    let context = context.given_also(&present()?)?;
     let indices = lookups.map(|lookup| lookup.at(inputs, &context, &mut slots));
     Ok((indices.collect::<Result<_>>()?, slots))
 }
 
 impl Context {
-    /// The floors with their variables replaced by known values, and the affine values of those
-    /// that divide exactly.
+    /// The floors with their variables replaced by known values, and the values of those that are
+    /// affine here.
     fn evaluated(
         &self,
         floors: &[Floor],
         inputs: &BTreeMap<Var, Affine>,
-    ) -> (Vec<Floor>, BTreeMap<Var, Affine>) {
+    ) -> Result<(Vec<Floor>, BTreeMap<Var, Affine>)> {
         let mut names = inputs.clone();
         let mut open = Vec::with_capacity(floors.len());
         for (k, Floor { numerator, divisor }) in floors.iter().enumerate() {
             let numerator = self.replaced(&numerator.replace(&known(&names)));
             let floor = Floor { numerator, divisor: divisor.clone() };
-            if let Some(value) = floor.exact() {
+            if let Some(value) =
+                floor.exact().map_or_else(|| self.quotient(&floor), |f| Ok(Some(f)))?
+            {
                 names.insert(Side::Output.var(k), value);
             }
             open.push(floor);
         }
-        (open, names)
+        Ok((open, names))
     }
 }

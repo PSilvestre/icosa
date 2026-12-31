@@ -477,7 +477,7 @@ impl Emitter<'_> {
                     self.close();
                 }
                 LoopNode::Mark { name, body, .. } => {
-                    self.line(&format!("// {name}"));
+                    self.line(&format!("// {:?}", name.to_string()));
                     self.render(body)?;
                 }
                 LoopNode::Call { name, arity, indices } => {

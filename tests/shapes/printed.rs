@@ -66,8 +66,7 @@ for t2 in [0, floor(($N - 3) / 3)]:
     x0 = 3 * t2 + 2
     emit A[x0] ring=[2]
 for x0 in [max(0, 3 * t1 + 3), $N - 1]:
-    q0 = floor((-x0 + 2) / 3)
-    emit A[x0] ring=[x0 + 3 * q0]"
+    emit A[x0] ring=[x0 - 3 * t1 - 3]"
     );
     Ok(())
 }

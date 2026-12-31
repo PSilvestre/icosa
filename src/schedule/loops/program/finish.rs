@@ -1,6 +1,6 @@
 //! Shorter nodes with the same calls.
-use super::{Context, Indices, LoopIndex, LoopNode, LoopRange, whole};
-use crate::algebra::{Condition, Floor, Side};
+use super::{Context, LoopIndex, LoopNode, LoopRange, whole};
+use crate::algebra::{Floor, Side};
 use crate::name::Var;
 use crate::solver::known;
 use crate::{Affine, Name, Result};
@@ -10,66 +10,20 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The indices with a constant value.
 type Constants = BTreeMap<Var, Affine>;
 
-fn floor(Floor { numerator, divisor }: Floor, constants: &Constants) -> Floor {
-    Floor { numerator: numerator.replace(&known(constants)), divisor }
-}
-
-fn conditions(all: Vec<Condition>, constants: &Constants) -> Vec<Condition> {
-    let replaced = |c: Condition| Condition { form: c.form.replace(&known(constants)), ..c };
-    all.into_iter().map(replaced).collect()
-}
-
-fn indices(all: Vec<Indices>, constants: &Constants) -> Vec<Indices> {
-    let case = |(tests, values): (Vec<Condition>, Vec<Affine>)| {
-        let values = values.iter().map(|value| value.replace(&known(constants))).collect();
-        (conditions(tests, constants), values)
-    };
-    let replaced = |i: Indices| Indices { cases: i.cases.into_iter().map(case).collect(), ..i };
-    all.into_iter().map(replaced).collect()
-}
-
-fn range(range: LoopRange, constants: &Constants) -> LoopRange {
-    let floors = |bounds: Vec<Floor>| bounds.into_iter().map(|b| floor(b, constants)).collect();
-    LoopRange {
-        guard: conditions(range.guard, constants),
-        lower: floors(range.lower),
-        upper: floors(range.upper),
-        phase: range.phase.replace(&known(constants)),
-        step: range.step,
-    }
-}
-
 /// `nodes` with the value of each constant index in place of the index. Only a coordinate keeps
 /// its binding, because a call reads it.
 pub(super) fn substituted(nodes: Vec<LoopNode>, constants: &Constants) -> Vec<LoopNode> {
     let mut out = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        match node {
-            LoopNode::Let { index, value, body } => {
-                bind(index, floor(value, constants), body, constants, &mut out);
-            }
-            LoopNode::If { any, body } => {
-                let any = any.into_iter().map(|all| conditions(all, constants)).collect();
-                out.push(LoopNode::If { any, body: substituted(body, constants) });
-            }
-            LoopNode::Scan { index, level, parallel, count, ranges, body } => {
-                let ranges = ranges.into_iter().map(|r| range(r, constants)).collect();
-                let body = substituted(body, constants);
-                out.push(LoopNode::Scan { index, level, parallel, count, ranges, body });
-            }
-            LoopNode::Assume { any, body } => {
-                let any = any.into_iter().map(|all| conditions(all, constants)).collect();
-                out.push(LoopNode::Assume { any, body: substituted(body, constants) });
-            }
-            LoopNode::Mark { name, level, indices: old, body } => {
-                let (indices, body) = (indices(old, constants), substituted(body, constants));
-                out.push(LoopNode::Mark { name, level, indices, body });
-            }
-            LoopNode::Call { name, arity, indices: old } => {
-                out.push(LoopNode::Call { name, arity, indices: indices(old, constants) });
-            }
-            LoopNode::Launch { .. } => out.push(node),
+    for mut node in nodes {
+        node.forms_mut(&mut |form: &mut Affine| *form = form.replace(&known(constants)));
+        if let LoopNode::Let { index, value, body } = node {
+            bind(index, value, body, constants, &mut out);
+            continue;
         }
+        if let Some(body) = node.body_mut() {
+            *body = substituted(std::mem::take(body), constants);
+        }
+        out.push(node);
     }
     out
 }
@@ -104,22 +58,47 @@ fn bind(
 
 impl LoopNode {
     /// Call `visit` with each form that the node itself reads.
+    fn forms_mut(&mut self, visit: &mut impl FnMut(&mut Affine)) {
+        match self {
+            Self::Let { value, .. } => visit(&mut value.numerator),
+            Self::If { any, .. } | Self::Assume { any, .. } => {
+                any.iter_mut().flatten().for_each(|test| visit(&mut test.form));
+            }
+            Self::Scan { ranges, .. } => {
+                for LoopRange { guard, lower, upper, phase, .. } in ranges {
+                    guard.iter_mut().map(|test| &mut test.form).for_each(&mut *visit);
+                    lower.iter_mut().chain(upper).for_each(|bound| visit(&mut bound.numerator));
+                    visit(phase);
+                }
+            }
+            Self::Mark { indices, .. }
+            | Self::Call { indices, .. }
+            | Self::Launch { indices, .. } => {
+                for (tests, values) in indices.iter_mut().flat_map(|index| &mut index.cases) {
+                    tests.iter_mut().map(|test| &mut test.form).for_each(&mut *visit);
+                    values.iter_mut().for_each(&mut *visit);
+                }
+            }
+        }
+    }
+
+    /// The same for forms that stay.
     fn forms(&self, visit: &mut impl FnMut(&Affine)) {
         match self {
-            LoopNode::Let { value, .. } => visit(&value.numerator),
-            LoopNode::If { any, .. } | LoopNode::Assume { any, .. } => {
+            Self::Let { value, .. } => visit(&value.numerator),
+            Self::If { any, .. } | Self::Assume { any, .. } => {
                 any.iter().flatten().for_each(|test| visit(&test.form));
             }
-            LoopNode::Scan { ranges, .. } => {
+            Self::Scan { ranges, .. } => {
                 for range in ranges {
                     range.guard.iter().for_each(|test| visit(&test.form));
                     range.lower.iter().chain(&range.upper).for_each(|b| visit(&b.numerator));
                     visit(&range.phase);
                 }
             }
-            LoopNode::Mark { indices, .. }
-            | LoopNode::Call { indices, .. }
-            | LoopNode::Launch { indices, .. } => {
+            Self::Mark { indices, .. }
+            | Self::Call { indices, .. }
+            | Self::Launch { indices, .. } => {
                 for (tests, values) in indices.iter().flat_map(|i| &i.cases) {
                     let tests = tests.iter().map(|test| &test.form);
                     tests.for_each(&mut *visit);
@@ -176,32 +155,28 @@ fn is_tight(nodes: &[LoopNode]) -> bool {
 impl Context {
     /// Remove each bound and guard that the other bounds of its range and the enclosing nodes prove.
     pub(super) fn tighten(&self, nodes: &mut [LoopNode]) -> Result<()> {
-        if is_tight(nodes) {
-            return Ok(());
-        }
         for node in nodes {
-            match node {
-                LoopNode::Let { index, value, body } => {
-                    self.bound(index.var(), value)?.tighten(body)?;
+            if let LoopNode::Scan { index, ranges, .. } = node {
+                for range in ranges {
+                    self.drop_bounds(index.var(), range)?;
                 }
-                LoopNode::Scan { index, ranges, body, .. } => {
-                    for range in &mut *ranges {
-                        self.shorten(index.var(), range)?;
-                    }
-                    // A guard makes the proofs inside shorter.
-                    self.within(index.var(), ranges, None)?.tighten(body)?;
-                    for range in ranges {
-                        self.loosen(index.var(), range)?;
-                    }
+            }
+            if node.body_mut().is_some_and(|body| !is_tight(body)) {
+                let inner = self.enter(node)?;
+                node.body_mut().map_or(Ok(()), |body| inner.tighten(body))?;
+            }
+            // A guard makes the proofs inside shorter, so it goes last.
+            if let LoopNode::Scan { index, ranges, .. } = node {
+                for range in ranges {
+                    self.drop_guards(index.var(), range)?;
                 }
-                _ => node.body_mut().map_or(Ok(()), |body| self.tighten(body))?,
             }
         }
         Ok(())
     }
 
     /// Remove each bound that the other bounds of `range` prove here.
-    pub(super) fn shorten(&self, x: Var, range: &mut LoopRange) -> Result<()> {
+    pub(super) fn drop_bounds(&self, x: Var, range: &mut LoopRange) -> Result<()> {
         let sides: [fn(&mut LoopRange) -> &mut Vec<Floor>; 2] =
             [|range| &mut range.lower, |range| &mut range.upper];
         for side in sides {
@@ -209,10 +184,10 @@ impl Context {
                 if side(range).len() < 2 {
                     break;
                 }
-                let all = range.clone();
+                let old = range.clone();
                 side(range).remove(i);
-                if !self.covers(x, &all, range)? {
-                    *range = all;
+                if !self.covers(x, &old, range)? {
+                    *range = old;
                 }
             }
         }

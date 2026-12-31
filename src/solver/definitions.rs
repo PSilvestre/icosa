@@ -355,13 +355,25 @@ fn unique_steps(row: &Clause, mut unknown: BTreeSet<Var>) -> Option<Vec<Definiti
     let mut steps = vec![];
     while !unknown.is_empty() {
         let (x, found) = unknown.iter().find_map(|&x| {
-            let floor = definition(row, x, &unknown).map(|(n, d)| vec![(x, n, d)]);
-            Some((x, floor.or_else(|| residue_window(row, x, &unknown))?))
+            let step = |(n, d)| vec![(x, n, d)];
+            let found = definition(row, x, &unknown).map(step);
+            let found = found.or_else(|| residue_window(row, x, &unknown));
+            Some((x, found.or_else(|| nested(row, x, &unknown).map(step))?))
         })?;
         unknown.remove(&x);
         steps.extend(found);
     }
     Some(steps)
+}
+
+/// The floor that `x` equals by the bounds that remain without the other unknowns. In
+/// `v = floor(i / 4) mod 3` the outer quotient is `floor(i / 12)`.
+fn nested(row: &Clause, x: Var, unknown: &BTreeSet<Var>) -> Option<FloorKey> {
+    let mut row = row.clone();
+    for &y in unknown.iter().filter(|&&y| y != x) {
+        row = simplify(super::envelope::eliminate(&row, y, false).ok()??)?;
+    }
+    definition(&row, x, &BTreeSet::new())
 }
 
 /// `x` as the only member of its residue class in a window, without a variable of `unknown`.
@@ -407,16 +419,16 @@ fn piece(
     let mut values = BTreeMap::new();
     let mut floors: Vec<Floor> = vec![];
     for (x, numerator, divisor) in steps {
-        let mut value = numerator.replace(&known(&values));
-        if !divisor.is_one() {
-            let floor = Floor { numerator: value, divisor };
+        let (mut value, floor) = reduced_floor(&(numerator.replace(&known(&values)), divisor));
+        if let Some((sign, (numerator, divisor))) = floor {
+            let floor = Floor { numerator, divisor };
             let k = floors.iter().position(|old| *old == floor).unwrap_or(floors.len());
             if k == floors.len() {
                 floors.push(floor);
             }
             let slot = u16::try_from(k);
             let slot = slot.map_err(|_| Error::cap(Cap::PresburgerExpansion))?;
-            value = Affine::variable(Var::Output(slot));
+            value = value + Affine::variable(Var::Output(slot)) * sign;
         }
         values.insert(x, value);
     }

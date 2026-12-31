@@ -1,126 +1,158 @@
 //! Proofs about finished loops.
-use super::simplify::Context;
-use super::{LoopNode, LoopRange, atom};
+use super::context::Context;
+use super::parts::present;
+use super::request::Site;
+use super::{LoopIndex, LoopNode, LoopRange, all, text, union};
+use crate::algebra::Condition;
 use crate::name::Var;
+use crate::schedule::loops::shape::Need;
 use crate::solver::Formula;
-use crate::{Affine, Int, Result, invalid};
+use crate::{Affine, Error, Int, Result, invalid};
 use num_traits::ToPrimitive;
 
-/// The loop in the pseudocode, without its body.
-fn head(node: &LoopNode) -> String {
-    let text = node.to_string();
-    text.lines().next().unwrap_or_default().trim_end_matches(':').to_owned()
+/// How the nodes of a request contain its loop.
+pub(super) enum Extent<'a> {
+    /// They hold the loop over this index.
+    Loop(Var),
+    /// They are the body for the only value of the index.
+    Single,
+    /// They are the copies for the values of the index in these ranges.
+    Copies(&'a [LoopRange]),
 }
 
-/// Set the count of each outermost loop of `nodes`, or name two runs with different counts.
-pub(super) fn fixed(nodes: &mut [LoopNode], context: &Context) -> Result<()> {
+impl Need {
+    /// Prove the need for the loops of `site`, or fail with an example.
+    pub(super) fn prove(
+        self,
+        nodes: &mut Vec<LoopNode>,
+        site: &Site,
+        extent: &Extent,
+    ) -> Result<()> {
+        match (self, extent) {
+            (Self::Fixed, Extent::Loop(x)) => fixed(nodes, *x, site.context),
+            (Self::Fixed, Extent::Single) => exists(site),
+            (Self::Fixed, Extent::Copies(ranges)) => {
+                let Some(x) = site.x else { return Ok(()) };
+                count(x, ranges, site.context).map(drop)
+            }
+            (Self::Plain, Extent::Loop(x)) => plain(nodes, site.context, Some(*x)),
+            (Self::Plain, Extent::Single | Extent::Copies(_)) => plain(nodes, site.context, None),
+        }
+    }
+}
+
+fn varies(head: &str, what: &str) -> Error {
+    invalid(format!("`{head}` has no fixed count: {what}"))
+}
+
+/// Set the count of each loop over `x`.
+fn fixed(nodes: &mut [LoopNode], x: Var, context: &Context) -> Result<()> {
     for node in nodes {
-        let name = head(node);
-        let failed = |what: String| invalid(format!("`{name}` has no fixed count: {what}"));
         match node {
-            LoopNode::Let { index, value, body } => {
-                fixed(body, &context.bound(index.var(), value)?)?;
+            LoopNode::Let { index, .. } if index.var() == x => {}
+            LoopNode::Scan { index, ranges, count: found, .. } if index.var() == x => {
+                *found = count(x, ranges, context)?;
             }
-            LoopNode::If { .. } => return Err(failed("it can be empty".into())),
-            LoopNode::Scan { index, ranges, count, .. } => {
-                let [range] = ranges.as_slice() else {
-                    return Err(failed("it runs over a union".into()));
-                };
-                let x = index.var();
-                // The values with `more` later ones, over the enclosing indices.
-                let least = |more: &Int| -> Result<Formula> {
-                    let first = Affine::variable(x);
-                    let last = first.clone() + Affine::constant(&range.step * more);
-                    range.tests(&first).and(&range.tests(&last))?.project([x])
-                };
-                let Some((n, run)) = context.iterations(x, range)? else {
-                    return Err(failed("a run is too long".into()));
-                };
-                let at = |example: String| failed(format!("{n} at {run}, but not at {example}"));
-                if let Some(example) = context.example(&least(&n)?)? {
-                    return Err(at(example));
-                }
-                if n > Int::ZERO
-                    && let Some(example) = context.counterexample(&least(&(&n - 1))?)?
+            _ => {
+                if let LoopNode::If { any, .. } = node
+                    && let Some(example) = context.counterexample(&either(any))?
                 {
-                    return Err(at(example));
+                    return Err(varies(&node.head(), &format!("it is empty at {example}")));
                 }
-                *count = n.to_u64();
+                let context = context.enter(node)?;
+                node.body_mut().map_or(Ok(()), |body| fixed(body, x, &context))?;
             }
-            LoopNode::Mark { body, .. } | LoopNode::Assume { body, .. } => fixed(body, context)?,
-            LoopNode::Call { .. } | LoopNode::Launch { .. } => {}
         }
     }
     Ok(())
 }
 
-/// The union of the tests of `ranges` on `x`.
-fn union(ranges: &[LoopRange], x: &Affine) -> Formula {
-    let mut all = Formula::default();
-    for range in ranges {
-        all.append(range.tests(x));
+/// The iterations of every run of a loop over `x`, or two runs with different numbers.
+fn count(x: Var, ranges: &[LoopRange], context: &Context) -> Result<Option<u64>> {
+    let failed = |what: &str| varies(&text::scan(LoopIndex::of(x), ranges), what);
+    let [range] = ranges else { return Err(failed("it runs over a union")) };
+    // The values with `more` later ones, over the enclosing indices.
+    let least = |more: &Int| -> Result<Formula> {
+        let first = Affine::variable(x);
+        let last = first.clone() + Affine::constant(&range.step * more);
+        range.tests(&first).and(&range.tests(&last))?.project([x])
+    };
+    let Some((n, run)) = context.iterations(x, range)? else {
+        return Err(failed("a run is too long"));
+    };
+    let at = |example: String| failed(&format!("{n} at {run}, but not at {example}"));
+    if let Some(example) = context.example(&least(&n)?)? {
+        return Err(at(example));
     }
-    all
+    if n > Int::ZERO
+        && let Some(example) = context.counterexample(&least(&(&n - 1))?)?
+    {
+        return Err(at(example));
+    }
+    Ok(n.to_u64())
 }
 
-/// Check that nothing inside the loops depends on a test. A test that always holds goes.
-/// `inside` says that `nodes` are in the loop already.
-pub(super) fn plain(nodes: &mut Vec<LoopNode>, context: &Context, inside: bool) -> Result<()> {
+/// Check that the only value of a level occurs in every run.
+fn exists(site: &Site) -> Result<()> {
+    let present = present(site.parts, &site.tests, site.x)?;
+    site.context.counterexample(&present)?.map_or(Ok(()), |example| {
+        Err(varies(&format!("level {}", site.level), &format!("it is empty at {example}")))
+    })
+}
+
+/// Check that nothing inside the loops over `outside` depends on a test. A test that always holds
+/// goes. Without an index, `nodes` are inside the loop.
+fn plain(nodes: &mut Vec<LoopNode>, context: &Context, outside: Option<Var>) -> Result<()> {
     for mut node in std::mem::take(nodes) {
-        let name = head(&node);
-        let failed = |what: &str, example: String| {
-            Err(invalid(format!("the loop is not plain: `{name}` {what} at {example}")))
+        let failed = |head: String, what: &str, example: String| {
+            Err(invalid(format!("the loop is not plain: `{head}` {what} at {example}")))
         };
-        match &mut node {
-            LoopNode::Let { index, value, body } => {
-                plain(body, &context.bound(index.var(), value)?, inside)?;
-            }
-            LoopNode::If { any, body } => {
-                let mut tests = Formula::default();
-                for all in &*any {
-                    tests.append(Formula::all(all.iter().map(atom)));
-                }
-                let example = if inside { context.counterexample(&tests)? } else { None };
-                if let Some(example) = example {
-                    return failed("does not hold", example);
-                }
-                plain(body, &context.given_also(&tests)?, inside)?;
-                if inside {
-                    nodes.append(body);
-                    continue;
-                }
-            }
-            LoopNode::Scan { index, ranges, body, .. } => {
-                let x = index.var();
-                if inside {
-                    for range in &mut *ranges {
-                        context.loosen(x, range)?;
-                        let guard = Formula::all(range.guard.iter().map(atom));
-                        if let Some(example) = context.counterexample(&guard)? {
-                            return failed("has a range that does not run", example);
-                        }
-                        range.guard.clear();
-                    }
-                    *ranges = context.distinct(x, std::mem::take(ranges))?;
-                    if ranges.len() > 1 {
-                        let own = union(ranges, &Affine::variable(x));
-                        let example = context.example(&own)?.unwrap_or_default();
-                        return failed("runs over a union", example);
-                    }
-                    if let Some(example) = context.optional(x, ranges)? {
-                        return failed("runs at most once and is empty", example);
-                    }
-                }
-                plain(body, &context.within(x, ranges, None)?, true)?;
-            }
-            LoopNode::Mark { body, .. } | LoopNode::Assume { body, .. } => {
-                plain(body, context, inside)?;
-            }
-            LoopNode::Call { .. } | LoopNode::Launch { .. } => {}
+        let mut below = outside;
+        if let LoopNode::Let { index, .. } | LoopNode::Scan { index, .. } = &node {
+            below = below.filter(|&x| x != index.var());
         }
+        if outside.is_none() {
+            if let LoopNode::If { any, body } = &mut node {
+                if let Some(example) = context.counterexample(&either(any))? {
+                    return failed(node.head(), "does not hold", example);
+                }
+                plain(body, context, below)?;
+                nodes.append(body);
+                continue;
+            }
+            if let LoopNode::Scan { index, ranges, .. } = &mut node {
+                let x = index.var();
+                for range in &mut *ranges {
+                    context.drop_guards(x, range)?;
+                    if let Some(example) = context.counterexample(&all(&range.guard))? {
+                        return failed(node.head(), "has a range that does not run", example);
+                    }
+                    range.guard.clear();
+                }
+                *ranges = context.distinct(x, std::mem::take(ranges))?;
+                if ranges.len() > 1 {
+                    let example = context.example(&union(ranges, x))?.unwrap_or_default();
+                    return failed(node.head(), "runs over a union", example);
+                }
+                if let Some(example) = context.optional(x, ranges)? {
+                    return failed(node.head(), "runs at most once and is empty", example);
+                }
+            }
+        }
+        let inner = context.enter(&node)?;
+        node.body_mut().map_or(Ok(()), |body| plain(body, &inner, below))?;
         nodes.push(node);
     }
     Ok(())
+}
+
+/// One of the conjunctions.
+pub(super) fn either(any: &[Vec<Condition>]) -> Formula {
+    let mut either = Formula::default();
+    for tests in any {
+        either.append(all(tests));
+    }
+    either
 }
 
 impl Context {

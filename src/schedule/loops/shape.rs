@@ -66,6 +66,14 @@ impl Shape {
     }
 }
 
+impl Shape {
+    /// The regions of the selected loops.
+    pub(super) fn regions(&self) -> impl Iterator<Item = &Set> {
+        let forms = self.forms.iter().map(|(loops, _)| loops);
+        forms.chain(self.needs.iter().map(|(loops, _)| loops)).filter_map(|l| l.region.as_ref())
+    }
+}
+
 /// Selects loops. A level with one value is a loop with one iteration.
 #[derive(Clone, Debug)]
 pub struct Loops {

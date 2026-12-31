@@ -1,12 +1,23 @@
 //! Which copies of its body replace a loop.
+use super::context::Context;
 use super::cuts::Cut;
-use super::simplify::Context;
-use super::{LoopIndex, LoopNode, LoopRange, whole};
-use crate::algebra::Floor;
+use super::{LoopIndex, LoopNode, LoopRange, text, whole};
+use crate::algebra::{Floor, Side};
 use crate::name::Var;
 use crate::{Affine, Int, Result, invalid};
 use num_integer::Integer;
 use num_traits::{One, ToPrimitive};
+
+/// Indices that no level has. Nodes side by side share them.
+#[derive(Clone, Copy)]
+pub(super) struct Fresh(pub(super) usize);
+
+impl Fresh {
+    fn next(&mut self) -> Var {
+        self.0 += 1;
+        Side::Temporary.var(self.0 - 1)
+    }
+}
 
 /// Quotients that have a name around the copies.
 #[derive(Default)]
@@ -14,26 +25,21 @@ pub(super) struct Names(Vec<(Var, Floor)>);
 
 impl Names {
     /// The value of `floor` as an affine form, which can read a new name.
-    fn value(&mut self, floor: Floor, fresh: &mut impl FnMut() -> Var) -> Affine {
+    fn value(&mut self, floor: Floor, fresh: &mut Fresh) -> Affine {
         let floor = floor.reduced(false);
         if let Some(value) = floor.exact() {
             return value;
         }
         let known = self.0.iter().find(|(_, old)| *old == floor).map(|(x, _)| *x);
         Affine::variable(known.unwrap_or_else(|| {
-            let x = fresh();
+            let x = fresh.next();
             self.0.push((x, floor));
             x
         }))
     }
 
     /// The smallest value from the lower bound `bound` on that has the phase of `range`.
-    fn first(
-        &mut self,
-        range: &LoopRange,
-        bound: &Floor,
-        fresh: &mut impl FnMut() -> Var,
-    ) -> Affine {
+    fn first(&mut self, range: &LoopRange, bound: &Floor, fresh: &mut Fresh) -> Affine {
         let Floor { numerator, divisor } = bound;
         let LoopRange { phase, step, .. } = range;
         let numerator = numerator.clone() - phase.clone() * divisor.clone();
@@ -75,7 +81,7 @@ fn merged(x: Var, ranges: &[LoopRange], context: &Context) -> Result<LoopRange> 
     } else if let Some(phase) = all.phase.value() {
         all.phase = Affine::constant(phase.mod_floor(&all.step));
     }
-    context.shorten(x, &mut all)?;
+    context.drop_bounds(x, &mut all)?;
     Ok(all)
 }
 
@@ -100,7 +106,7 @@ impl Blocks {
         ranges: &[LoopRange],
         (by, aligned): (u32, bool),
         context: &Context,
-        fresh: &mut impl FnMut() -> Var,
+        fresh: &mut Fresh,
     ) -> Result<Self> {
         let range = merged(x, ranges, context)?;
         let mut names = Names::default();
@@ -139,7 +145,7 @@ impl Blocks {
             phase: Affine::default(),
             step: Int::one(),
         };
-        let number = fresh();
+        let number = fresh.next();
         let first = value(Affine::variable(number));
         Ok(Self { names, range, cut, number: (number, numbers), first })
     }
@@ -160,9 +166,8 @@ impl Flat {
     pub(super) fn new(
         x: Var,
         ranges: &[LoopRange],
-        level: usize,
         context: &Context,
-        fresh: &mut impl FnMut() -> Var,
+        fresh: &mut Fresh,
     ) -> Result<Self> {
         let range = merged(x, ranges, context)?;
         let tests = range.tests(&Affine::variable(x));
@@ -178,11 +183,7 @@ impl Flat {
             }
         }
         let Some((last, first, names)) = best else {
-            let (index, ranges) = (LoopIndex::of(x), vec![range]);
-            let (parallel, count, body) = (false, None, vec![]);
-            let node = LoopNode::Scan { index, level, parallel, count, ranges, body };
-            let text = node.to_string();
-            let head = text.trim_end_matches(':');
+            let head = text::scan(LoopIndex::of(x), &[range]);
             return Err(invalid(format!("no constant bounds the iterations to copy of `{head}`")));
         };
         let count = (last.div_floor(&range.step) + 1).to_usize().unwrap_or(usize::MAX);

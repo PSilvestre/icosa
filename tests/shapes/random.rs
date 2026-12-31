@@ -1,6 +1,7 @@
 //! Random shapes and random tiles against direct enumeration.
-use super::{Result, check, mapped, params, tile};
-use icosa::schedule::{Form, Loops, Need, Shape};
+use super::{Result, checked, mapped, params, tile};
+use crate::nodes::Machine;
+use icosa::schedule::{Form, LoopNode, Loops, Need, Shape};
 use icosa::{Edit, Error, Point, Relation, Schedule, Set};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -143,13 +144,24 @@ fn requests(dice: &mut Dice, schedule: &Schedule) -> icosa::Result<Vec<(String, 
     Ok(asks)
 }
 
+/// Facts about N, and its values between -2 and 8.
+type Facts = (&'static str, &'static [i64]);
+
+const FACTS: [Facts; 4] = [
+    ("{:}", &[-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8]),
+    ("[N]->{:N>=2}", &[2, 3, 4, 5, 6, 7, 8]),
+    ("[N]->{:N=5 or N=8}", &[5, 8]),
+    ("[N]->{:N<=1 or 6<=N}", &[-2, -1, 0, 1, 6, 7, 8]),
+];
+
 /// Whether `asks` keep the calls and their order. `None` if the shape is refused.
-fn keeps(schedule: &Schedule, asks: &[(String, Ask)]) -> Option<Result<()>> {
+fn keeps(schedule: &Schedule, facts: Facts, asks: &[(String, Ask)]) -> Option<Result<()>> {
     let names = schedule.problem().domain();
     let slots = SLOT.parse::<Relation>().and_then(|slots| slots.restrict_domain(names)).unwrap();
     let shape = Shape::default().index("slot", slots);
     let shape = asks.iter().fold(shape, |shape, (_, ask)| ask(shape));
-    match check(schedule, &shape, -2..9, slot) {
+    let context = facts.0.parse().unwrap();
+    match checked(schedule, &context, &shape, facts.1.iter().copied(), slot) {
         Ok(_) => Some(Ok(())),
         Err(error) => match error.downcast_ref::<Error>() {
             Some(Error::Invalid(_) | Error::Limit(_)) => None,
@@ -206,7 +218,8 @@ fn random_shapes_keep_the_calls_and_their_order() -> Result<()> {
             Err(Error::Limit(_)) => continue,
             asks => asks?,
         };
-        let Some(result) = keeps(&schedule, &asks) else {
+        let facts = dice.pick(&FACTS);
+        let Some(result) = keeps(&schedule, facts, &asks) else {
             refused += 1;
             continue;
         };
@@ -217,14 +230,49 @@ fn random_shapes_keep_the_calls_and_their_order() -> Result<()> {
         // Leave out each request that the failure does not need.
         for k in (0..asks.len()).rev() {
             let ask = asks.remove(k);
-            match keeps(&schedule, &asks) {
+            match keeps(&schedule, facts, &asks) {
                 Some(Err(smaller)) => error = smaller,
                 _ => asks.insert(k, ask),
             }
         }
         let asks: Vec<_> = asks.iter().map(|(text, _)| text.as_str()).collect();
-        panic!("{}\n{error}", asks.join("\n"));
+        panic!("{}\n{}\n{error}", facts.0, asks.join("\n"));
     }
     assert!(passed > refused, "{passed} passed, {refused} refused");
+    Ok(())
+}
+
+/// Whether each loop at `level` has the count that it states, or no test fails inside it.
+fn holds(nodes: &[LoopNode], level: usize, need: Need) -> bool {
+    let stated = |node: &LoopNode| !matches!(node, LoopNode::Scan { level: at, count: None, .. } if *at == level);
+    let kept = (-2..9).all(|n| {
+        let params = params(n);
+        let mut machine = Machine::new(&params, &[]);
+        machine.plain = (need == Need::Plain).then_some(level);
+        machine.run(nodes);
+        machine.broken.is_none()
+    });
+    kept && (need == Need::Plain || LoopNode::walk(nodes).all(stated))
+}
+
+#[test]
+fn accepted_needs_hold() -> Result<()> {
+    let mut dice = Dice(23);
+    let mut accepted = 0;
+    for _ in 0..120 {
+        let (domain, map) = statement(&mut dice, "A");
+        let schedule = mapped(&format!("domain=[N]->{{{domain}}}"), &format!("[N]->{{{map}}}"));
+        let Ok(schedule) = schedule else { continue };
+        let schedule = if dice.roll(2) == 0 { schedule.edit(&[tile(&[3])])? } else { schedule };
+        let level = dice.roll(4);
+        let need = dice.pick(&[Need::Fixed, Need::Plain]);
+        let shape = Shape::default().form(Loops::all(), Form::Whole);
+        let shape = shape.need(Loops::at(level), need);
+        let Ok(nodes) = schedule.lower(&Set::universe(), &shape) else { continue };
+        accepted += 1;
+        let text = super::text(&nodes);
+        assert!(holds(&nodes, level, need), "{need:?} at {level}\n{map}\n{text}");
+    }
+    assert!(accepted > 20, "{accepted}");
     Ok(())
 }

@@ -8,6 +8,7 @@ mod nodes;
 mod printed;
 mod random;
 mod refused;
+mod regions;
 use icosa::schedule::{LoopNode, Loops, Need, Shape, Step, outline};
 use icosa::{Edit, Point, Problem, Relation, Schedule, Set, Values};
 use nodes::Machine;
@@ -42,13 +43,25 @@ fn check(
     inputs: impl Iterator<Item = i64>,
     call: impl Fn(&Point, i64) -> String,
 ) -> Result<Vec<LoopNode>> {
-    let nodes = schedule.lower(&Set::universe(), shape)?;
+    checked(schedule, &Set::universe(), shape, inputs, call)
+}
+
+/// The same for the parameters in `context`, which has each of `inputs`.
+fn checked(
+    schedule: &Schedule,
+    context: &Set,
+    shape: &Shape,
+    inputs: impl Iterator<Item = i64>,
+    call: impl Fn(&Point, i64) -> String,
+) -> Result<Vec<LoopNode>> {
+    let nodes = schedule.lower(context, shape)?;
     let (host, kernels) = outline(nodes.clone(), "mark");
     for n in inputs {
         let params = params(n);
         let plan = schedule.instantiate(&params, 1 << 14)?;
         let points = plan.plan().0.iter().flat_map(Step::points);
         let expected: Vec<_> = points.map(|point| call(point, n)).collect();
+        let mut sizes = None;
         for nodes in [&nodes, &host] {
             let mut machine = Machine::new(&params, &kernels);
             machine.run(nodes);
@@ -58,6 +71,7 @@ fn check(
                 let error = format!("N = {n}\n{map}\n{text}\n{broken}\n{found:?}\n{expected:?}");
                 return Err(error.into());
             }
+            assert_eq!(*sizes.get_or_insert_with(|| machine.sizes.clone()), machine.sizes);
         }
     }
     Ok(nodes)

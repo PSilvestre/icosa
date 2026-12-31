@@ -97,6 +97,13 @@ fn interval(x: &str, range: &LoopRange) -> String {
     text
 }
 
+/// A loop over `ranges` without its body.
+pub(super) fn scan(x: LoopIndex, ranges: &[LoopRange]) -> String {
+    let x = index(x);
+    let ranges: Vec<_> = ranges.iter().map(|range| interval(&x, range)).collect();
+    format!("for {x} in {}", ranges.join(" ∪ "))
+}
+
 /// The values after a call, a mark or a launch.
 fn values(indices: &[Indices]) -> String {
     let mut out = String::new();
@@ -113,41 +120,38 @@ fn values(indices: &[Indices]) -> String {
 }
 
 impl LoopNode {
-    fn lines(&self, depth: usize, out: &mut Vec<String>) {
-        let (head, body, inner) = match self {
-            Self::Let { index: x, value, body } => {
-                (format!("{} = {}", index(*x), quotient(value, "floor")), body.as_slice(), depth)
+    /// The node without its body.
+    pub(super) fn head(&self) -> String {
+        let either = |any: &[Vec<Condition>]| {
+            any.iter().map(|all| clause(all)).collect::<Vec<_>>().join(" or ")
+        };
+        match self {
+            Self::Let { index: x, value, .. } => {
+                format!("{} = {}", index(*x), quotient(value, "floor"))
             }
-            Self::If { any, body } => {
-                let any: Vec<_> = any.iter().map(|all| clause(all)).collect();
-                (format!("if {}:", any.join(" or ")), body.as_slice(), depth + 1)
-            }
-            Self::Assume { any, body } => {
-                let any: Vec<_> = any.iter().map(|all| clause(all)).collect();
-                (format!("assume {}", any.join(" or ")), body.as_slice(), depth)
-            }
-            Self::Mark { name, indices, body, .. } => {
-                (format!("mark {name}{}:", values(indices)), body.as_slice(), depth + 1)
-            }
+            Self::If { any, .. } => format!("if {}", either(any)),
+            Self::Assume { any, .. } => format!("assume {}", either(any)),
+            Self::Mark { name, indices, .. } => format!("mark {name}{}", values(indices)),
             Self::Launch { kernel, arguments, indices } => {
                 let arguments: Vec<_> = arguments.iter().map(|&x| index(x)).collect();
-                let head = format!("launch {kernel}({}){}", arguments.join(", "), values(indices));
-                (head, [].as_slice(), depth)
+                format!("launch {kernel}({}){}", arguments.join(", "), values(indices))
             }
-            Self::Scan { index: x, parallel, ranges, body, .. } => {
-                let x = index(*x);
-                let ranges: Vec<_> = ranges.iter().map(|range| interval(&x, range)).collect();
-                let kind = if *parallel { "parallel for" } else { "for" };
-                (format!("{kind} {x} in {}:", ranges.join(" ∪ ")), body.as_slice(), depth + 1)
+            Self::Scan { index, parallel, ranges, .. } => {
+                let kind = if *parallel { "parallel " } else { "" };
+                format!("{kind}{}", scan(*index, ranges))
             }
             Self::Call { name, arity, indices } => {
                 let coordinates: Vec<_> = (0..*arity).map(|k| format!("x{k}")).collect();
-                let head = format!("emit {name}[{}]{}", coordinates.join(", "), values(indices));
-                (head, [].as_slice(), depth)
+                format!("emit {name}[{}]{}", coordinates.join(", "), values(indices))
             }
-        };
-        out.push("    ".repeat(depth) + &head);
-        for node in body {
+        }
+    }
+
+    fn lines(&self, depth: usize, out: &mut Vec<String>) {
+        let is_block = matches!(self, Self::If { .. } | Self::Mark { .. } | Self::Scan { .. });
+        let (end, inner) = if is_block { (":", depth + 1) } else { ("", depth) };
+        out.push("    ".repeat(depth) + &self.head() + end);
+        for node in self.body() {
             node.lines(inner, out);
         }
     }
